@@ -142,7 +142,7 @@ async def test_a_due_schedule_fires_types_and_tells_once_over_three_ticks(connec
 
     assert len(launches) == 1
     assert launches[0].idempotency_key == f"sched:s1:{FIRE.isoformat()}"
-    assert view.sent == ["Scheduled: claude in remote-agents started"]
+    assert view.sent == ["⏰ <b>Scheduled run started</b>\nremote-agents · claude"]
     advanced = await SQLiteScheduleStore(connection).get("s1")
     assert advanced is not None and advanced.next_fire_at == FIRE + timedelta(days=1)
 
@@ -158,8 +158,8 @@ async def test_a_restart_mid_fire_launches_nothing_again(connection) -> None:
 
     assert report.outcome.value == "duplicate"
     assert view.sent == [
-        "Scheduled: claude in remote-agents may have started before a restart, and its message "
-        "was not typed — check its sessions"
+        "⏰ <b>Scheduled run may have started</b>\nremote-agents · claude\n"
+        "It may have started before a restart, and its message was not typed — check its sessions."
     ]
 
 
@@ -184,7 +184,7 @@ async def test_a_running_session_with_an_undecided_limit_stop_skips_its_agent(co
     assert report.outcome.value == "skipped_limit"
     assert launches == []
     assert view.sent == [
-        "Scheduled: claude in remote-agents skipped — claude is at its usage limit"
+        "⏰ <b>Scheduled run skipped</b>\nremote-agents · claude\nClaude is at its usage limit."
     ]
 
 

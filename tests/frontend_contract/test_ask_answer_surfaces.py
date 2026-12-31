@@ -34,11 +34,14 @@ from backends import backend_for
 from textual.widgets import OptionList
 
 from remote_agents.adapters.agents.registry import provider_descriptors
+from remote_agents.adapters.telegram.labels import unmarked
 from remote_agents.adapters.telegram.presenters import unpadded
 from remote_agents.adapters.tui.screens.sessions import PERMISSION_ENTRY
 from remote_agents.application.ask_answers import AskOutcome, shown_whole
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.ports.agent_control import FormOption, PermissionAnswer, Touch, TouchKind
+
+ANSWERS = {"✅ Allow once", "🚫 Deny"}
 
 
 def test_every_curated_agent_is_answered_one_way_and_only_one() -> None:
@@ -51,30 +54,35 @@ def test_every_curated_agent_is_answered_one_way_and_only_one() -> None:
 
 @pytest.mark.parametrize("profile", ANSWERED)
 @pytest.mark.parametrize(
-    ("label", "answer"), (("Allow", PermissionAnswer.ONCE), ("Deny", PermissionAnswer.REJECT))
+    ("label", "answer"),
+    (
+        ("✅ Allow once", PermissionAnswer.ONCE),
+        ("♾️ Always allow", PermissionAnswer.ALWAYS),
+        ("🚫 Deny", PermissionAnswer.REJECT),
+    ),
 )
 async def test_the_notice_shows_the_request_and_a_press_answers_it(profile, label, answer) -> None:
     phone = await asked_phone(profile)
     assert "in /work\nrm -rf build" in phone.text
-    assert {"Allow", "Deny"} <= set(phone.buttons)
+    assert ANSWERS <= set(phone.buttons)
 
     assert await phone.press(phone.buttons[label]) == [None]
 
     assert phone.sessions.agent.told == [("r1", answer)]
-    assert f"Answered: {label}." in phone.text
-    assert not {"Allow", "Deny"} & set(phone.buttons)
+    assert f"✅ Answered: {label.partition(' ')[2]}" in phone.text
+    assert not ANSWERS & set(phone.buttons)
     assert len(phone.chat.content_messages) == 1, "the notice did not become the chat's screen"
 
 
 @pytest.mark.parametrize("profile", ANSWERED)
 async def test_a_second_press_is_dropped(profile) -> None:
     phone = await asked_phone(profile)
-    allow, deny = phone.buttons["Allow"], phone.buttons["Deny"]
+    allow, deny = phone.buttons["✅ Allow once"], phone.buttons["🚫 Deny"]
     for token in (allow, allow, deny):
         await phone.press(token)
 
     assert phone.sessions.agent.told == [("r1", PermissionAnswer.ONCE)]
-    assert "Answered: Allow." in phone.text
+    assert "✅ Answered: Allow once" in phone.text
 
 
 @pytest.mark.parametrize("profile", ANSWERED)
@@ -84,7 +92,7 @@ async def test_an_ask_answered_in_the_pane_says_so_and_loses_its_buttons(profile
     await phone.later()
 
     assert "Answered in the pane" in phone.text
-    assert not {"Allow", "Deny"} & set(phone.buttons)
+    assert not ANSWERS & set(phone.buttons)
 
 
 @pytest.mark.parametrize("profile", ANSWERED)
@@ -93,7 +101,7 @@ async def test_a_press_on_an_ask_that_is_over_sends_nothing(profile, now) -> Non
     """Pressed before the notice was looked at again, so its buttons are still there."""
     phone = await asked_phone(profile)
     phone.sessions.agent.pending = now
-    await phone.press(phone.buttons["Allow"])
+    await phone.press(phone.buttons["✅ Allow once"])
 
     assert phone.sessions.agent.told == []
     assert "that request is no longer waiting" in phone.text
@@ -102,14 +110,14 @@ async def test_a_press_on_an_ask_that_is_over_sends_nothing(profile, now) -> Non
 @pytest.mark.parametrize("profile", ANSWERED)
 async def test_a_button_of_a_replaced_ask_does_not_answer_the_next(profile) -> None:
     phone = await asked_phone(profile)
-    old = phone.buttons["Allow"]
+    old = phone.buttons["✅ Allow once"]
     phone.sessions.agent.pending = NEXT
     await phone.later()
     said = await phone.press(old)
 
     assert "no longer waiting" in (said[0] or "")
     assert phone.sessions.agent.told == []
-    await phone.press(phone.buttons["Deny"])
+    await phone.press(phone.buttons["🚫 Deny"])
     assert phone.sessions.agent.told == [("r2", PermissionAnswer.REJECT)]
 
 
@@ -117,12 +125,12 @@ async def test_a_button_of_a_replaced_ask_does_not_answer_the_next(profile) -> N
 async def test_an_agent_that_cannot_be_reached_says_so_and_can_be_asked_again(profile) -> None:
     phone = await asked_phone(profile)
     phone.sessions.agent.reachable = False
-    await phone.press(phone.buttons["Allow"])
+    await phone.press(phone.buttons["✅ Allow once"])
 
     assert phone.sessions.agent.told == []
     assert "cannot be reached" in phone.text and "stays in its pane" in phone.text
     phone.sessions.agent.reachable = True
-    await phone.press(phone.buttons["Allow"])
+    await phone.press(phone.buttons["✅ Allow once"])
     assert phone.sessions.agent.told == [("r1", PermissionAnswer.ONCE)]
 
 
@@ -138,7 +146,7 @@ async def test_an_agent_without_the_control_keeps_the_notice_it_had(profile) -> 
 async def test_the_session_page_offers_the_same_ask(profile) -> None:
     phone = AskPhone(AskSessions(profile, AskingAgent()))
     detail = await phone.boundary.sessions._detail_reply(str(phone.sessions.record.session_id))
-    labels = {unpadded(button.text) for row in detail.keyboard for button in row}
+    labels = {unmarked(unpadded(button.text)) for row in detail.keyboard for button in row}
 
     assert {"Allow once", "Always allow", "Deny"} <= labels
     assert "rm -rf build" in html.unescape(detail.text)
@@ -181,7 +189,7 @@ async def _bot_page(sessions: AskSessions):
     phone = AskPhone(sessions)
     page = await phone.boundary.sessions._detail_reply(str(sessions.record.session_id))
     text = html.unescape(re.sub(r"</?(?:b|i|pre|code|blockquote)[^>]*>", "", page.text))
-    return phone, text, {unpadded(button.text) for row in page.keyboard for button in row}
+    return phone, text, {unmarked(unpadded(button.text)) for row in page.keyboard for button in row}
 
 
 @pytest.mark.parametrize("profile", ON_THE_CONSOLE)
@@ -312,8 +320,8 @@ async def test_a_request_too_long_to_show_has_no_answer_on_either_surface(profil
     for shown in (text, phone.text, " ".join(rows.values())):
         assert "Change (+0 -0): 0.py" in shown and "and 10 more" in shown
         assert "Cannot be shown whole here" in shown
-    for offered in (buttons, set(phone.buttons), set(rows.values())):
-        assert not {"Allow", "Allow once", "Deny"} & offered
+    for offered in (buttons, set(map(unmarked, phone.buttons)), set(rows.values())):
+        assert not {"Allow once", "Always allow", "Deny"} & offered
 
 
 @pytest.mark.parametrize("profile", ON_THE_CONSOLE)

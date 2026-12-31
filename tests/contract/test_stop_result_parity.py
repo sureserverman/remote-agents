@@ -45,6 +45,7 @@ imported the constants would keep passing if a rename changed what the adapter a
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 from html import unescape
 
@@ -207,7 +208,8 @@ async def test_each_surface_says_a_stop_did_not_take_effect(
     """The first claim: something is said at all. This is the literal text of BL-008."""
     rendered = await said(_record(), detail)
     assert rendered.strip(), f"{surface_name} rendered nothing for {detail}"
-    assert "still running" in rendered.casefold() or "did not take effect" in rendered.casefold(), (
+    failed = ("still running", "did not take effect", "not stopped")
+    assert any(words in rendered.casefold() for words in failed), (
         f"{surface_name} reported {detail} as {rendered!r}, which does not say the stop failed"
     )
 
@@ -494,5 +496,10 @@ async def test_both_surfaces_say_a_stopped_session_may_have_left_work_running(
     for name, render in SURFACES if action == "graceful" else FORCE_SURFACES:
         rendered = await render(_record(), "turn_may_continue")
         assert "Its agent may still be working in the shared service." in rendered, name
-        assert "has ended" in rendered or "no longer listed" in rendered, (name, rendered)
+        assert re.search(
+            "has ended|no longer listed|<b>Stopped</b>|Force stopped", rendered, re.I
+        ), (
+            name,
+            rendered,
+        )
         assert "did not take effect" not in rendered, (name, rendered)

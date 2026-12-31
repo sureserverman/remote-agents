@@ -123,6 +123,7 @@ async def test_controls_keep_the_neighbor_alive_through_a_guarded_replacement(tm
         ]
         print("Keyboard", json.dumps(keyboard, ensure_ascii=False))
         await press("Demo · Codex · regular · #1")
+        await press("More")
         await press("Rename")
         await bot.text(chat.message_update("Limits"), None)
         phone = board().text
@@ -160,6 +161,7 @@ async def test_controls_keep_the_neighbor_alive_through_a_guarded_replacement(tm
         # One press acts (DEC-169): the card's button replaces, and its result names the
         # folder and the permissions the question used to show.
         flag.touch()
+        await press("More")
         confirm = _button(board(), "Fresh session")
         await bot.callback(chat.press(confirm), None)
         result = board().text

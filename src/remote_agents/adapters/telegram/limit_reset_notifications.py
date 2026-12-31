@@ -1,7 +1,7 @@
-"""The one sentence the owner reads when a provider wiped its meters ahead of schedule.
+"""The one notice the owner reads when a provider wiped its meters ahead of schedule.
 
-`Claude limits were reset early — 5h 91% → 2%, week 64% → 0%` — one message per provider per
-event (DEC-097), naming every window that moved and what it moved from.
+`📊 <b>Limits reset early</b>`, then `{icon} {account} · 5h 91% → 2%, week 64% → 0%` — one message
+per provider per event (DEC-097), naming every window that moved and what it moved from.
 
 **Nothing here decides whether a reset happened.** `application/limit_resets.py` holds that
 rule and holds it once (DEC-043, DEC-007); this module is handed the verdict and writes it down.
@@ -34,13 +34,15 @@ from telegram.constants import ParseMode
 
 from remote_agents.adapters.telegram.expiring_notices import ExpiringMessages
 from remote_agents.adapters.telegram.flood import FloodGate
+from remote_agents.adapters.telegram.grammar import notice
+from remote_agents.adapters.telegram.labels import MARKS
 from remote_agents.application.early_reset_setting import (
     DEFAULT_EARLY_RESET_NOTICE,
     early_reset_lifetime,
 )
 from remote_agents.application.limit_resets import EarlyReset, detect
 from remote_agents.application.notification_policy import REFUSALS_BEFORE_ABANDONING
-from remote_agents.application.session_views import whole_percent
+from remote_agents.application.session_views import short_label, whole_percent
 from remote_agents.ports.expiring_notices import ExpiringNoticeStore
 from remote_agents.ports.limit_account import AccountLimits
 
@@ -50,8 +52,8 @@ _LOG = logging.getLogger(__name__)
 NOTICE_KIND = "limit-reset"
 
 
-def limit_reset_message(provider: str, resets: tuple[EarlyReset, ...]) -> str:
-    """The sentence for one provider's early reset, or nothing when nothing reset.
+def limit_reset_message(provider: str, resets: tuple[EarlyReset, ...], *, icon: str = "") -> str:
+    """The notice for one provider's early reset, or nothing when nothing reset.
 
     The empty answer is a real one rather than a guard against a caller mistake: the notifier
     asks per provider on every pass and most passes have nothing to say, and a headline with no
@@ -65,11 +67,15 @@ def limit_reset_message(provider: str, resets: tuple[EarlyReset, ...]) -> str:
     if not resets:
         return ""
     moved = ", ".join(
-        f"{escape(reset.label)} {whole_percent(reset.previous_percent)}%"
+        f"{escape(short_label(reset.label))} {whole_percent(reset.previous_percent)}%"
         f" → {whole_percent(reset.current_percent)}%"
         for reset in resets
     )
-    return f"{escape(provider)} limits were reset early — {moved}"
+    return notice(
+        MARKS["settings.limits"].glyph,
+        "Limits reset early",
+        f"{icon}{escape(provider)} · {moved}",
+    )
 
 
 class LimitResetNotifier:
@@ -111,8 +117,11 @@ class LimitResetNotifier:
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
         choice: Callable[[], Awaitable[str]] | None = None,
         notices: ExpiringNoticeStore | None = None,
+        icon_for: Callable[[str], str] | None = None,
     ) -> None:
         self._limits = limits
+        #: An account's icon as markup with its space, empty for one that is no agent's own.
+        self._icon_for = icon_for
         self._view = view
         #: How a provider is named for the owner. Handed in for the reason the module docstring
         #: gives: naming one here would be a second naming site, free to drift from the first.
@@ -209,7 +218,11 @@ class LimitResetNotifier:
             # still undelivered replaces it rather than queueing beside it — the later sentence
             # is the truer one, and two notifications about one wipe is the shape DEC-031's
             # one-per-pass clause exists to prevent.
-            self._pending[key] = limit_reset_message(self._name_for(key), for_this_provider)
+            self._pending[key] = limit_reset_message(
+                self._name_for(key),
+                for_this_provider,
+                icon="" if self._icon_for is None else self._icon_for(key),
+            )
             # **The new sentence starts its own count.** Refusals recorded against the event it
             # replaces are about a message nobody will ever send now; carried over, they would
             # let a fresh wipe be abandoned on its first real attempt at delivery, on the

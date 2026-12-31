@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
+from collections import Counter
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
+from functools import partial
 from html import escape
 from operator import not_
 from typing import Protocol
@@ -14,7 +17,9 @@ from remote_agents.adapters.telegram.callbacks import (
     split_model_entity,
     split_permission_entity,
 )
-from remote_agents.adapters.telegram.labels import MARKS
+from remote_agents.adapters.telegram.grammar import STALE, Html, refused, result
+from remote_agents.adapters.telegram.labels import MARKS, button
+from remote_agents.adapters.telegram.navigation import back_label, notice_line, paired_rows
 from remote_agents.adapters.telegram.presenters import Button, RenderedMessage
 from remote_agents.adapters.telegram.screen import ScreenActions
 from remote_agents.adapters.telegram.screen import reply_arguments as _reply_arguments
@@ -35,13 +40,13 @@ from remote_agents.application.host_remote_control import (
     HostRemoteControlCommand,
     PairingAction,
     first_profile,
+    host_remote_control_age,
     host_remote_control_directions,
     host_remote_control_explanation,
     host_remote_control_timed_word,
     opencode_pairing_action_label,
     opencode_pairing_line,
     opencode_pairing_offer_text,
-    opencode_pairing_refusal_text,
     opencode_pairing_result_text,
     opencode_pairing_state_key,
     pair_available,
@@ -62,8 +67,8 @@ from remote_agents.application.model_defaults import (
 from remote_agents.application.permission_presets import (
     PERMISSION_EFFECT,
     PERMISSION_INHERIT_LABEL,
-    PERMISSION_TITLE,
     permission_label,
+    permission_word,
 )
 from remote_agents.application.provider_settings import (
     RemoteControlDefaultSetting,
@@ -81,7 +86,11 @@ from remote_agents.application.restart_resume_setting import (
     RESTART_RESUME_TITLE,
 )
 from remote_agents.application.resume_setting import RESUME_LABELS, RESUME_TITLE
-from remote_agents.application.rollover_setting import ROLLOVER_LABELS, ROLLOVER_TITLE
+from remote_agents.application.rollover_setting import (
+    ROLLOVER_LABELS,
+    ROLLOVER_ROW,
+    ROLLOVER_TITLE,
+)
 from remote_agents.application.settings_sections import (
     SECTION_TITLES,
     SectionKey,
@@ -94,7 +103,6 @@ from remote_agents.domain.remote_control import (
     RemoteControlDefault,
     RemoteControlState,
 )
-from remote_agents.ports.host_pairing import PairingFailure
 from remote_agents.ports.host_remote_control import CodexRemoteControlBusy
 from remote_agents.ports.limit_account import AccountId
 
@@ -209,6 +217,61 @@ press the toggle forever without ever being told that.
 """
 
 
+#: How long one reading of the root's summaries is waited for.
+_SUMMARY_SECONDS = 2.0
+
+_UNREAD = "could not be read"
+
+_REMOTE_HINT = "Each button shows what is set now."
+_TAP_HINT = "One tap changes a value. Each button shows what is set now."
+
+#: The switch word of a connection the root can call on or off. A connection that is neither,
+#: such as a daemon that is not running, is `unknown` and never `off`.
+_SUMMARY_CONNECTIONS = {
+    HostConnection.CONNECTED: "on",
+    HostConnection.CONNECTING: "on",
+    HostConnection.DISABLED: "off",
+}
+
+
+_NO_MODEL_DEFAULTS = (MODEL_EFFORT_TITLE, "is unavailable on this machine.")
+
+
+def _changed_since(title: str) -> Html:
+    """A button drawn over a value that has been stored anew since."""
+    return Html(f"{STALE}\n{escape(title)} is not what that button showed. Nothing was changed.")
+
+
+def _heading(section: SectionKey, title: str) -> str:
+    """`♻️ <b>Recovery</b>`: a section's mark and its title."""
+    return f"{MARKS[f'settings.{section.value}'].glyph} <b>{escape(title)}</b>"
+
+
+def _now(title: str, value: str) -> Html:
+    return Html(f"✅ <b>{escape(title)}</b> is now {escape(value)}")
+
+
+def _failed(title: str, words: str) -> Html:
+    """A setting that did not do what was pressed; `words` is plain text."""
+    return Html(f"⚠️ <b>{escape(title)}</b> {escape(words)}")
+
+
+def _led(screen: RenderedMessage, notice: str) -> RenderedMessage:
+    """The screen under the line a press is answered with, where there is one."""
+    if not notice:
+        return screen
+    return replace(screen, text=f"{notice_line(notice)}{screen.text}")
+
+
+async def _bounded[T](read: Awaitable[T]) -> T | None:
+    """One reading for the root, or None where it failed or did not come in time."""
+    try:
+        async with asyncio.timeout(_SUMMARY_SECONDS):
+            return await read
+    except Exception:
+        return None
+
+
 def _host_entity(profile_id: ProfileId, direction: RemoteControlState) -> str:
     """What a direction button carries: whose switch it is, and which way."""
     return f"{profile_id}|{direction.value}"
@@ -318,7 +381,7 @@ async def _read_value[T](
 ) -> T | None:
     """Keep the other controls usable when one provider cannot supply its reading."""
     if read is None:
-        lines.extend(("", f"{escape(title)} is unavailable."))
+        lines.extend(("", f"{escape(title)} is unavailable on this machine."))
         return None
     if observed is not None:
         return observed
@@ -357,14 +420,12 @@ class SettingsScreens(ScreenActions):
         """
         pairing = self.backend.host_pairing
         if pairing is None:
-            return self._message("OpenCode pairing is unavailable on this host.")
+            return self._message("OpenCode pairing is unavailable on this machine.")
         reading, proposals = await pairing.offered()
         lines = [
-            f"<b>{escape(OPENCODE_PAIRING_TITLE)}</b>",
-            f"<code>{escape(opencode_pairing_line(reading))}</code>",
+            _heading(SectionKey.REMOTE, OPENCODE_PAIRING_TITLE),
+            escape(opencode_pairing_line(reading)),
         ]
-        if notice:
-            lines.append(escape(notice))
         lines.extend(
             (
                 escape(OPENCODE_PAIRING_STATE_NOTES[reading.state]),
@@ -381,7 +442,8 @@ class SettingsScreens(ScreenActions):
             )
         rows = tuple(
             (
-                Button(
+                button(
+                    "settings.remote",
                     _PAIRING_ACTION_LABELS[proposal.action],
                     self._callback(
                         _PAIRING_PRESS_CALLBACKS[proposal.action],
@@ -392,12 +454,13 @@ class SettingsScreens(ScreenActions):
             )
             for proposal in proposals
         )
-        return self._message(
+        screen = self._message(
             "\n".join(lines),
             rows,
             back=self._callback("settings.section", "remote"),
-            back_label="‹ Back to Remote Control",
+            back_label=back_label(SECTION_TITLES[SectionKey.REMOTE]),
         )
+        return _led(screen, notice)
 
     async def pairing_action_reply(
         self, action: str, token: str = "", message_id: int = 0, snapshot: str = ""
@@ -411,7 +474,7 @@ class SettingsScreens(ScreenActions):
         pairing = self.backend.host_pairing
         chosen = _PAIRING_PRESS_ACTIONS.get(action)
         if pairing is None:
-            return self._message("OpenCode pairing is unavailable on this host.")
+            return self._message("OpenCode pairing is unavailable on this machine.")
         if chosen is None:
             return await self.pairing_reply()
         if not self.callbacks.claim_mutation(
@@ -420,25 +483,25 @@ class SettingsScreens(ScreenActions):
             chat_id=self.owner_chat_id,
             message_id=message_id,
         ):
-            return self._message("That action has already run.")
+            return await self.pairing_reply(STALE)
         proposal = await pairing.propose(chosen)
         if not snapshot or snapshot != opencode_pairing_state_key(proposal):
-            return await self.pairing_reply(
-                notice=opencode_pairing_refusal_text(PairingFailure.STALE_STATE)
-            )
+            return await self.pairing_reply(STALE)
         if not proposal.allowed:
-            return await self.pairing_reply(notice=opencode_pairing_result_text(proposal))
+            return await self.pairing_reply(notice=refused(opencode_pairing_result_text(proposal)))
         try:
             outcome = await pairing.confirm(proposal, idempotency_key=token, confirmed=True)
         except DuplicateCommandError:
-            return self._message("That action has already run.")
+            return await self.pairing_reply(STALE)
         except Exception:
-            return await self.pairing_reply(notice="The shared service did not confirm the change.")
-        return await self.pairing_reply(notice=opencode_pairing_result_text(outcome))
+            return await self.pairing_reply(
+                notice=refused("The shared service did not confirm the change.")
+            )
+        return await self.pairing_reply(notice=refused(opencode_pairing_result_text(outcome)))
 
     def _host_unavailable(self) -> RenderedMessage:
         """What a composition that declared no host capability answers, at every door."""
-        return self._message("Remote Control for this machine is unavailable.")
+        return self._message("Remote Control is unavailable on this machine.")
 
     def _host_profile(self, entity_id: str) -> ProfileId | None:
         """The agent whose switch a host button names, or None for one that is not wired.
@@ -467,8 +530,9 @@ class SettingsScreens(ScreenActions):
         # One press acts (DEC-169, OD-19): each direction button is the change itself, a
         # one-shot token, and what it costs is said here, above it, before the press.
         buttons = tuple(
-            Button(
-                f"{MARKS['settings.remote'].glyph} {HOST_REMOTE_CONTROL_LABELS[direction]}",
+            button(
+                "settings.remote",
+                HOST_REMOTE_CONTROL_LABELS[direction],
                 self._callback(
                     "host.remote.set", _host_entity(profile_id, direction), mutation=True
                 ),
@@ -486,20 +550,21 @@ class SettingsScreens(ScreenActions):
         # mints is the idempotency key the request will carry.
         if pair_available(status, spec):
             buttons += (
-                Button(
-                    f"{MARKS['settings.remote'].glyph} Pair a phone",
+                button(
+                    "settings.remote",
+                    "Pair a phone",
                     self._callback("host.remote.pair", str(profile_id), mutation=True),
                 ),
             )
         explanation = host_remote_control_explanation(status, spec, _HOST_CONNECTION_EXPLANATIONS)
         note = f"\n{escape(status.note)}" if status.note else ""
         return self._message(
-            f"<b>{escape(spec.title)}</b>\n"
-            f"<code>{self._host_reading(status)}</code>{note}\n"
+            f"{_heading(SectionKey.REMOTE, spec.title)}\n"
+            f"{self._host_reading(status)}{note}\n"
             f"{escape(explanation)}{cautions}",
-            (buttons,) if buttons else (),
+            tuple((one,) for one in buttons),
             back=self._callback("settings.section", "remote"),
-            back_label="‹ Back to Remote Control",
+            back_label=back_label(SECTION_TITLES[SectionKey.REMOTE]),
         )
 
     async def host_reply(self, entity_id: str = "") -> RenderedMessage:
@@ -533,14 +598,14 @@ class SettingsScreens(ScreenActions):
         control = self.backend.host_remote_controls[profile_id]
         direction = _host_direction(entity_id)
         if direction is None:
-            return _reply_arguments(self._message("That Remote Control request is incomplete."))
+            return _reply_arguments(_led(await self.host_reply(entity_id), STALE))
         if not self.callbacks.claim_mutation(
             token,
             owner_id=self.owner_user_id,
             chat_id=self.owner_chat_id,
             message_id=message_id,
         ):
-            return _reply_arguments(self._message("That action has already run."))
+            return _reply_arguments(_led(await self.host_reply(entity_id), STALE))
         try:
             status = await control.set_state(HostRemoteControlCommand(direction, token))
         except CodexRemoteControlBusy:
@@ -548,8 +613,12 @@ class SettingsScreens(ScreenActions):
             # restart the daemon under it (BL-037). Nothing was run.
             return _reply_arguments(
                 self._message(
-                    "A Codex session is still starting, so Remote Control was not changed. "
-                    "Try again in a moment."
+                    result(
+                        "Not changed",
+                        worked=False,
+                        why="A Codex session is still starting, so Remote Control was not "
+                        "changed. Try again in a moment.",
+                    )
                 )
             )
         # The reading the host now reports, not the direction that was asked for. A screen
@@ -558,34 +627,169 @@ class SettingsScreens(ScreenActions):
         # that reading is exactly what the owner needs in order to decide what to do next.
         return _reply_arguments(self._host_remote_screen(profile_id, status))
 
-    def root(self, notice: str = "") -> RenderedMessage:
-        lines = ["<b>Settings</b>", "Choose what to configure on this machine."]
-        if notice:
-            lines.append(notice)
-        rows = []
-        for section, title, available in available_sections(self.backend):
+    async def root(self, notice: str = "") -> RenderedMessage:
+        """Each section's mark and title over one line of what it holds now."""
+        sections = available_sections(self.backend)
+        summaries = dict(
+            zip(
+                (key for key, _title, available in sections if available),
+                await asyncio.gather(
+                    *(self._summary(key) for key, _title, available in sections if available)
+                ),
+                strict=True,
+            )
+        )
+        blocks = [f"{MARKS['settings'].glyph} <b>Settings</b> · this machine"]
+        buttons = []
+        for key, title, available in sections:
+            section = SectionKey(key)
+            line = summaries[key] if available else "unavailable on this machine"
+            blocks.append(f"{_heading(section, title)}\n{line}")
             if not available:
-                lines.append(f"{title} is unavailable.")
-            elif section == SectionKey.PERMISSIONS:
-                rows.append(
-                    (Button(title, self._callback("settings.permissions.open", "default")),)
-                )
-            else:
-                rows.append((Button(title, self._callback("settings.section", section)),))
-        return self._message("\n\n".join(lines), tuple(rows))
+                continue
+            callback = (
+                self._callback("settings.permissions.open", "default")
+                if section == SectionKey.PERMISSIONS
+                else self._callback("settings.section", key)
+            )
+            buttons.append(button(f"settings.{key}", title, callback))
+        return _led(self._message("\n\n".join(blocks), paired_rows(buttons)), notice)
 
-    def _group(self, lines, rows) -> RenderedMessage:
+    async def _summary(self, section: str) -> str:
+        """One section's line, as markup. It reads only what the section's own page reads."""
+        summaries = {
+            SectionKey.REMOTE.value: self._remote_summary,
+            SectionKey.PERMISSIONS.value: self._permissions_summary,
+            SectionKey.MODEL.value: self._model_summary,
+            SectionKey.LIMITS.value: self._limits_summary,
+            SectionKey.RECOVERY.value: self._recovery_summary,
+        }
+        try:
+            return await summaries[section]()
+        except Exception:
+            return _UNREAD
+
+    async def _remote_summary(self) -> str:
+        """The switches of this computer, then what new sessions start with."""
+        switches = self.backend.host_remote_controls.values()
+        defaults = self.backend.remote_control_defaults.values()
+        statuses, stored = await asyncio.gather(
+            asyncio.gather(*(_bounded(switch.status()) for switch in switches)),
+            asyncio.gather(*(_bounded(setting.port.read()) for setting in defaults)),
+        )
+        parts = []
+        for switch, status in zip(switches, statuses, strict=True):
+            name = switch.spec.row.partition(" · ")[0]
+            if status is None:
+                word = _UNREAD
+            elif status.reason:
+                word = "unknown"
+            elif status.connection is HostConnection.UNREACHABLE:
+                word = _UNREAD
+            else:
+                word = _SUMMARY_CONNECTIONS.get(status.connection, "unknown")
+                age = host_remote_control_age(status)
+                if age is not None:
+                    word = f"{word} ({age})"
+            parts.append(f"{name} {word}")
+        for setting, value in zip(defaults, stored, strict=True):
+            name = setting.spec.row.partition(" · ")[0]
+            if value is None:
+                parts.append(f"{name} new sessions {_UNREAD}")
+                continue
+            label = REMOTE_CONTROL_DEFAULT_LABELS[value]
+            join = "with " if value is RemoteControlDefault.PROVIDER_DEFAULT else ""
+            parts.append(f"{name} starts {join}{label}")
+        pairing = self.backend.host_pairing
+        if not parts and pairing is not None:
+            reading = await _bounded(pairing.reading())
+            parts.append(_UNREAD if reading is None else opencode_pairing_line(reading))
+        return escape(" · ".join(parts), quote=False)
+
+    async def _permissions_summary(self) -> str:
+        settings = self.backend.permission_presets
+        values = await asyncio.gather(
+            *(_bounded(settings.read(profile_id)) for profile_id in settings.profiles)
+        )
+        if None in values:
+            return _UNREAD
+        counted = f"{len(values)} {'agent' if len(values) == 1 else 'agents'}"
+        if not values:
+            return counted
+        label, count = Counter(map(permission_word, values)).most_common(1)[0]
+        start = "all" if count == len(values) else "most"
+        return f"{counted} · {start} start on {escape(label, quote=False)}"
+
+    async def _model_summary(self) -> str:
+        """The first agent with a model set. One that cannot be read before it hides which
+        that is."""
+        settings = self.backend.model_defaults
+        values = await asyncio.gather(
+            *(_bounded(settings.read(profile_id)) for profile_id in settings.profiles)
+        )
+        for profile_id, current in zip(settings.profiles, values, strict=True):
+            if current is None:
+                return _UNREAD
+            if current.model is not None:
+                line = (
+                    f"{settings.row(profile_id)} {settings.model_word(current.model)} · "
+                    f"{settings.effort_word(current.effort)}"
+                )
+                return escape(line, quote=False)
+        return "agents' own defaults"
+
+    async def _limits_summary(self) -> str:
+        """An account with no switch is always read; one with a switch is, unless it is off."""
+        accounts = self.backend.limit_accounts
+        switched = switched_accounts(accounts)
+        early = self.backend.early_reset_notice
+
+        async def early_choice() -> str | None:
+            return None if early is None else await _bounded(early.read())
+
+        values, notice = await asyncio.gather(
+            asyncio.gather(*(_bounded(setting.port.read()) for setting in switched)),
+            early_choice(),
+        )
+        if None in values:
+            parts = [f"accounts {_UNREAD}"]
+        else:
+            count = len(accounts) - values.count("off")
+            parts = [f"{count} {'account' if count == 1 else 'accounts'} read"]
+        if early is not None:
+            parts.append(f"early reset notice {_UNREAD if notice is None else notice}")
+        return escape(" · ".join(parts), quote=False)
+
+    async def _recovery_summary(self) -> str:
+        """Restarts and roll over; resume after a limit only where neither is wired."""
+        wired = [
+            (words, switch)
+            for words, switch in (
+                ("resume after restart", self.backend.resume_interrupted),
+                ("roll over", self.backend.auto_rollover),
+            )
+            if switch is not None
+        ] or [("resume after a limit", self.backend.resume_after_limit)]
+        values = await asyncio.gather(*(_bounded(switch.read()) for _words, switch in wired))
+        return " · ".join(
+            f"{words} {_UNREAD if value is None else 'on' if value else 'off'}"
+            for (words, _switch), value in zip(wired, values, strict=True)
+        )
+
+    def _group(self, section: SectionKey, hint: str, lines, rows) -> RenderedMessage:
+        """A section's page: its mark and title, one hint, then what its rows are to be told."""
+        head = [_heading(section, SECTION_TITLES[section]), f"<i>{escape(hint, quote=False)}</i>"]
         return self._message(
-            "\n".join(lines),
+            "\n".join((*head, *lines)),
             tuple(rows),
             back=self._callback("settings.open", "default"),
-            back_label="‹ Back to Settings",
+            back_label=back_label("Settings"),
         )
 
     async def remote(
         self, landed: Mapping[ProfileId, RemoteControlDefault] | None = None
     ) -> RenderedMessage:
-        lines = [f"<b>{SECTION_TITLES[SectionKey.REMOTE]}</b>"]
+        lines: list[str] = []
         rows: list[tuple[Button, ...]] = []
         switches = self.backend.host_remote_controls
         defaults = self.backend.remote_control_defaults
@@ -604,8 +808,9 @@ class SettingsScreens(ScreenActions):
                     lines.append(escape(f"{held}. {press}"))
                 rows.append(
                     (
-                        Button(
-                            f"{MARKS['settings.remote'].glyph} {held}",
+                        button(
+                            "settings.remote",
+                            held,
                             # The value the press writes: the other surface may have written since.
                             self._callback(
                                 _remote_default_action(setting),
@@ -621,8 +826,9 @@ class SettingsScreens(ScreenActions):
             if status is not None:
                 rows.append(
                     (
-                        Button(
-                            f"{MARKS['settings.remote'].glyph} {title}: "
+                        button(
+                            "settings.remote",
+                            f"{title}: "
                             f"{host_remote_control_timed_word(_host_word(status), status)}",
                             self._callback("host.remote.open", str(profile_id)),
                         ),
@@ -634,13 +840,14 @@ class SettingsScreens(ScreenActions):
             if reading is not None:
                 rows.append(
                     (
-                        Button(
-                            f"{MARKS['settings.remote'].glyph} {opencode_pairing_line(reading)}",
+                        button(
+                            "settings.remote",
+                            opencode_pairing_line(reading),
                             self._callback("pair.open", "pair"),
                         ),
                     )
                 )
-        return self._group(lines, rows)
+        return self._group(SectionKey.REMOTE, _REMOTE_HINT, lines, rows)
 
     async def limits(
         self,
@@ -651,7 +858,7 @@ class SettingsScreens(ScreenActions):
 
         `landed` carries a value a press just read back, so the redraw does not read it twice.
         """
-        lines = [f"<b>{SECTION_TITLES[SectionKey.LIMITS]}</b>"]
+        lines: list[str] = []
         rows: list[tuple[Button, ...]] = []
         for setting in switched_accounts(self.backend.limit_accounts):
             spec = setting.spec
@@ -674,8 +881,9 @@ class SettingsScreens(ScreenActions):
                     )
                 rows.append(
                     (
-                        Button(
-                            f"{MARKS['settings.limits'].glyph} {spec.title}: {word}",
+                        button(
+                            "settings.limits",
+                            f"{spec.title}: {word}",
                             self._callback(
                                 _LIMITS_STEP,
                                 f"{setting.account}|{_shown(chosen)}",
@@ -694,14 +902,15 @@ class SettingsScreens(ScreenActions):
         if chosen_early is not None:
             rows.append(
                 (
-                    Button(
-                        f"{MARKS['settings.limits'].glyph} {EARLY_RESET_TITLE}: "
+                    button(
+                        "settings.limits",
+                        f"{EARLY_RESET_TITLE}: "
                         f"{EARLY_RESET_LABELS.get(chosen_early, chosen_early)}",
                         self._callback("settings.early_reset", _shown(chosen_early), mutation=True),
                     ),
                 )
             )
-        return self._group(lines, rows)
+        return self._group(SectionKey.LIMITS, _TAP_HINT, lines, rows)
 
     async def recovery(
         self,
@@ -709,8 +918,7 @@ class SettingsScreens(ScreenActions):
         resume_interrupted: bool | None = None,
         rollover: bool | None = None,
     ) -> RenderedMessage:
-        mark = MARKS["settings.recovery"].glyph
-        lines = [f"<b>{SECTION_TITLES[SectionKey.RECOVERY]}</b>"]
+        lines: list[str] = []
         rows: list[tuple[Button, ...]] = []
         switch = self.backend.resume_after_limit
         chosen_resume = await _read_value(
@@ -719,8 +927,9 @@ class SettingsScreens(ScreenActions):
         if chosen_resume is not None:
             rows.append(
                 (
-                    Button(
-                        f"{mark} {RESUME_TITLE}: {RESUME_LABELS[chosen_resume]}",
+                    button(
+                        "settings.recovery",
+                        f"{RESUME_TITLE}: {RESUME_LABELS[chosen_resume]}",
                         self._callback(
                             "settings.resume_after_limit", _shown(chosen_resume), mutation=True
                         ),
@@ -737,8 +946,9 @@ class SettingsScreens(ScreenActions):
         if chosen_restart is not None:
             rows.append(
                 (
-                    Button(
-                        f"{mark} {RESTART_RESUME_TITLE}: {RESTART_RESUME_LABELS[chosen_restart]}",
+                    button(
+                        "settings.recovery",
+                        f"{RESTART_RESUME_TITLE}: {RESTART_RESUME_LABELS[chosen_restart]}",
                         self._callback(
                             "settings.resume_interrupted", _shown(chosen_restart), mutation=True
                         ),
@@ -755,25 +965,24 @@ class SettingsScreens(ScreenActions):
         if chosen_rollover is not None:
             rows.append(
                 (
-                    Button(
-                        f"{mark} {ROLLOVER_TITLE}: {ROLLOVER_LABELS[chosen_rollover]}",
+                    button(
+                        "settings.recovery",
+                        f"{ROLLOVER_ROW}: {ROLLOVER_LABELS[chosen_rollover]}",
                         self._callback(
                             "settings.auto_rollover", _shown(chosen_rollover), mutation=True
                         ),
                     ),
                 )
             )
-        return self._group(lines, rows)
+        return self._group(SectionKey.RECOVERY, _TAP_HINT, lines, rows)
 
     async def _permission_agents(self, notice: str = "") -> RenderedMessage:
         """One row for each agent that takes presets, with the default it starts with, and a line
         for each that takes none."""
         settings = self.backend.permission_presets
         if settings is None:
-            return self._message("Launch permissions are unavailable.")
-        lines, rows = [f"<b>{PERMISSION_TITLE}</b>", PERMISSION_EFFECT], []
-        if notice:
-            lines.append(escape(notice))
+            return self._message("Launch permissions are unavailable on this machine.")
+        lines, rows = [], []
         for profile_id in settings.profiles:
             title = settings.title(profile_id)
             try:
@@ -784,22 +993,24 @@ class SettingsScreens(ScreenActions):
                 lines.append(f"{escape(title)} could not be read: {escape(str(error))}")
                 label = title
             rows.append(
-                (Button(label, self._callback("settings.permissions.pick", str(profile_id))),)
+                (
+                    button(
+                        "settings.permissions",
+                        label,
+                        self._callback("settings.permissions.pick", str(profile_id)),
+                    ),
+                )
             )
         lines += map(escape, settings.unoffered.values())
-        return self._group(lines, rows)
+        screen = self._group(SectionKey.PERMISSIONS, PERMISSION_EFFECT, lines, rows)
+        return _led(screen, notice)
 
     async def model_defaults_page(self, notice: str = "") -> RenderedMessage:
         """One model row and one effort row for each agent that declares a default."""
         settings = self.backend.model_defaults
         if settings is None:
-            return self._message("Model and effort are unavailable on this host.")
-        lines = [
-            f"<b>{escape(MODEL_EFFORT_TITLE)}</b>",
-            "Applies to new sessions. A resumed conversation keeps its own model and effort.",
-        ]
-        if notice:
-            lines.append(escape(notice))
+            return self._message("Model and effort are unavailable on this machine.")
+        lines: list[str] = []
         values = {}
         for profile_id in settings.profiles:
             try:
@@ -815,7 +1026,9 @@ class SettingsScreens(ScreenActions):
                 continue
             label = f"{settings.model_row(profile_id)}: {settings.model_word(current.model)}"
             entity = model_entity(str(profile_id), current.model)
-            rows.append((Button(label, self._callback("settings.model.edit", entity)),))
+            rows.append(
+                (button("settings.model", label, self._callback("settings.model.edit", entity)),)
+            )
         for profile_id in settings.profiles:
             current = values.get(profile_id)
             if current is None:
@@ -824,47 +1037,49 @@ class SettingsScreens(ScreenActions):
             entity = model_entity(str(profile_id), current.effort)
             rows.append(
                 (
-                    Button(
+                    button(
+                        "settings.model",
                         label,
                         self._callback("settings.effort.step", entity, mutation=True),
                     ),
                 )
             )
         lines += [escape(said) for said in settings.unoffered.values()]
-        return self._group(lines, rows)
+        screen = self._group(
+            SectionKey.MODEL,
+            "Applies to new sessions. A resumed conversation keeps its own model and effort.",
+            lines,
+            rows,
+        )
+        return _led(screen, notice)
 
     async def _model_effort_reply(
         self, entity_id: str, token: str, message_id: int
     ) -> dict[str, object]:
         settings = self.backend.model_defaults
         if settings is None:
-            return _reply_arguments(self.root("Model and effort is unavailable."))
+            return _reply_arguments(await self.root(_failed(*_NO_MODEL_DEFAULTS)))
         try:
             profile, shown = split_model_entity(entity_id)
             profile_id = ProfileId(profile)
             if profile_id not in settings.profiles:
-                return _reply_arguments(self.root("Model and effort is unavailable."))
+                return _reply_arguments(await self.root(_failed(*_NO_MODEL_DEFAULTS)))
             current = await settings.read(profile_id)
         except Exception as error:
-            screen = await self.model_defaults_page()
-            notice = f"Model and effort could not be read: {escape(str(error))}"
-            return _reply_arguments(replace(screen, text=f"{notice}\n\n{screen.text}"))
+            notice = _failed(MODEL_EFFORT_TITLE, f"could not be read: {error}")
+            return _reply_arguments(await self.model_defaults_page(notice))
         if not self.callbacks.claim_mutation(
             token, owner_id=self.owner_user_id, chat_id=self.owner_chat_id, message_id=message_id
         ):
-            return _reply_arguments(self._message("That action has already run."))
+            return _reply_arguments(await self.model_defaults_page(STALE))
         title = settings.effort_row(profile_id)
         if current.effort != stored_choice(shown):
-            screen = await self.model_defaults_page()
-            notice = (
-                f"{escape(title)} is not what that button showed. Nothing was changed. "
-                "Read the row and press again."
-            )
-            return _reply_arguments(replace(screen, text=f"{notice}\n\n{screen.text}"))
+            return _reply_arguments(await self.model_defaults_page(_changed_since(title)))
         if not settings.profiles[profile_id].effort_levels:
-            notice = (
-                f"{escape(title)}: {escape(settings.row(profile_id))} declares no effort "
-                "levels to choose here."
+            notice = _failed(
+                title,
+                f"was not changed: {settings.row(profile_id)} declares no effort levels to "
+                "choose here.",
             )
             return _reply_arguments(await self.model_defaults_page(notice))
         try:
@@ -872,11 +1087,10 @@ class SettingsScreens(ScreenActions):
             await settings.set_effort(profile_id, intended, shown=shown)
             landed = await settings.read(profile_id)
         except Exception as error:
-            screen = await self.model_defaults_page()
-            notice = f"{escape(title)} could not be changed: {escape(str(error))}"
-            return _reply_arguments(replace(screen, text=f"{notice}\n\n{screen.text}"))
+            notice = _failed(title, f"could not be changed: {error}")
+            return _reply_arguments(await self.model_defaults_page(notice))
         return _reply_arguments(
-            await self.model_defaults_page(f"{title}: {settings.effort_word(landed.effort)}")
+            await self.model_defaults_page(_now(title, settings.effort_word(landed.effort)))
         )
 
     async def _clear_model_default(
@@ -884,24 +1098,26 @@ class SettingsScreens(ScreenActions):
     ) -> dict[str, object]:
         settings = self.backend.model_defaults
         if settings is None:
-            return _reply_arguments(self.root("Model and effort is unavailable."))
+            return _reply_arguments(await self.root(_failed(*_NO_MODEL_DEFAULTS)))
         if not self.callbacks.claim_mutation(
             token, owner_id=self.owner_user_id, chat_id=self.owner_chat_id, message_id=message_id
         ):
-            return _reply_arguments(self._message("That action has already run."))
+            return _reply_arguments(await self.model_defaults_page(STALE))
         try:
             profile, shown = split_model_entity(entity_id)
             profile_id = ProfileId(profile)
             if profile_id not in settings.profiles:
-                return _reply_arguments(self.root("Model and effort is unavailable."))
+                return _reply_arguments(await self.root(_failed(*_NO_MODEL_DEFAULTS)))
             await settings.set_model(profile_id, None, shown=shown)
         except Exception as error:
             return _reply_arguments(
-                await self.model_defaults_page(f"Could not clear the model default: {error}")
+                await self.model_defaults_page(
+                    result("Could not clear the model default", worked=False, why=str(error))
+                )
             )
         return _reply_arguments(
             await self.model_defaults_page(
-                f"{settings.model_row(profile_id)}: {settings.model_word(None)}"
+                _now(settings.model_row(profile_id), settings.model_word(None))
             )
         )
 
@@ -910,12 +1126,14 @@ class SettingsScreens(ScreenActions):
         the entity is `project|agent`, in the envelope of an earlier pick."""
         settings = self.backend.permission_presets
         if settings is None:
-            return self._message("Launch permissions are unavailable.")
+            return self._message("Launch permissions are unavailable on this machine.")
         try:
             entity, selected = split_permission_entity(entity_id)
             profile_id = ProfileId(entity.rpartition("|")[2])
             if profile_id not in settings.profiles:
-                return self._message("Launch permissions are unavailable for this agent.")
+                return self._message(
+                    "Launch permissions are unavailable on this machine for this agent."
+                )
             current = selected or await settings.read(profile_id)
         except Exception as error:
             return self._message(f"Launch permissions could not be read: {escape(str(error))}")
@@ -923,7 +1141,7 @@ class SettingsScreens(ScreenActions):
         offered = settings.choices(profile_id)
         choices = tuple(
             (
-                Button(
+                (partial(button, "settings.permissions") if for_default else Button)(
                     choice.label + (" ✓" if choice.value == current else ""),
                     self._callback(
                         f"{flow}.permissions.set",
@@ -944,14 +1162,16 @@ class SettingsScreens(ScreenActions):
                 ),
             )
         lines = [
-            PERMISSION_EFFECT
+            f"<i>{PERMISSION_EFFECT}</i>"
             if for_default
             else "Choose for this session only. The Settings default stays unchanged."
         ]
         lacks = settings.lacks(profile_id)
         if lacks is not None:
             lines.append(escape(lacks))
-        text = f"<b>{escape(settings.title(profile_id))}</b>\n" + "\n".join(lines)
+        title = settings.title(profile_id)
+        head = _heading(SectionKey.PERMISSIONS, title) if for_default else f"<b>{escape(title)}</b>"
+        text = f"{head}\n" + "\n".join(lines)
         text += "\n\n" + "\n".join(
             f"{escape(choice.label)}: {escape(choice.description)}" for choice in offered
         )
@@ -960,7 +1180,8 @@ class SettingsScreens(ScreenActions):
             if for_default
             else self._callback("launch.agents", entity_id)
         )
-        return self._message(text, choices, back=back, back_label="Cancel")
+        said = back_label(SECTION_TITLES[SectionKey.PERMISSIONS]) if for_default else "Cancel"
+        return self._message(text, choices, back=back, back_label=said)
 
     async def _settings_permissions_reply(
         self,
@@ -970,7 +1191,9 @@ class SettingsScreens(ScreenActions):
     ) -> dict[str, object]:
         settings = self.backend.permission_presets
         if settings is None:
-            return _reply_arguments(self._message("Launch permissions are unavailable."))
+            return _reply_arguments(
+                self._message("Launch permissions are unavailable on this machine.")
+            )
         try:
             agent, selected = split_permission_entity(value)
             profile_id = ProfileId(agent)
@@ -978,26 +1201,27 @@ class SettingsScreens(ScreenActions):
             selected = None
         # A button drawn before a choice named its agent carries the bare value, and is refused.
         if selected is None or selected not in settings.profiles.get(profile_id, ()):
-            return _reply_arguments(self._message("That permission choice is no longer available."))
+            return _reply_arguments(await self._permission_agents(STALE))
         if not self.callbacks.claim_mutation(
             token,
             owner_id=self.owner_user_id,
             chat_id=self.owner_chat_id,
             message_id=message_id,
         ):
-            return _reply_arguments(self._message("That action has already run."))
+            return _reply_arguments(await self._permission_agents(STALE))
         try:
             await settings.set(profile_id, selected)
         except Exception as error:
             return _reply_arguments(
                 self._message(
-                    f"Could not save launch permissions: {escape(str(error))}",
+                    result("Could not save launch permissions", worked=False, why=str(error)),
                     back=self._callback("settings.open", "default"),
+                    back_label=back_label("Settings"),
                 )
             )
         return _reply_arguments(
             await self._permission_agents(
-                f"{settings.title(profile_id)}: {permission_label(selected)}"
+                _now(settings.title(profile_id), permission_label(selected))
             )
         )
 
@@ -1025,37 +1249,36 @@ class SettingsScreens(ScreenActions):
         that did not.
         """
         if choice is None:
-            return _reply_arguments(self.root(f"{title} is unavailable."))
+            return _reply_arguments(
+                await self.root(_failed(title, "is unavailable on this machine."))
+            )
         if not self.callbacks.claim_mutation(
             token, owner_id=self.owner_user_id, chat_id=self.owner_chat_id, message_id=message_id
         ):
-            return _reply_arguments(self._message("That action has already run."))
+            return _reply_arguments(_led(await draw(None), STALE))
         # The terminal may have written since the button was drawn. Read before advancing
         # and after writing so that the row shows what the two frontends now share.
         try:
             held = None if carried else await choice.read()
             if shown not in (None, _NAMES_NO_VALUE) and _shown(held) != shown:
-                screen = await draw(held)
-                notice = (
-                    f"{escape(title)} is not what that button showed. Nothing was changed. "
-                    "Read the row and press again."
-                )
-                return _reply_arguments(replace(screen, text=f"{notice}\n\n{screen.text}"))
+                return _reply_arguments(_led(await draw(held), _changed_since(title)))
             intended = advance(held)
             await choice.write(intended)
             landed = await choice.read()
         except Exception:
-            return _reply_arguments(self.root(f"{title} could not be changed or verified."))
+            return _reply_arguments(
+                await self.root(_failed(title, "could not be changed or verified."))
+            )
         screen = await draw(landed)
         if landed == intended and holds_for:
-            notice = escape(f"{title} is now {labels.get(landed, str(landed))}. {holds_for}")
-            screen = replace(screen, text=f"{notice}\n\n{screen.text}")
+            said = _now(title, labels.get(landed, str(landed)))
+            screen = _led(screen, Html(f"{said}\n{escape(holds_for)}"))
         if landed != intended:
             notice = (
-                f"{escape(title)} could not be changed; it is still "
+                f"⚠️ <b>{escape(title)}</b> could not be changed; it is still "
                 f"<code>{escape(labels.get(landed, str(landed)))}</code>. {escape(by_hand)}"
             ).rstrip()
-            screen = replace(screen, text=f"{notice}\n\n{screen.text}")
+            screen = _led(screen, Html(notice))
         return _reply_arguments(screen)
 
     async def _limits_reply(
@@ -1127,9 +1350,8 @@ class SettingsScreens(ScreenActions):
         )
 
     async def _limits_unchanged(self, why: str) -> dict[str, object]:
-        screen = await self.limits()
-        notice = f"{why} Nothing was changed. Read the rows and press again."
-        return _reply_arguments(replace(screen, text=f"{notice}\n\n{screen.text}"))
+        notice = Html(f"{STALE}\n{why} Nothing was changed.")
+        return _reply_arguments(_led(await self.limits(), notice))
 
     async def _pairing_reply_for(
         self, action: str, entity_id: str, token: str, message_id: int
@@ -1140,7 +1362,7 @@ class SettingsScreens(ScreenActions):
             return await self.pairing_reply()
         if action in _PAIRING_PRESS_ACTIONS:
             return await self.pairing_action_reply(action, token, message_id, snapshot=entity_id)
-        return self._message("That pairing request is no longer available.")
+        return await self.pairing_reply(STALE)
 
     async def reply_for(
         self, action: str, entity_id: str, token: str, message_id: int
@@ -1159,7 +1381,7 @@ class SettingsScreens(ScreenActions):
             group = groups.get(entity_id)
             if group is not None:
                 return _reply_arguments(await group())
-            return _reply_arguments(self.root("That group is unavailable."))
+            return _reply_arguments(await self.root(STALE))
         if action == "host.remote.open":
             return _reply_arguments(await self.host_reply(entity_id))
         if action == "host.remote":
@@ -1213,7 +1435,7 @@ class SettingsScreens(ScreenActions):
                 shown=entity_id,
             )
         if action == "settings.open":
-            return _reply_arguments(self.root())
+            return _reply_arguments(await self.root())
         if action == "settings.permissions.open":
             return _reply_arguments(await self._permission_agents())
         if action == "settings.permissions.pick":
@@ -1244,4 +1466,4 @@ class SettingsScreens(ScreenActions):
         reply = await self._limits_reply(action, entity_id, token, message_id)
         if reply is not None:
             return reply
-        return _reply_arguments(self.root("That action is no longer available."))
+        return _reply_arguments(await self.root(STALE))

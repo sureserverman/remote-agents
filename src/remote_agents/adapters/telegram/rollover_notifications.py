@@ -1,9 +1,10 @@
 """The one message a failed rollover sends: which session, why in words, and that it was kept.
 
-`Rollover failed: claude in remote-agents #3 — the successor did not take over within 30 minutes;
-predecessor preserved` -- naming a successor left open where the failure left one, and, for a
-stop that did not go through, that the successor has taken over and the stop is the owner's to
-finish (force stop stays theirs, DEC-007). "Preserved" is said only where it is known.
+`🔁 <b>Rollover failed</b> · 6m`, the subject, then `The successor did not take over within 30
+minutes. Predecessor preserved.` -- naming a successor left open where the failure left one, and,
+for a stop that did not go through, that the successor has taken over and the stop is the owner's
+to finish (force stop stays theirs, DEC-007). "Preserved" is said only where it is known. It ends
+in `↗ Open #n` while the predecessor is still a session.
 
 **At most once, never twice.** The pass tells at the terminal move, which the store makes once,
 and the queue is in memory: a `serve` restart while a refused notice is held drops it, with no
@@ -34,7 +35,15 @@ from telegram.constants import ParseMode
 
 from remote_agents.adapters.telegram.expiring_notices import ExpiringMessages
 from remote_agents.adapters.telegram.flood import FloodGate
+from remote_agents.adapters.telegram.grammar import notice
+from remote_agents.adapters.telegram.labels import MARKS, AgentIcons
+from remote_agents.adapters.telegram.notifications import (
+    attach_open,
+    session_subject,
+    unnumbered_subject,
+)
 from remote_agents.application.notification_policy import rollover_told
+from remote_agents.application.relative_time import age_short
 from remote_agents.application.rollover import (
     ADOPTION_PATIENCE,
     NOT_IDLE_PATIENCE,
@@ -46,7 +55,9 @@ from remote_agents.application.rollover import (
     RolloverReport,
 )
 from remote_agents.domain.cli_generation import launch_token
+from remote_agents.domain.models import SessionRecord
 from remote_agents.domain.rollover import RolloverKind, RolloverState
+from remote_agents.ports.callback_state import CallbackStatePort
 from remote_agents.ports.expiring_notices import ExpiringNoticeStore
 from remote_agents.ports.rollover_store import TRUST_UNANSWERED
 
@@ -180,31 +191,38 @@ def _dialog(detail: str | None) -> bool:
     return bool(detail) and detail != TRUST_UNANSWERED
 
 
-def rollover_message(report: RolloverReport, *, project_name: str) -> str:
-    """The sentence for one ended rollover, or nothing for an end the policy does not tell."""
+def _sentence(why: str) -> str:
+    """A reason's own words as a sentence: only its first letter and its final stop change."""
+    return f"{why[:1].upper()}{why[1:]}" + ("" if why.endswith(".") else ".")
+
+
+def rollover_message(
+    report: RolloverReport, *, project_name: str, icons: AgentIcons = AgentIcons()
+) -> str:
+    """The notice for one ended rollover, or nothing for an end the policy does not tell."""
     rollover = report.rollover
     if not rollover_told(rollover.state):
         return ""
-    # The label the session's own screens show; a session no longer stored has only its profile.
-    agent = (
-        launch_token(str(rollover.profile_id))
-        if report.predecessor is None
-        else report.predecessor.display.agent_label
-    )
-    session = f"{escape(agent)} in {escape(project_name)}"
-    if report.predecessor is not None:
-        session = f"{session} #{report.predecessor.display.sequence}"
+    if report.predecessor is None:
+        # A session no longer stored has only its profile, and no number.
+        agent = escape(launch_token(str(rollover.profile_id)))
+        about = unnumbered_subject(icons, rollover.profile_id, project_name, agent)
+    else:
+        about = session_subject(icons, report.predecessor, project_name)
+    mark = MARKS["session.rollover"].glyph
+    age = age_short(rollover.updated_at)
     code = rollover.failure_code or ""
     if rollover.state is RolloverState.STOP_FAILED:
         why = _WHY_STOP.get(code, escape(code) or "the stop was not confirmed")
         if _adds(rollover.failure_detail, code):
             # What the pass saw, stored with the ending (R12).
             why = f"{why} ({escape(rollover.failure_detail or '')})"
-        kept = "" if code in _STOP_MAY_HAVE_LANDED else "; predecessor preserved"
-        return (
-            f"Rollover stop failed: {session} — {why}{kept}. Its successor has taken over: "
-            "stop this session when it is done, or force stop it"
+        kept = "" if code in _STOP_MAY_HAVE_LANDED else " Predecessor preserved."
+        words = (
+            f"{_sentence(why)}{kept} Its successor has taken over: "
+            "stop this session when it is done, or force stop it."
         )
+        return notice(mark, "Rollover stop failed", about, words, age=age)
     # Only before a successor exists: from its launch on, a note rollover fails as a workflow's.
     asking = rollover.kind is RolloverKind.NOTE and rollover.successor_session_id is None
     words = _WHY_NOTE.get(code) if asking else None
@@ -224,18 +242,19 @@ def rollover_message(report: RolloverReport, *, project_name: str) -> str:
             f"{_HOURS_TRUST} hours after it was first held; answer it in its pane or stop it, "
             "then ask again"
         )
-    text = f"Rollover failed: {session} — {why}"
+    text = _sentence(why)
     if code not in _PREDECESSOR_NOT_KEPT:
-        text = f"{text}; predecessor preserved"
+        text = f"{text} Predecessor preserved."
     if code in SUCCESSOR_LEFT_OPEN and rollover.successor_session_id is not None:
         number = "" if report.successor is None else f" #{report.successor.display.sequence}"
-        text = f"{text}. Its successor{number} is still open: stop it if it is not needed"
-    return text
+        text = f"{text} Its successor{number} is still open: stop it if it is not needed."
+    return notice(mark, "Rollover failed", about, text, age=age)
 
 
 @dataclass
 class _Held:
-    text: str
+    report: RolloverReport
+    """Worded at each try, so that the age it says is the one at sending."""
     rollover_id: str
     refused_since: datetime | None = None
 
@@ -256,8 +275,18 @@ class RolloverNotifier:
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
         notices: ExpiringNoticeStore | None = None,
         settled: Callable[[str], Awaitable[bool]] | None = None,
+        icons: AgentIcons = AgentIcons(),
+        session: Callable[[str], Awaitable[SessionRecord | None]] | None = None,
+        callbacks: CallbackStatePort | None = None,
+        owner_user_id: int = 0,
     ) -> None:
         self._view = view
+        self._icons = icons
+        #: The session by id while it is still one, and what mints its Open button. Either one
+        #: left out sends the notice without the button.
+        self._session = session
+        self._callbacks = callbacks
+        self._owner_user_id = owner_user_id
         self._project_name = project_name
         self._flood = flood if flood is not None else FloodGate()
         self._messages = ExpiringMessages(
@@ -274,18 +303,22 @@ class RolloverNotifier:
 
     @property
     def pending(self) -> tuple[str, ...]:
-        return tuple(held.text for held in self._pending)
+        return tuple(self._text(held.report) for held in self._pending)
+
+    def _text(self, report: RolloverReport) -> str:
+        return rollover_message(
+            report,
+            project_name=self._project_name(str(report.rollover.project_id)),
+            icons=self._icons,
+        )
 
     def attach(self, bot: object) -> None:
         self._bot = bot
 
     async def notify(self, report: RolloverReport) -> None:
         """Queue the rollover's message and send what is outstanding. Never raises."""
-        text = rollover_message(
-            report, project_name=self._project_name(str(report.rollover.project_id))
-        )
-        if text:
-            self._pending.append(_Held(text, report.rollover.id))
+        if self._text(report):
+            self._pending.append(_Held(report, report.rollover.id))
         await self.pass_once()
 
     async def pass_once(self) -> None:
@@ -312,7 +345,7 @@ class RolloverNotifier:
                     return
             try:
                 message_id = await self._view.send_apart(  # type: ignore[attr-defined]
-                    self._bot, {"text": held.text, "parse_mode": ParseMode.HTML}
+                    self._bot, {"text": self._text(held.report), "parse_mode": ParseMode.HTML}
                 )
             except Exception:
                 now = self._now()
@@ -322,9 +355,31 @@ class RolloverNotifier:
                     self._pending.remove(held)
                 return
             self._pending.remove(held)
+            await self._offer_open(held.report, message_id)
             await self._messages.sent(
                 self._bot,
                 message_id,
                 subject=held.rollover_id,
                 expires_at=self._now() + NOTICE_LIFETIME,
             )
+
+    async def _offer_open(self, report: RolloverReport, message_id: int) -> None:
+        predecessor = report.predecessor
+        if predecessor is None or self._session is None or self._callbacks is None:
+            return
+        session_id = str(predecessor.session_id)
+        try:
+            if await self._session(session_id) is None:
+                return
+        except Exception:
+            _LOG.warning("a rollover notice was sent without its Open session button")
+            return
+        await attach_open(
+            self._bot,
+            self._callbacks,
+            owner_user_id=self._owner_user_id,
+            chat_id=self._view.chat_id,  # type: ignore[attr-defined]
+            session_id=session_id,
+            number=predecessor.display.sequence,
+            message_id=message_id,
+        )

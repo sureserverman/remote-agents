@@ -249,10 +249,10 @@ def _backend(book: RolloverBook):
 
 
 async def _bot_notes(book: RolloverBook) -> dict[int, str]:
-    """Each row's second line as the bot sent it, unescaped, keyed by its sequence."""
+    """What each row says after its name, as the bot sent it, unescaped, keyed by its sequence."""
     boundary = build_private_bot(7, 11, backend=_backend(book))
     reply = await boundary.sessions._sessions_reply()
-    lines = dict(re.findall(r"</b> #(\d+)\n<code>(.*?)</code>", reply.text))
+    lines = dict(re.findall(r"^<b>#(\d+) .*?</b> — (.*)$", reply.text, re.M))
     return {int(sequence): html.unescape(line) for sequence, line in lines.items()}
 
 
@@ -285,7 +285,7 @@ async def _tui_rows(book: RolloverBook) -> dict[int, str]:
 async def test_both_surfaces_draw_the_same_rollover_notes(tmp_path: Path) -> None:
     """The one comparison in this file with teeth: each surface's own rendered rows, one backend.
 
-    The bot's second line ends with the note; the local row carries it after the sequence. The
+    The bot's row ends with the note; the local row carries it after the sequence. The
     words are pinned against literals, so a surface that dropped the mark (or drew the note
     from anywhere but `session_views`) fails here rather than agreeing with itself.
     """

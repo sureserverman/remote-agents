@@ -120,15 +120,16 @@ async def test_a_host_that_wired_no_toggle_is_told_rather_than_left_pressing() -
     assert ON not in _labels(chat.content_messages[0])
 
 
-async def test_the_sessions_screen_reports_this_machine_beneath_the_plan_limits() -> None:
+async def test_the_settings_root_reports_this_machine_and_the_sessions_screen_does_not() -> None:
     boundary = _boundary(FakeHostRemoteControl(HostConnection.CONNECTED))
     chat = FakeChat()
 
     await boundary.sessions_command(chat.message_update("/sessions"), None)
 
     text = chat.content_messages[0].text
-    assert f"{CODEX_HOST.title} · on (Paisleys-Blender)" in text, text
-    assert text.index("Limits") < text.index(CODEX_HOST.title)
+    assert "Limits" in text and CODEX_HOST.title not in text, text
+    await boundary.settings_command(chat.message_update("/settings"), None)
+    assert "Codex on" in chat.content_messages[0].text
 
 
 async def test_help_names_the_host_toggle_only_where_this_composition_wired_one() -> None:
@@ -153,8 +154,7 @@ async def test_help_says_what_the_host_switch_opens_in_the_declared_words() -> N
     await boundary.help_command(chat.message_update("/help"), None)
 
     text = chat.content_messages[0].text
-    assert spec.title in text
-    assert spec.summary in text
+    assert f"/remote — {spec.title}" in text
 
 
 async def test_a_pairing_code_is_never_put_back_at_the_bottom_of_the_chat() -> None:

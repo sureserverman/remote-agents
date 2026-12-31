@@ -200,7 +200,7 @@ async def test_telegram_hook_choices_precede_inspect_and_keep_folder_decline_off
     sessions = Reviewing(_record(SessionState.STARTING), dialog="a hook review")
     boundary = build_private_bot(7, 11, backend=backend_for(sessions=sessions))
     detail = await boundary.sessions._detail_reply(str(sessions.record.session_id))
-    assert _buttons(detail)[:2] == ["Trust all and continue", "Continue without trusting"]
+    assert _buttons(detail)[:2] == ["✅ Trust all and continue", "🚫 Continue without trusting"]
     assert "4 hooks are new or changed" in detail.text
     assert "outside the sandbox" in detail.text
     assert any("Inspect" in text for text in _buttons(detail))

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import secrets
@@ -14,16 +13,29 @@ from math import ceil
 from pathlib import Path
 
 from remote_agents.adapters.telegram.ask_notice import (
+    ANSWER_UNCONFIRMED,
     NOT_ANSWERED,
     request_markup,
     unanswerable_markup,
 )
-from remote_agents.adapters.telegram.inspection import InspectionResult
-from remote_agents.adapters.telegram.labels import MARKS, action_button_label
-from remote_agents.adapters.telegram.limits_block import TITLE, limits_block, limits_pages
-from remote_agents.adapters.telegram.navigation import _button_rows, _page_number, notice_line
+from remote_agents.adapters.telegram.grammar import (
+    SESSION_ENDED,
+    STALE,
+    expandable,
+    subject,
+)
+from remote_agents.adapters.telegram.grammar import result as result_line
+from remote_agents.adapters.telegram.inspection import InspectionResult, inspection_text
+from remote_agents.adapters.telegram.labels import MARKS, button, marked
+from remote_agents.adapters.telegram.limits_block import TITLE, WIDTH, limits_line, limits_pages
+from remote_agents.adapters.telegram.navigation import (
+    _page_number,
+    back_label,
+    notice_line,
+    paging_row,
+    paired_rows,
+)
 from remote_agents.adapters.telegram.presenters import (
-    UNIFORM_ROW_WIDTH,
     Button,
     RenderedMessage,
     bounded_text,
@@ -107,8 +119,14 @@ from remote_agents.application.session_form import (
     not_the_one_shown,
     settles_inline,
 )
-from remote_agents.application.session_queue import QueueEntry, QueueMutation, queue_sentence
+from remote_agents.application.session_queue import (
+    QueueEntry,
+    QueueMutation,
+    QueueReceipt,
+    queue_sentence,
+)
 from remote_agents.application.session_views import (
+    AGENT_SAID_LABEL,
     LimitRow,
     RolloverMark,
     SessionGit,
@@ -123,17 +141,16 @@ from remote_agents.application.session_views import (
     owner_dialog,
     rollover_marks,
     server_line,
-    session_lines,
+    session_generation,
     session_row_parts,
     state_emoji,
+    state_group,
     steered_sentence,
     usage_lines,
     waiting_sessions,
-    with_token,
 )
 from remote_agents.application.stops import ROLLOVER_CANCELLED, execute_stop
 from remote_agents.domain.models import (
-    OrphanProvenance,
     ProfileId,
     SessionId,
     SessionRecord,
@@ -143,7 +160,11 @@ from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.domain.remote_control import RemoteControlState
 from remote_agents.domain.trust import TrustState
 from remote_agents.domain.trust import answerable as trust_answerable
-from remote_agents.ports.agent_control import PendingPermission, PermissionAnswer
+from remote_agents.ports.agent_control import (
+    PendingForm,
+    PendingPermission,
+    PermissionAnswer,
+)
 from remote_agents.ports.agent_usage import AgentUsage, ContextWindow, LimitsAbsence
 from remote_agents.ports.hook_review import HookAnswer
 from remote_agents.ports.host_remote_control import CodexRemoteControlBusy
@@ -244,15 +265,16 @@ ASK_CALLBACKS = {
 }
 
 _GROUP_TITLES: dict[StateGroup, str] = {
-    StateGroup.ACTIVE: "ACTIVE",
-    StateGroup.IN_TRANSITION: "IN TRANSITION",
-    StateGroup.NEEDS_ATTENTION: "NEEDS ATTENTION",
-    StateGroup.PRESERVED: "PRESERVED",
+    StateGroup.NEEDS_ATTENTION: "Needs attention",
+    StateGroup.ACTIVE: "Active",
+    StateGroup.IN_TRANSITION: "In transition",
+    StateGroup.PRESERVED: "Preserved",
 }
-"""What each bucket is headed on the sessions list. The bucket is the shared decision
-(`session_views.StateGroup`); the heading is this surface's sentence (DEC-043)."""
+"""What each bucket is headed on the sessions list, in the order this surface lists them. The
+bucket is the shared decision (`session_views.StateGroup`); the heading and the order are this
+surface's (DEC-043): on a phone, what waits for the owner comes first."""
 
-_BACK_TO_SESSIONS = "\u2039 Back to sessions"  # ‹ Back to sessions
+_GROUP_ORDER = tuple(_GROUP_TITLES)
 
 _FACT_LABEL_WIDTH = 8
 """`context`, `remote`, `pane` padded to eight columns, so the values in the detail's fact block
@@ -321,11 +343,6 @@ _QUEUED_LINE_WIDTH = 48
 """How much of a waiting message's first line the session screen shows."""
 
 
-def _state_explanation(state: SessionState, orphan_provenance: OrphanProvenance | None) -> str:
-    """Defer to the shared mapping so both surfaces describe a state identically."""
-    return explain_state(state, orphan_provenance)
-
-
 def git_facts(read: SessionGit | None) -> tuple[tuple[str, str], ...]:
     """The detail's `git` fact, or none: the shared `git_line`, labelled at `_FACT_LABEL_WIDTH`
     like every other fact (DEC-091). No summary -- no reader, a folder outside git, a read that
@@ -335,23 +352,60 @@ def git_facts(read: SessionGit | None) -> tuple[tuple[str, str], ...]:
     return (("git", git_line(read.summary, shared=read.shared)),)
 
 
-def session_state_line(
+def session_words(
     record: SessionRecord,
     context: ContextWindow | None,
     rollover: RolloverMark | None,
-    token: str,
     *,
     mark_at: int | None = None,
     waiting: bool = False,
     unreported: bool = False,
 ) -> str:
-    """A row's monospace second line, `state · age[ · gauge][ · note]`, with the git token after
-    it when the whole fits `UNIFORM_ROW_WIDTH`. The identity has a line of its own above, so
-    the token can never push it out; at the narrow width the token goes first, whole."""
-    _first, second = session_lines(
+    """What a row of the list says after the name: only what its group's heading does not.
+
+    `3h · context 62%` under Active, `untrusted · 3m` under Needs attention. A note that already
+    states the context (`context_mark`) stands in for the figure."""
+    parts = session_row_parts(
         record, context, rollover, mark_at=mark_at, waiting=waiting, unreported=unreported
     )
-    return with_token(second, token, UNIFORM_ROW_WIDTH)
+    said = [parts.age]
+    if waiting or parts.group in {StateGroup.NEEDS_ATTENTION, StateGroup.IN_TRANSITION}:
+        said.insert(0, parts.state)
+    if parts.gauge is not None and context_mark(context, mark_at) is None:
+        # The share without its bar, or the bare count where no ceiling is known (DEC-061).
+        said.append(f"context {parts.gauge.rpartition(' ')[2]}")
+    if parts.note is not None:
+        said.append(parts.note)
+    return " · ".join(said)
+
+
+def fact_lines(label: str, value: str) -> list[str]:
+    """One fact as the lines a phone shows whole: it breaks at a ` · ` and goes on under itself."""
+    lines: list[str] = []
+    line = label.ljust(_FACT_LABEL_WIDTH) + " "
+    begun = False
+    for part in value.split(" · "):
+        if begun and len(line) + 3 + len(part) > WIDTH:
+            lines.append(line)
+            line, begun = " " * (_FACT_LABEL_WIDTH + 1), False
+        line += f" · {part}" if begun else part
+        begun = True
+    return [*lines, line]
+
+
+def session_label(record: SessionRecord) -> str:
+    """`#7 remote-agents`: a session on a button and in a title, as plain words."""
+    return f"#{record.display.sequence} {record.display.project_slug}"
+
+
+def _lines(*parts: str) -> str:
+    return "\n".join(part for part in parts if part)
+
+
+def _sentence(words: str) -> str:
+    """A shared reason, which starts in lower case and has no stop, as a sentence of its own."""
+    words = words[:1].upper() + words[1:]
+    return words if not words or words.endswith((".", "?", "!")) else f"{words}."
 
 
 def _first_line(text: str) -> str:
@@ -382,8 +436,6 @@ class SessionListState:
 class SessionScreens(ScreenActions):
     list_state: SessionListState
     mark_screen: Callable[[str], None]
-    _host_remote_block: Callable[[], Awaitable[str]]
-    _claude_default_block: Callable[[], Awaitable[str]]
     _inspection_result: Callable[[str], Awaitable[InspectionResult | None]]
     _listed_records: Callable[[], Awaitable[tuple[SessionRecord, ...]]]
     _record: Callable[[str], Awaitable[SessionRecord | None]]
@@ -409,59 +461,39 @@ class SessionScreens(ScreenActions):
         records: tuple[SessionRecord, ...] | None = None,
         waiting: Mapping[str, str] | None = None,
     ) -> RenderedMessage:
-        """Render one page of managed sessions: grouped, two lines a row, a picker per row.
+        """Render one page of managed sessions: grouped, one line a row, a picker per row.
 
         This list is unbounded in a way the project list is not — every launch adds a row
         and only reconciliation takes one away — so it pages for the same reason: a keyboard
         tall enough to push the message off the screen is unusable on a phone, and Telegram
         caps the buttons one keyboard may carry.
 
-        **The rows live in the message text, not on the buttons.** A keyboard button cannot
-        hold a newline, and the two-line row is the redesign's whole answer to a list nobody
-        could scan: the identity in bold on one line, the state, age and gauge in monospace
-        on the next. The buttons become short pickers -- `🟢 <mark> #7 remote-agents`, the
-        mark being the agent's (`glyphs`), absent for a profile that declares none -- in the same
+        **The rows live in the message text, not on the buttons.** The text says what each
+        session is doing; the buttons are short pickers -- `<icon> #7 remote-agents`, the icon
+        being the agent's (`icons`), absent for a profile that declares none -- in the same
         order as the text, two to a row.
 
-        **Grouped by `StateGroup`, in its fixed order, and a bucket with nothing in it is not
-        drawn.** The grouping is the shared decision (`session_views.state_group`); the
-        headings are this surface's words. The header's emoji legend is the count: `Sessions
-        · 6  🟢 2 · 🟡 1 · 🔴 2 · ⚪ 1`, counted from the *whole* listing rather than the page,
-        and never from a second read -- two reads can disagree, because a session can end
-        between them. A bucket at zero is left out of the legend for the same reason it is
-        left out of the body.
+        **Grouped by `StateGroup`, in this surface's order (`_GROUP_ORDER`), and a bucket with
+        nothing in it is not drawn.** The grouping is the shared decision
+        (`session_views.state_group`); the headings are this surface's words. Each heading's
+        count is of the *whole* listing rather than the page, and never from a second read -- two
+        reads can disagree, because a session can end between them.
 
         `notice` is the lead line an action that *ended somewhere else* leaves here — the
-        outcome of a stop, which lands on this list rather than on a screen of its own.
-        It is escaped because it carries wording derived from a `StopFailure`, and it is
+        outcome of a stop, which lands on this list rather than on a screen of its own. It is
         rendered above the heading rather than below it so the owner reads what happened
         before they read the list it happened to. It reaches the empty branch too.
 
-        **Budget.** A page of eight two-line rows over the limits block of four accounts at their
-        widest measures about 1,050 UTF-16 units against `MAX_TELEGRAM_TEXT_UNITS`, so the page
-        size stays at eight.
         Every string here passes `escape()` and then `presenters._message` (DEC-014).
         """
         # Handed in by the store-driven redraw, which has already read them to decide whether
         # this page is worth drawing at all. Every other caller reads them here as before.
         records = await self._listed_records() if records is None else records
-        counts = group_counts(records)
-        legend = " · ".join(
-            f"{group_emoji(group)} {count}" for group, count in counts.items() if count
-        )
-        heading_counts = f" · {len(records)}" + (f"  {legend}" if legend else "")
         # Read once, above the branch, because both branches render it. The empty branch needs
         # it for the reason `notice` already reaches there: stopping the last session is exactly
         # when this list is empty, and an agent's week window does not stop existing because
         # nothing is running against it right now.
         spent = await self._limit_block()
-        # Read beside the limits and for the same reasons: both branches render it, and the
-        # empty one needs it most -- a machine's enrollment does not stop being a fact because
-        # nothing is running against it right now.
-        host = await self._host_remote_block()
-        # Read beside the host's, not under it: the two subjects are independent settings, so
-        # a composition that wired one and not the other must still get the one it wired.
-        claude = await self._claude_default_block()
         # Marked here, above the empty-list return, and not once at the bottom. Below the
         # return it missed the "Nothing is running." screen entirely -- so the one page an
         # owner is most likely to have open when they launch was the one page a store change
@@ -472,15 +504,12 @@ class SessionScreens(ScreenActions):
         # one must not leave one where a concurrent render can take it.
         if mark:
             self.mark_screen("sessions")
+        title = f"{notice_line(notice)}{marked('sessions', '<b>Sessions</b>')} · {len(records)}"
         if not records:
             self.list_state.page = 1
             self.list_state.waiting = frozenset()
             # No way on in the body: the keyboard carries Projects.
-            return self._message(
-                f"{notice_line(notice)}<b>Sessions</b>{heading_counts}\n"
-                f"Nothing is running.{spent}{host}{claude}",
-                self._schedules_entry(),
-            )
+            return self._message(f"{title}\n\nNothing is running.{spent}", self._schedules_entry())
         page_count = max(1, ceil(len(records) / self.session_page_size))
         index = min(max(page, 1), page_count)
         # After the clamp, not before: `_sessions_page` is read as the page to *return* to, so
@@ -488,6 +517,7 @@ class SessionScreens(ScreenActions):
         # remembering the request rather than the render would send Back somewhere emptier.
         self.list_state.page = index
         shown = self.on_page(records, index)
+        counts = group_counts(records)
         sections: list[str] = []
         pickers: list[Button] = []
         # Through the one backend, as the local surface reads it (DEC-046, DEC-091), and as
@@ -502,85 +532,60 @@ class SessionScreens(ScreenActions):
         except Exception:
             _LOG.debug("the session rollover marks could not be read", exc_info=True)
             rollovers = {}
-        gits = await self._git_reads(shown)
         if waiting is None:
             waiting = await waiting_sessions(self.backend.waiting_reason, shown)
         self.list_state.waiting = frozenset(waiting)
-        said = await self._agent_said(shown)
-        for group in StateGroup:
-            members = [record for record in shown if session_row_parts(record).group is group]
+        unreported = self.backend.activity_unreported
+        for group in _GROUP_ORDER:
+            members = [record for record in shown if state_group(record.state) is group]
             if not members:
                 continue
-            lines = [f"{group_emoji(group)} <b>{_GROUP_TITLES[group]}</b>"]
+            lines = [f"{group_emoji(group)} <b>{_GROUP_TITLES[group]}</b> · {counts[group]}"]
             for record in members:
-                context = await self._context_for(record)
-                rolled = rollovers.get(str(record.session_id))
-                read = gits.get(str(record.session_id))
-                mark_at = self.backend.mark_at.get(str(record.profile_id))
-                asks = str(record.session_id) in waiting
-                unreported = self.backend.activity_unreported
-                parts = session_row_parts(
-                    record, context, rolled, read and read.summary, mark_at=mark_at
-                )
-                second = session_state_line(
+                words = session_words(
                     record,
-                    context,
-                    rolled,
-                    parts.git,
-                    mark_at=mark_at,
-                    waiting=asks,
+                    await self._context_for(record),
+                    rollovers.get(str(record.session_id)),
+                    mark_at=self.backend.mark_at.get(str(record.profile_id)),
+                    waiting=str(record.session_id) in waiting,
                     unreported=unreported is not None and unreported(record.profile_id),
                 )
-                # The sequence sits *outside* the bold, so the eye lands on the name and
-                # finds the number beside it, and the state line is monospace so the gauges
-                # of neighbouring rows line up.
-                words = said.get(str(record.session_id))
+                label = session_label(record)
+                name = " · ".join(filter(None, (label, record.display.custom_label)))
+                generation = session_generation(record)
                 lines.append(
-                    f"<b>{escape(parts.identity)}</b> #{parts.sequence}\n"
-                    f"<code>{escape(second)}</code>"
-                    # The agent's claim under the row's measured line, never inside it, and cut
-                    # to the row's width: eight rows of the drain's 240-character bound, escaped,
-                    # would pass a message's 4096 units and cost the whole list. The detail
-                    # carries the line whole.
-                    + (
-                        ""
-                        if words is None
-                        else f"\n{escape(bounded_text(words, limit=UNIFORM_ROW_WIDTH))}"
-                    )
+                    f"{self.icons.text(record.profile_id)}<b>{escape(name)}</b>"
+                    + (f" ({escape(generation)})" if generation else "")
+                    + f" — {escape(words)}"
                 )
-                # The agent's mark between the state and the sequence: the state group is
-                # what the eye scans first, and the mark answers "which of these two is
-                # which" once it has landed on the group. A profile with no mark -- any
-                # composition wired without the registry, and a fifth provider until it
-                # declares one -- collapses to exactly the label drawn before this existed,
-                # separator and all, rather than to one carrying a hole where a mark goes.
-                glyph = self.icons.glyphs.get(str(record.profile_id), "")
-                mark = f"{glyph} " if glyph else ""
                 pickers.append(
-                    Button(
-                        f"{state_emoji(record.state)} {mark}#{parts.sequence} "
-                        f"{record.display.project_slug}",
+                    self.icons.button(
+                        record.profile_id,
+                        label,
                         self._callback("session.detail", str(record.session_id)),
                     )
                 )
             sections.append("\n".join(lines))
-        buttons = list(_button_rows(tuple(pickers), 2))
-        navigation = []
-        if index > 1:
-            navigation.append(Button("Previous", self._callback("sessions.page", str(index - 1))))
-        if index < page_count:
-            navigation.append(Button("Next", self._callback("sessions.page", str(index + 1))))
-        if navigation:
-            buttons.append(tuple(navigation))
-        title = "Sessions" if page_count == 1 else f"Sessions {index}/{page_count}"
+        paging = paging_row(
+            self._callback("sessions.page", str(index - 1)) if index > 1 else None,
+            self._callback("sessions.page", str(index + 1)) if index < page_count else None,
+        )
+        if page_count > 1:
+            title += f" · page {index}/{page_count}"
         body = "\n\n".join(sections)
         return self._message(
-            f"{notice_line(notice)}<b>{title}</b>{heading_counts}\n\n{body}{spent}{host}{claude}",
-            tuple(buttons) + self._schedules_entry(),
+            f"{title}\n\n{body}{spent}",
+            paired_rows(pickers) + paging + self._schedules_entry(),
         )
 
     def on_page(self, records: tuple[SessionRecord, ...], page: int) -> tuple[SessionRecord, ...]:
-        """The records one page of the list shows; a page past the end is the last one."""
+        """The records one page of the list shows; a page past the end is the last one.
+
+        Put in the groups' order first, so that what needs attention is on the first page however
+        many sessions there are."""
+        records = tuple(
+            sorted(records, key=lambda record: _GROUP_ORDER.index(state_group(record.state)))
+        )
         last = max(1, ceil(len(records) / self.session_page_size))
         start = (min(max(page, 1), last) - 1) * self.session_page_size
         return records[start : start + self.session_page_size]
@@ -589,7 +594,7 @@ class SessionScreens(ScreenActions):
         """The sessions page's way to the schedules, where this host manages any."""
         if self.backend.schedules is None:
             return ()
-        return ((Button("⏰ Schedules", self._callback("schedules.open", "schedules")),),)
+        return ((button("schedule", "Schedules", self._callback("schedules.open", "schedules")),),)
 
     async def _context_for(self, record: SessionRecord) -> ContextWindow | None:
         """One RUNNING session's context window for its row gauge, or nothing at all.
@@ -634,104 +639,37 @@ class SessionScreens(ScreenActions):
         return self._callback("sessions.page", str(self.list_state.page))
 
     async def _detail_reply(
-        self, session_value: str, message_id: int = 0, *, require_present: bool = False
+        self,
+        session_value: str,
+        message_id: int = 0,
+        *,
+        require_present: bool = False,
+        notice: str | None = None,
+        more: bool = False,
     ) -> RenderedMessage:
+        """One session: its facts, then what can be done about it.
+
+        Two keyboards share the text. The card has the answers, what is done often and the way to
+        stop; `more` has the rest. An action is on exactly one of them, where its gate allows it.
+        `notice` leads the text, as it does on the list."""
         record = await self._record(session_value)
         if record is None:
             if require_present:
                 raise ValueError("The replacement card is unavailable.")
             # Reached by opening a row that ended under the owner, so the list they came
             # from is exactly where they need to go — not Home, and not its first page.
-            return self._message(
-                "That session is no longer available.",
-                back=self._sessions_back(),
-                back_label=_BACK_TO_SESSIONS,
-            )
-        # **These read-only rows are the surfaces' one deliberate divergence, and the four
-        # axes are written down here so nobody has to re-derive them from a diff again.**
-        # Against `adapters/tui/screens/sessions.py: detail_entries`:
-        #
-        #   1. order — here Inspect, Rename, [Copy attach], Remote Control; there [Copy
-        #      attach], [Inspect], Rename, Remote Control;
-        #   2. Inspect is unconditional here and gated on `backend.capture is not None`
-        #      there;
-        #   3. Copy attach is gated on `_attach_row_is_offered` here and unconditional
-        #      there, which is the row's *presence* and is a separate question from DEC-021's
-        #      ownership predicate — that rule is now `pane_is_attachable`, shared, and the
-        #      gate applies it rather than restating it (Task 3.4);
-        #   4. the label — "Inspect" here, "Inspect output" there.
-        #
-        # Everything *below* these rows is already shared: the trust row reads
-        # `trust_available`, the remote-control rows `remote_control_directions`, the stops
-        # `available_actions` + `ACTION_LABELS`, and the parity contract pins the last two on
-        # both surfaces. So the detail action set is not a duplicate awaiting a merge — it is
-        # three shared groups and one divergent head, and unifying any row of the table above
-        # is a functionality change. Owner's decision, 2026-08-22, recorded in the
-        # shared-use-cases sub-plan under Task 2.3; a later stage that wants one assembler has
-        # to parameterize exactly these four axes.
-        #
-        # **Shape, since the redesign: read-only actions pair up, stops keep their own row.**
-        # Inspect and Rename share the first row; Copy attach and the Remote Control direction
-        # share the second, each present only where its gate says so. The marks in front of
-        # the labels are this surface's (`_ACTION_EMOJI` and friends); the words stay shared.
-        reads: list[Button] = [
-            Button(
-                f"{MARKS['session.inspect'].glyph} Inspect",
-                self._callback("session.inspect", session_value),
-            ),
-            # Renaming changes what the session is called and nothing about what it is doing,
-            # so it sits with the reads.
-            Button(
-                f"{MARKS['session.rename'].glyph} Rename",
-                self._callback("session.rename", session_value),
-            ),
-        ]
-        buttons: list[tuple[Button, ...]] = [tuple(reads)]
+            return await self._ended_reply()
+        # **What this surface offers differs from the terminal's in three ways on purpose**
+        # (`adapters/tui/screens/sessions.py: detail_entries`): Inspect is unconditional here and
+        # gated on `backend.capture is not None` there; Copy attach is gated on
+        # `_attach_row_is_offered` here and unconditional there, which is the row's *presence* and
+        # a separate question from DEC-021's ownership predicate (`pane_is_attachable`, shared);
+        # and the label is "Inspect" here, "Inspect output" there. Everything else is shared
+        # policy: `trust_available`, `remote_control_directions`, `available_actions` with
+        # `ACTION_LABELS`, and the parity contract pins the last two on both surfaces.
         attachable = await self._attach_row_is_offered(record)
-        second: list[Button] = []
-        if attachable:
-            second.append(
-                Button(
-                    f"{MARKS['session.attach'].glyph} Copy attach",
-                    self._callback("session.attach", session_value),
-                )
-            )
-        # One button per direction the policy still offers -- which is one once this
-        # session's state has been observed, and both only while it is unknown. Half of the
-        # old pair was always a no-op, on the deepest screen the bot has.
-        for direction in remote_control_directions(record, record.remote_control_state):
-            second.append(
-                Button(
-                    f"{MARKS['remote.control'].glyph} {REMOTE_CONTROL_LABELS[direction]}",
-                    self._callback(
-                        "remote.control", f"{session_value}|{direction.value}", mutation=True
-                    ),
-                )
-            )
-        if second:
-            buttons.append(tuple(second))
-        # The relay's row (DEC-099): Send message where the relay can type into this agent,
-        # and Cancel beside it while a message waits. Above the trust and stop rows, and
-        # never in them: typing into a session is not answering its question or ending it.
         waiting = self._waiting_message(record.session_id)
-        relay_row: list[Button] = []
-        if self.message_relay is not None and message_available(
-            record.state, record.profile_id, self.relayable
-        ):
-            relay_row.append(
-                Button(
-                    f"{MARKS['session.message'].glyph} Send message",
-                    self._callback("session.message", session_value),
-                )
-            )
-        if waiting is not None:
-            # Not a mutation token, unlike trust and decline: a second press of a cancel finds
-            # nothing waiting and says so, which is harmless where a replayed keypress is not.
-            relay_row.append(
-                Button("Cancel queued message", self._callback("session.unqueue", session_value))
-            )
-        if relay_row:
-            buttons.append(tuple(relay_row))
+        answers: list[Button] = []
         # The agent's own queue (measured inbox), listed separately from the local one and
         # labelled with the provider's delivery word: these are items the agent holds, and
         # cancelling one goes through its server rather than through this project's store.
@@ -739,19 +677,21 @@ class SessionScreens(ScreenActions):
         # A replacement removes before it enqueues, and a removal while a turn runs cannot be
         # told from a delivery -- so the row is offered only when no turn is running, which is
         # the one condition under which the removal can only have been our cancel.
-        # Read once for the whole page: a look may start a program and wait on a daemon, and the
-        # bot answers nobody meanwhile. An interrupt re-checks the turn when it is pressed.
-        turn_running, turn_started = await self._turn(record)
-        family_running = await self._family_at_work(record)
+        # Read once for the whole page, and only for the keyboard that draws it: a look may start
+        # a program and wait on a daemon, and the bot answers nobody meanwhile. An interrupt
+        # re-checks the turn when it is pressed.
+        turn_running, turn_started = (False, None) if more else await self._turn(record)
         idle = not turn_running
         queue_block = ""
+        queue_buttons: list[Button] = []
         if queued:
             lines = ["", "", "<b>Waiting in the agent's queue</b>"]
-            queue_row: list[Button] = []
-            replace_row: list[Button] = []
+            replace_buttons: list[Button] = []
             for entry in queued:
                 preview = _queue_preview(entry.text)
                 lines.append(f"• {escape(preview)} <i>({escape(entry.delivery)})</i>")
+                if more:
+                    continue
                 binding = AskBinding(
                     owner_user_id=self.owner_user_id,
                     session_value=session_value,
@@ -760,23 +700,22 @@ class SessionScreens(ScreenActions):
                     exact=(entry.delivery, entry.text),
                 )
                 handle = self._bind(binding)
-                queue_row.append(
-                    Button(
-                        f"✕ {preview}",
+                queue_buttons.append(
+                    button(
+                        "session.queue.cancel",
+                        preview,
                         self._callback("session.queue.cancel", handle, mutation=True),
                     )
                 )
-                if entry.replaceable and idle and not replace_row:
-                    replace_row.append(
-                        Button(
-                            "✎ Replace it",
+                if entry.replaceable and idle and not replace_buttons:
+                    replace_buttons.append(
+                        button(
+                            "session.queue.replace",
+                            "Replace it",
                             self._callback("session.queue.replace", handle),
                         )
                     )
-            if queue_row:
-                buttons.append(tuple(queue_row))
-            if replace_row:
-                buttons.append(tuple(replace_row))
+            queue_buttons += replace_buttons
             queue_block = "\n".join(lines)
         # **A permission request answered from the chat**, for every agent that declares a way to
         # be answered from outside its pane. Read now rather than stored: the answer needs the
@@ -799,134 +738,37 @@ class SessionScreens(ScreenActions):
                 grants = whole_request(pending_permission.save, ASK_TEXT_LIMIT)
                 lines = ["", "", shown]
                 if grants is not None and pending_permission.save:
-                    lines.append(f"Always allow would permit: <code>{escape(grants)}</code>")
+                    lines.append(f"Always allow would permit <code>{escape(grants)}</code>")
                 ask_block = "\n".join(lines)
-                binding = AskBinding(
-                    owner_user_id=self.owner_user_id,
-                    session_value=session_value,
-                    kind="permission",
-                    request_id=pending_permission.request_id,
-                    exact=(pending_permission,),
-                )
-                handle = self._bind(binding)
-                buttons[:0] = [
-                    tuple(
-                        Button(
+                if not more:
+                    binding = AskBinding(
+                        owner_user_id=self.owner_user_id,
+                        session_value=session_value,
+                        kind="permission",
+                        request_id=pending_permission.request_id,
+                        exact=(pending_permission,),
+                    )
+                    handle = self._bind(binding)
+                    answers.extend(
+                        button(
+                            f"session.ask.{choice}",
                             ASK_LABELS[choice],
                             self._callback(f"session.ask.{choice}", handle, mutation=True),
                         )
                         for choice in ("once", "always", "reject")
                         if choice != "always" or grants is not None
                     )
-                ]
         elif pending_form is not None:
             # **A form is answered as a whole.** One field that a button can settle keeps its
             # inline row; anything else opens the paged flow, because a field the owner never
             # saw must not be settled by the first one.
             if pending_form.question is not None:
-                ask_block = f"\n\n<b>Question</b>\n{escape(pending_form.question)}"
-            # Four is what fits the inline row legibly; a fifth option would be hidden there
-            # with no sign it exists, so a wider field opens the paged flow instead.
-            single = (
-                len(pending_form.fields) == 1
-                and settles_inline(pending_form.fields[0])
-                and len(pending_form.fields[0].options) <= 4
-            )
-            if single:
-                field = pending_form.fields[0]
-                exact = form_exact(pending_form)
-                buttons[:0] = [
-                    tuple(
-                        Button(
-                            option.label,
-                            self._bind_callback(
-                                "session.form",
-                                AskBinding(
-                                    owner_user_id=self.owner_user_id,
-                                    session_value=session_value,
-                                    kind="form",
-                                    request_id=pending_form.form_id,
-                                    exact=exact,
-                                    chosen=(index, option.value),
-                                ),
-                            ),
-                        )
-                        for index, option in enumerate(field.options[:4])
-                    )
-                ]
-            else:
-                buttons[:0] = [
-                    (
-                        Button(
-                            "Answer question",
-                            self._callback("session.form.open", session_value),
-                        ),
-                    )
-                ]
-            cancel = AskBinding(
-                owner_user_id=self.owner_user_id,
-                session_value=session_value,
-                kind="form-cancel",
-                request_id=pending_form.form_id,
-                exact=form_exact(pending_form),
-            )
-            buttons[:0] = [
-                (
-                    Button(
-                        "Dismiss question",
-                        self._callback("session.form.cancel", self._bind(cancel), mutation=True),
-                    ),
+                ask_block = (
+                    f"\n\n{marked('session.form.open', '<b>Question</b>')}\n"
+                    f"{escape(pending_form.question)}"
                 )
-            ]
-        # Rollover now / Rollover with a note / Cancel rollover (DEC-046, DEC-115, BL-119):
-        # exactly what the shared policy
-        # offers over the switch and this session's open rollover, read through
-        # `Backend.rollovers`. A row of its own, never the stop row's: asking for a rollover
-        # writes one row and stops nothing. Both asks are mutation tokens, claimed once,
-        # because the request it writes is what later launches and stops sessions unattended;
-        # a cancel is not, for `session.unqueue`'s reason -- a second press finds nothing.
-        rollover_row = tuple(
-            Button(
-                f"{MARKS['session.rollover'].glyph} {ROLLOVER_ACTION_LABELS[action]}",
-                self._callback(
-                    _ROLLOVER_CALLBACKS[action],
-                    session_value,
-                    mutation=action in _ROLLOVER_MUTATIONS,
-                ),
-            )
-            for action in await self._rollover_offer(record)
-        )
-        if rollover_row:
-            buttons.append(rollover_row)
-        # A row of its own too: it stops nothing, and what it drops is gone for good. Claimed once.
-        if compact_offered(record.state, self.backend.sessions.compacts(record.profile_id)):
-            buttons.append(
-                (
-                    Button(
-                        f"{MARKS['session.compact'].glyph} {COMPACT_LABEL}",
-                        self._callback("session.compact", session_value, mutation=True),
-                    ),
-                )
-            )
-        # Permissions (DEC-033): one action, then one pick, as on the console. Offered where a
-        # change could be asked for at all; the use case refuses the rest by name.
-        if self._live_permissions_offered(record):
-            buttons.append(
-                (
-                    Button(
-                        "🛡 Permissions",
-                        self._callback("session.permissions", session_value),
-                    ),
-                )
-            )
-        # **The two answers share one row, and the row is still the trust row's own.** The
-        # owner asked for the pair to sit side by side on 2026-09-11, which supersedes
-        # DEC-032's clause that gave each answer a row of its own; what that clause was
-        # protecting survives as the separation below. The stop row comes next, it is two-wide
-        # when the state offers two stops, and on a surface with no separators the row is the
-        # only grouping there is -- so answering the question and ending the session must
-        # never land in the same row. `test_the_trust_row_never_touches_the_stop_row` pins it.
-        answers: list[Button] = []
+            if not more:
+                answers.extend(self._form_buttons(session_value, pending_form))
         # A dialog only the owner may answer is said as a fact below and gets no trust row,
         # whatever the trust reading says: it is the dialog drawn, and nothing is pressed on it
         # (BL-146). One pane read, for both.
@@ -937,107 +779,26 @@ class SessionScreens(ScreenActions):
                 review = await self.backend.sessions.hook_review(record.session_id)
             except Exception:
                 _LOG.exception("reading hook review for %s failed", record.session_id)
-        if review:
+        if review and not more:
             entity = f"{session_value}|{review.identity}"
-            buttons[:0] = [
-                (Button(label, self._callback(action, entity, mutation=True)),)
+            answers.extend(
+                button(action, label, self._callback(action, entity, mutation=True))
                 for label, action in (
                     ("Trust all and continue", "session.hooks.trust"),
                     ("Continue without trusting", "session.hooks.decline"),
                 )
-            ]
-        if waits is None and await self._awaiting_trust(record):
-            answers.append(
-                Button(
-                    "Trust this project",
-                    # A mutation token: this button sends a keypress into a live pane, so
-                    # it is claimed once and never replayed, exactly like the confirmed
-                    # stop and resume buttons.
-                    self._callback("session.trust", session_value, mutation=True),
-                )
             )
-        # Neither answer over a dialog only the owner may answer: a decline reads no folder
-        # question there and presses nothing, so its button could never act (Stage 3 gate).
-        if waits is None and decline_trust_available(record):
-            # **Offered on a different condition from the button beside it, so the row is
-            # two-wide only when both hold.** Saying yes means typing into the agent's
-            # dialog, so it is confined to the profiles this project can read and costs a
-            # pane capture to decide. Saying no does not: it ends a session that never
-            # started, which is reachable for codex and cursor-agent too and needs only the
-            # record. So a session whose dialog nobody parses gets exactly one of these two
-            # buttons -- alone in the row, one wide -- rather than a Trust that would refuse
-            # itself when pressed.
-            #
-            # This is the fallback rather than the primary route -- the notification is --
-            # and it exists because DEC-049 abandons a message after three refusals, which
-            # would otherwise leave that session with no way to be answered at all.
-            answers.append(
-                Button(
-                    "Don't trust — close it",
-                    self._callback("session.decline", session_value, mutation=True),
-                )
-            )
-        if answers:
-            buttons.append(tuple(answers))
-        # The stops share one row of their own. Telegram has no separator, so shape and the
-        # mark are the only signals available, and the actions that end a session should not
-        # look like the ones that read it — a graceful stop is one tap from discarding the
-        # pane's output. No state offers more than two stops, so the row stays legible; force
-        # is last because `available_actions` puts it last.
-        stops: list[Button] = []
-        # Interrupt first, and only while a turn is verified running *and its start time is
-        # known*: that time is what the press is bound to, so a stale control cannot stop a
-        # turn that began after the one it showed.
-        if interrupt_offered(record.state, turn_running, turn_started):
-            binding = AskBinding(
-                owner_user_id=self.owner_user_id,
-                session_value=session_value,
-                kind="interrupt",
-                request_id="interrupt",
-                exact=(str(turn_started),),
-            )
-            stops.append(
-                Button(
-                    INTERRUPT_LABEL,
-                    self._callback("session.interrupt", self._bind(binding), mutation=True),
-                )
-            )
-        if interrupt_all_offered(record.state, family_running):
-            binding = AskBinding(
-                owner_user_id=self.owner_user_id,
-                session_value=session_value,
-                kind="interrupt_all",
-                request_id="interrupt_all",
-                exact=(family_running,),
-            )
-            stops.append(
-                Button(
-                    INTERRUPT_ALL_LABEL,
-                    self._callback("session.interrupt_all", self._bind(binding), mutation=True),
-                )
-            )
-        for action in available_actions(record.state, record.orphan_provenance):
-            token = self.stops.offer(
-                record.session_id,
-                record.profile_id,
-                record.state,
-                record.orphan_provenance,
-                action,
-                self.owner_user_id,
-                self.owner_chat_id,
-            )
-            if token is not None:
-                stops.append(Button(action_button_label(action), token))
-        if stops:
-            buttons.append(tuple(stops))
-        # The status line replaces `State: running`: the same mark the list uses, the shared
-        # state word, the short age. Then the explanation, unchanged. Then the fact block --
+        if not more and waits is None:
+            answers.extend(await self._trust_buttons(record))
+        # The status line: the dot of the session's group, the shared state word, the short age.
+        # Then what the state means, for every state but a running one. Then the fact block --
         # `<code>` lines with the label padded to eight so the values align, and a line is
         # drawn only where it has something to say. Escaped like every other line here even
         # where the value is digits and fixed words — the escape is a property of this
         # boundary (DEC-014), not a judgement about each string's provenance.
         asks = bool(await waiting_sessions(self.backend.waiting_reason, (record,)))
         parts = session_row_parts(record, waiting=asks)
+        finish = fresh = False
         facts: list[tuple[str, str]] = []
         if attachable:
             origin = await self.backend.sessions.fresh_origin(record.session_id)
@@ -1060,29 +821,13 @@ class SessionScreens(ScreenActions):
                 if source.state is SessionState.PRESERVED:
                     facts.append(("original", "Exited. Open its card and choose Clean up."))
                 elif await self.backend.sessions.fresh_ready(record.session_id):
-                    buttons.append(
-                        (
-                            Button(
-                                "Finish replacement",
-                                self._callback(
-                                    "session.fresh.finish", session_value, mutation=True
-                                ),
-                            ),
-                        )
-                    )
+                    finish = True
                 else:
                     facts.append(
                         ("original", "Kept open. Reopen this card when the replacement is ready.")
                     )
             elif record.state is SessionState.RUNNING and waits is None:
-                buttons.append(
-                    (
-                        Button(
-                            "Fresh session",
-                            self._callback("session.fresh", session_value, mutation=True),
-                        ),
-                    )
-                )
+                fresh = True
         if review:
             count = "1 hook is" if review.count == 1 else f"{review.count} hooks are"
             facts.append(("dialog", f"{count} new or changed."))
@@ -1116,13 +861,13 @@ class SessionScreens(ScreenActions):
         for value in usage_lines(usage) if read else ():
             facts.append(("context", value))
         # The owner's threshold, said under the context it is about (BL-119), in the row's words.
-        marked = (
+        at_mark = (
             context_mark(usage.context, self.backend.mark_at.get(str(record.profile_id)))
             if usage is not None and record.state is SessionState.RUNNING
             else None
         )
-        if marked is not None:
-            facts.append(("context", marked))
+        if at_mark is not None:
+            facts.append(("context", at_mark))
         facts.extend(git_facts(await self._git_read(record)))
         server = server_line(self._shared_server(record))
         if server is not None:
@@ -1134,55 +879,383 @@ class SessionScreens(ScreenActions):
             facts.append(
                 (
                     "remote",
-                    "Remote Control "
-                    + _REMOTE_CONTROL_WORDS.get(record.remote_control_state, "unknown"),
+                    _REMOTE_CONTROL_WORDS.get(record.remote_control_state, "unknown"),
                 )
             )
-        if attachable:
-            facts.append(("pane", "attachable"))
         if waiting is not None:
             facts.append(("queued", _first_line(waiting.text)))
-        fact_lines = "".join(
-            f"\n<code>{label.ljust(_FACT_LABEL_WIDTH)} {escape(value)}</code>"
-            for label, value in facts
-        )
         # The agent's own words after the measured facts, outside their `<code>` block and
-        # under their own label: a claim, not a fact (BL-122). Escaped like every line here.
+        # quoted: a claim, not a fact (BL-122). Escaped like every line here.
+        body = [
+            f"<code>{escape(line)}</code>"
+            for label, value in facts
+            for line in fact_lines(label, value)
+        ]
         said = (await self._agent_said((record,))).get(str(record.session_id))
-        said_line = "" if said is None else f"\n{escape(said)}"
+        if said is not None:
+            body.append(expandable(said.removeprefix(f"{AGENT_SAID_LABEL}: ")))
+        display = record.display
+        generation = session_generation(record)
+        head = [
+            f"{self.icons.text(record.profile_id)}<b>{escape(display.project_slug)}</b>"
+            f" · {escape(display.agent_label)}"
+            + (f" ({escape(generation)})" if generation else "")
+            + (f" · {escape(display.custom_label)}" if display.custom_label else "")
+            + f" <b>#{parts.sequence}</b>",
+            f"{state_emoji(record.state)} {escape(parts.state)} · {parts.age}",
+        ]
+        if record.state is not SessionState.RUNNING:
+            head.append(escape(explain_state(record.state, record.orphan_provenance)))
         detail = (
-            f"<b>{escape(parts.identity)}</b> #{parts.sequence}\n"
-            f"<code>{state_emoji(record.state)} {escape(parts.state)} · {parts.age}</code>\n"
-            f"{explain_state(record.state, record.orphan_provenance, waiting=asks)}"
-            f"{fact_lines}{said_line}{queue_block}"
+            notice_line(notice)
+            + "\n\n".join("\n".join(block) for block in (head, body) if block)
+            + queue_block
         )
         if (
             pending_permission is None
             and pending_form is None
             and await reconnect_offered(self.backend.pane_reconnect, record)
         ):
-            ask_block = f"\n\n<b>Pane stuck</b>\n{escape(STUCK_PANE)}\n{escape(RECONNECT_WARNING)}"
-            # One press acts (DEC-169): the button is the reconnect, claimed once.
-            buttons.insert(
-                0,
-                (
-                    Button(
+            ask_block = (
+                f"\n\n{marked('session.reconnect', '<b>Pane stuck</b>')}\n"
+                f"{escape(STUCK_PANE)}\n{escape(RECONNECT_WARNING)}"
+            )
+            if not more:
+                # One press acts (DEC-169): the button is the reconnect, claimed once.
+                answers.insert(
+                    0,
+                    button(
+                        "session.reconnect",
                         RECONNECT_LABEL,
                         self._callback("session.reconnect", session_value, mutation=True),
                     ),
-                ),
-            )
+                )
         if ask_block and bounded_text(detail + ask_block) != detail + ask_block:
             return self._message(
                 "Open the pane to review the complete request.",
                 back=self._sessions_back(),
-                back_label=_BACK_TO_SESSIONS,
+                back_label=back_label("Sessions"),
             )
+        if more:
+            return self._message(
+                detail + ask_block,
+                await self._more_rows(record, fresh=fresh),
+                back=self._callback("session.detail", session_value),
+                back_label=back_label(session_label(record)),
+            )
+        acts: list[Button] = []
+        # The relay's button (DEC-099): Send message where the relay can type into this agent, and
+        # Cancel on a row of its own while a message waits. Never among the answers or the stops:
+        # typing into a session is not answering its question or ending it.
+        if self.message_relay is not None and message_available(
+            record.state, record.profile_id, self.relayable
+        ):
+            acts.append(
+                button(
+                    "session.message",
+                    "Send message",
+                    self._callback("session.message", session_value),
+                )
+            )
+        # Interrupt only while a turn is verified running *and its start time is known*: that time
+        # is what the press is bound to, so a stale control cannot stop a turn that began after
+        # the one it showed.
+        if interrupt_offered(record.state, turn_running, turn_started):
+            binding = AskBinding(
+                owner_user_id=self.owner_user_id,
+                session_value=session_value,
+                kind="interrupt",
+                request_id="interrupt",
+                exact=(str(turn_started),),
+            )
+            acts.append(
+                button(
+                    "session.interrupt",
+                    INTERRUPT_LABEL,
+                    self._callback("session.interrupt", self._bind(binding), mutation=True),
+                )
+            )
+        acts.append(
+            button("session.inspect", "Inspect", self._callback("session.inspect", session_value))
+        )
+        if attachable:
+            acts.append(
+                button(
+                    "session.attach",
+                    "Copy attach",
+                    self._callback("session.attach", session_value),
+                )
+            )
+        alone: list[Button] = []
+        if waiting is not None:
+            # Not a mutation token, unlike trust and decline: a second press of a cancel finds
+            # nothing waiting and says so, which is harmless where a replayed keypress is not.
+            alone.append(
+                button(
+                    "session.unqueue",
+                    "Cancel queued message",
+                    self._callback("session.unqueue", session_value),
+                )
+            )
+        if finish:
+            alone.append(
+                button(
+                    "session.fresh.finish",
+                    "Finish replacement",
+                    self._callback("session.fresh.finish", session_value, mutation=True),
+                )
+            )
+        # **The answers are rows of their own, first, and never share one with a stop.** Telegram
+        # has no separator, so the row is the only grouping there is, and answering a question
+        # must never sit beside ending the session. `test_the_trust_row_never_touches_the_stop_row`
+        # pins it. Force stop is one press further, under More.
         return self._message(
             detail + ask_block,
-            tuple(buttons),
+            (
+                *paired_rows(answers),
+                *paired_rows(acts),
+                *((one,) for one in alone),
+                *paired_rows(queue_buttons),
+                (
+                    *self._stop_buttons(record, force=False),
+                    button("session.more", "More", self._callback("session.more", session_value)),
+                ),
+            ),
             back=self._sessions_back(),
-            back_label=_BACK_TO_SESSIONS,
+            back_label=back_label("Sessions"),
+        )
+
+    async def _more_rows(
+        self, record: SessionRecord, *, fresh: bool
+    ) -> tuple[tuple[Button, ...], ...]:
+        """The card's second keyboard: what is done now and then, and Force stop last."""
+        session_value = str(record.session_id)
+        # Renaming changes what the session is called and nothing about what it is doing.
+        paired = [
+            button("session.rename", "Rename", self._callback("session.rename", session_value))
+        ]
+        # Permissions (DEC-033): one action, then one pick, as on the console. Offered where a
+        # change could be asked for at all; the use case refuses the rest by name.
+        if self._live_permissions_offered(record):
+            paired.append(
+                button(
+                    "session.permissions",
+                    "Permissions",
+                    self._callback("session.permissions", session_value),
+                )
+            )
+        paired.extend(
+            button(
+                "remote.control",
+                REMOTE_CONTROL_LABELS[direction],
+                self._callback(
+                    "remote.control", f"{session_value}|{direction.value}", mutation=True
+                ),
+            )
+            for direction in remote_control_directions(record, record.remote_control_state)
+        )
+        # It stops nothing, and what it drops is gone for good. Claimed once.
+        if compact_offered(record.state, self.backend.sessions.compacts(record.profile_id)):
+            paired.append(
+                button(
+                    "session.compact",
+                    COMPACT_LABEL,
+                    self._callback("session.compact", session_value, mutation=True),
+                )
+            )
+        # Rollover now / Rollover with a note / Cancel rollover (DEC-046, DEC-115, BL-119):
+        # exactly what the shared policy
+        # offers over the switch and this session's open rollover, read through
+        # `Backend.rollovers`. Asking for a rollover
+        # writes one row and stops nothing. Both asks are mutation tokens, claimed once,
+        # because the request it writes is what later launches and stops sessions unattended;
+        # a cancel is not, for `session.unqueue`'s reason -- a second press finds nothing.
+        rollover = {
+            action: button(
+                _ROLLOVER_CALLBACKS[action],
+                ROLLOVER_ACTION_LABELS[action],
+                self._callback(
+                    _ROLLOVER_CALLBACKS[action],
+                    session_value,
+                    mutation=action in _ROLLOVER_MUTATIONS,
+                ),
+            )
+            for action in await self._rollover_offer(record)
+        }
+        noted = rollover.pop(NOTE_ROLLOVER, None)
+        paired.extend(rollover.values())
+        if fresh:
+            paired.append(
+                button(
+                    "session.fresh",
+                    "Fresh session",
+                    self._callback("session.fresh", session_value, mutation=True),
+                )
+            )
+        alone = [] if noted is None else [noted]
+        family_running = await self._family_at_work(record)
+        if interrupt_all_offered(record.state, family_running):
+            binding = AskBinding(
+                owner_user_id=self.owner_user_id,
+                session_value=session_value,
+                kind="interrupt_all",
+                request_id="interrupt_all",
+                exact=(family_running,),
+            )
+            alone.append(
+                button(
+                    "session.interrupt_all",
+                    INTERRUPT_ALL_LABEL,
+                    self._callback("session.interrupt_all", self._bind(binding), mutation=True),
+                )
+            )
+        alone.extend(self._stop_buttons(record, force=True))
+        return (*paired_rows(paired), *((one,) for one in alone))
+
+    def _stop_buttons(self, record: SessionRecord, *, force: bool) -> list[Button]:
+        """The stops this state offers: Force stop alone, or the others without it."""
+        stops: list[Button] = []
+        for action in available_actions(record.state, record.orphan_provenance):
+            if (action == FORCE) is not force:
+                continue
+            token = self.stops.offer(
+                record.session_id,
+                record.profile_id,
+                record.state,
+                record.orphan_provenance,
+                action,
+                self.owner_user_id,
+                self.owner_chat_id,
+            )
+            if token is not None:
+                stops.append(button(action, ACTION_LABELS[action], token))
+        return stops
+
+    def _form_buttons(self, session_value: str, form: PendingForm) -> list[Button]:
+        """A pending question's buttons: its options where one press settles it, else the way into
+        the paged flow, and the way to dismiss it."""
+        exact = form_exact(form)
+        # Four is what fits the card legibly; a fifth option would be hidden there
+        # with no sign it exists, so a wider field opens the paged flow instead.
+        if (
+            len(form.fields) == 1
+            and settles_inline(form.fields[0])
+            and len(form.fields[0].options) <= 4
+        ):
+            buttons = [
+                Button(
+                    option.label,
+                    self._bind_callback(
+                        "session.form",
+                        AskBinding(
+                            owner_user_id=self.owner_user_id,
+                            session_value=session_value,
+                            kind="form",
+                            request_id=form.form_id,
+                            exact=exact,
+                            chosen=(index, option.value),
+                        ),
+                    ),
+                )
+                for index, option in enumerate(form.fields[0].options)
+            ]
+        else:
+            buttons = [
+                button(
+                    "session.form.open",
+                    "Answer question",
+                    self._callback("session.form.open", session_value),
+                )
+            ]
+        cancel = AskBinding(
+            owner_user_id=self.owner_user_id,
+            session_value=session_value,
+            kind="form-cancel",
+            request_id=form.form_id,
+            exact=exact,
+        )
+        buttons.append(
+            button(
+                "session.form.dismiss",
+                "Dismiss question",
+                self._callback("session.form.cancel", self._bind(cancel), mutation=True),
+            )
+        )
+        return buttons
+
+    async def _trust_buttons(self, record: SessionRecord) -> list[Button]:
+        """The two answers to the folder-trust question, each where it can act.
+
+        **Offered on different conditions, so there are two only when both hold.** Saying yes
+        means typing into the agent's dialog, so it is confined to the profiles this project can
+        read and costs a pane capture to decide. Saying no does not: it ends a session that never
+        started, which is reachable for codex and cursor-agent too and needs only the record. So a
+        session whose dialog nobody parses gets exactly one of these two buttons rather than a
+        Trust that would refuse itself when pressed.
+
+        This is the fallback rather than the primary route -- the notification is -- and it exists
+        because DEC-049 abandons a message after three refusals, which would otherwise leave that
+        session with no way to be answered at all."""
+        session_value = str(record.session_id)
+        buttons: list[Button] = []
+        if await self._awaiting_trust(record):
+            buttons.append(
+                button(
+                    "session.trust",
+                    "Trust this project",
+                    # A mutation token: this button sends a keypress into a live pane, so
+                    # it is claimed once and never replayed, exactly like the confirmed
+                    # stop and resume buttons.
+                    self._callback("session.trust", session_value, mutation=True),
+                )
+            )
+        if decline_trust_available(record):
+            buttons.append(
+                button(
+                    "session.decline",
+                    "Don't trust — close it",
+                    self._callback("session.decline", session_value, mutation=True),
+                )
+            )
+        return buttons
+
+    async def _ended_reply(self) -> RenderedMessage:
+        """What a press about a session that is gone gets: that, over the page it came from."""
+        return await self._sessions_reply(self.list_state.page, notice=SESSION_ENDED)
+
+    async def _stale_reply(self, session_value: str | None = None) -> RenderedMessage:
+        """What an old button gets: that it was old, over the screen as it is now -- the card of
+        the session it was about, or the list."""
+        if session_value is None:
+            return await self._sessions_reply(self.list_state.page, notice=STALE)
+        return await self._detail_reply(session_value, notice=STALE)
+
+    async def _outcome_reply(
+        self,
+        session_value: str,
+        verb: str,
+        why: str = "",
+        *,
+        worked: bool = True,
+        mark: str | None = None,
+        also: str = "",
+        keyboard: tuple[tuple[Button, ...], ...] = (),
+    ) -> RenderedMessage:
+        """What came of one press about a session, over the way back to its card.
+
+        `why` is plain words, `also` is markup put after them."""
+        record = await self._record(session_value)
+        about = "" if record is None else subject(self.icons, record)
+        text = result_line(verb, about, worked=worked, mark=mark, why=why) + also
+        if record is None:
+            return self._message(
+                text, keyboard, back=self._sessions_back(), back_label=back_label("Sessions")
+            )
+        return self._message(
+            text,
+            keyboard,
+            back=self._callback("session.detail", session_value),
+            back_label=back_label(session_label(record)),
         )
 
     def _bind(self, binding: AskBinding) -> str:
@@ -1245,8 +1318,9 @@ class SessionScreens(ScreenActions):
                     source, successor = await self._named((source, successor))
                     await publish(
                         RenderedMessage(
-                            f"Original {escape(source.display.rendered)} already closed. "
-                            f"Replacement: {escape(successor.display.rendered)}.\n\n{detail.text}",
+                            f"{result_line('Already replaced', subject(self.icons, source))}\n"
+                            f"Its replacement is {escape(session_label(successor))}."
+                            f"\n\n{detail.text}",
                             detail.keyboard,
                         )
                     )
@@ -1261,7 +1335,12 @@ class SessionScreens(ScreenActions):
                         await sessions.continuation_permissions(source),
                     )
                     (named,) = await self._named((source,))
-                    said = escape(fresh_sentence(named.display, target, origin.permissions))
+                    said = result_line(
+                        "Fresh session",
+                        subject(self.icons, named),
+                        mark=MARKS["session.fresh"].glyph,
+                        why=fresh_sentence(named.display, target, origin.permissions),
+                    )
                 else:
                     origin = FreshOrigin(
                         source.session_id, Path(path), PermissionPreset(preset) if preset else None
@@ -1289,15 +1368,14 @@ class SessionScreens(ScreenActions):
         except Exception as error:
             _LOG.info("Fresh could not finish", exc_info=True)
             pair = await self._named(tuple(r for r in (source, successor) if r is not None))
-            names = [record.display.rendered for record in pair]
-            details = " · ".join(escape(name) for name in names)
+            details = ", ".join(subject(self.icons, record) for record in pair)
             await publish(
                 self._message(
-                    (f"{said}\n" if said else "")
-                    + f"Fresh could not finish. {details}\n{escape(str(error))}\n"
-                    "Open Sessions to inspect the pair.",
+                    (f"{said}\n\n" if said else "")
+                    + result_line("Fresh could not finish", details, worked=False, why=str(error))
+                    + "\nOpen Sessions to inspect the pair.",
                     back=self._sessions_back(),
-                    back_label=_BACK_TO_SESSIONS,
+                    back_label=back_label("Sessions"),
                 )
             )
             return
@@ -1306,8 +1384,9 @@ class SessionScreens(ScreenActions):
         try:
             await publish(
                 RenderedMessage(
-                    (f"{said}\n" if said else "")
-                    + f"Original {escape(source.display.rendered)} closed.\n\n{detail.text}",
+                    (f"{said}\n\n" if said else "")
+                    + result_line("Original closed", subject(self.icons, source))
+                    + f"\n\n{detail.text}",
                     detail.keyboard,
                 )
             )
@@ -1321,24 +1400,17 @@ class SessionScreens(ScreenActions):
         session_value, _, identity = entity.partition("|")
         record = await self._record(session_value)
         if record is None or not identity:
-            return _reply_arguments(
-                self._message("That review is no longer available. Open Sessions.")
-            )
+            return _reply_arguments(await self._ended_reply())
         if not self.callbacks.claim_mutation(
             token, owner_id=self.owner_user_id, chat_id=self.owner_chat_id, message_id=message_id
         ):
-            return _reply_arguments(
-                self._message(
-                    "That answer was already handled.",
-                    back=self._callback("session.detail", session_value),
-                )
-            )
+            return _reply_arguments(await self._stale_reply(session_value))
         command = AnswerHookReviewCommand(record.session_id, identity, trust, token)
         try:
-            result = await self.backend.sessions.answer_hook_review(command)
+            answered = await self.backend.sessions.answer_hook_review(command)
         except Exception:
             _LOG.exception("hook answer for %s could not be verified", record.session_id)
-            result = HookAnswer.UNCERTAIN
+            answered = HookAnswer.UNCERTAIN
         continued = {
             HookAnswer.TRUSTED: "Codex trusted the reviewed hooks. Its composer is open.",
             HookAnswer.TRUSTED_OTHER: (
@@ -1349,8 +1421,8 @@ class SessionScreens(ScreenActions):
                 "Codex continued without trusting the reviewed hooks. Its composer is open."
             ),
         }
-        if result in continued:
-            text = continued[result]
+        if answered in continued:
+            text = continued[answered]
             try:
                 bound = await self.backend.sessions.verified_thread_binding(record)
             except Exception:
@@ -1360,12 +1432,18 @@ class SessionScreens(ScreenActions):
                 if bound is True
                 else " The thread binding is unverified. Bound operations may still be waiting."
             )
-        elif result is HookAnswer.CHANGED:
+            verb = "Continued without trusting"
+            if answered is not HookAnswer.DECLINED:
+                verb = "Hooks trusted"
+        elif answered is HookAnswer.CHANGED:
+            verb = "Not answered"
             text = "The review changed or could not be verified. Inspect the session again."
         else:
+            verb = "Not confirmed"
             text = "Could not verify the result. Inspect the session before answering again."
-        detail = await self._detail_reply(session_value, message_id)
-        return _reply_arguments(RenderedMessage(f"{text}\n\n{detail.text}", detail.keyboard))
+        about = subject(self.icons, record)
+        lead = result_line(verb, about, worked=answered in continued, why=text)
+        return _reply_arguments(await self._detail_reply(session_value, message_id, notice=lead))
 
     async def _relay_reply(self, session_value: str, result: RelayResult) -> RenderedMessage:
         """Say what became of the owner's message, and offer the way back to its session.
@@ -1374,18 +1452,21 @@ class SessionScreens(ScreenActions):
         will be sent later and the moment to change their mind is now, not after finding
         the session again.
         """
-        name = await self._session_name(session_value)
         why = _RELAY_REASON_WORDS.get(result.reason, "") if result.reason else ""
-        buttons: tuple[tuple[Button, ...], ...] = ()
+        keyboard: tuple[tuple[Button, ...], ...] = ()
+        mark = None
+        worked = False
         if result.outcome is RelayOutcome.SENT:
-            text = f"Sent to {name}."
+            verb, said, worked = "Sent", "", True
         elif result.outcome is RelayOutcome.STEERED:
-            text = steered_sentence(name)
+            verb, said, worked = "Sent", steered_sentence("the session"), True
         elif result.outcome is RelayOutcome.QUEUED:
-            text = f"Queued — {why}. It will be sent when {name} next finishes."
-            buttons = (
+            verb, mark = "Queued", "⏳"
+            said = f"{_sentence(why)} It will be sent when the agent next finishes."
+            keyboard = (
                 (
-                    Button(
+                    button(
+                        "session.unqueue",
                         "Cancel queued message",
                         self._callback("session.unqueue", session_value),
                     ),
@@ -1394,26 +1475,25 @@ class SessionScreens(ScreenActions):
         elif result.reason is PromptReason.NOT_CONFIRMED:
             # Nobody typed it, so the input says nothing about it: sent again from an empty input,
             # it could run twice.
-            text = (
-                f"Handed to {name}, but not confirmed — {why}. It may have arrived; check the "
+            verb = "Not confirmed"
+            said = (
+                f"{_sentence(why)} The message was handed over and may have arrived; check the "
                 "session before sending it again."
             )
         elif result.outcome is RelayOutcome.UNCONFIRMED:
             # Not "Sent": `Enter` may never have been pressed, and the text may be sitting in
             # the agent's input, where the next `Enter` at the desk would submit it.
-            text = (
-                f"Typed into {name}, but not confirmed — {why}. The text may still be in the "
-                "agent's input; check the session before sending it again."
+            verb = "Not confirmed"
+            said = (
+                f"{_sentence(why)} The text was typed and may still be in the agent's input; "
+                "check the session before sending it again."
             )
         else:
-            text = f"Not sent — {why}."
+            verb, said = "Not sent", _sentence(why)
         if result.replaced:
-            text += " It replaced the message that was waiting."
-        return self._message(
-            text,
-            buttons,
-            back=self._callback("session.detail", session_value),
-            back_label="Back to session",
+            said = f"{said} It replaced the message that was waiting.".lstrip()
+        return await self._outcome_reply(
+            session_value, verb, said, worked=worked, mark=mark, keyboard=keyboard
         )
 
     def _waiting_message(self, session_id: SessionId) -> WaitingMessage | None:
@@ -1453,31 +1533,23 @@ class SessionScreens(ScreenActions):
         book = self.backend.rollovers
         record = await self._record(session_value)
         if book is None or record is None:
-            return _reply_arguments(
-                self._message(
-                    "That session is no longer available.",
-                    back=self._sessions_back(),
-                    back_label=_BACK_TO_SESSIONS,
-                )
-            )
+            return _reply_arguments(await self._ended_reply())
         if action in _ROLLOVER_MUTATIONS and not self.callbacks.claim_mutation(
             token,
             owner_id=self.owner_user_id,
             chat_id=self.owner_chat_id,
             message_id=message_id,
         ):
-            return _reply_arguments(self._message("That action has already run."))
+            return _reply_arguments(await self._stale_reply(session_value))
+        mark = MARKS["session.rollover"].glyph
         try:
             said = await book.press(action, record, self.backend.auto_rollover)
         except Exception:
             _LOG.exception("the rollover press %s for %s failed", action, session_value)
+            mark = None
             said = "The rollover could not be recorded; nothing was changed."
         return _reply_arguments(
-            self._message(
-                escape(said),
-                back=self._callback("session.detail", session_value),
-                back_label="Back to session",
-            )
+            await self._outcome_reply(session_value, "Rollover", said, worked=False, mark=mark)
         )
 
     def _live_permissions_offered(self, record: SessionRecord) -> bool:
@@ -1490,13 +1562,13 @@ class SessionScreens(ScreenActions):
 
     async def _live_permissions_question(self, session_value: str) -> RenderedMessage:
         """The live choices the session's agent declares, its current one marked."""
-        back = self._callback("session.detail", session_value)
         record = await self._record(session_value)
         if record is None or not self._live_permissions_offered(record):
-            return self._message(
+            return await self._outcome_reply(
+                session_value,
+                "Not changed",
                 "That session's permissions cannot be changed now.",
-                back=back,
-                back_label="Back to session",
+                worked=False,
             )
         try:
             refusal = await self.backend.sessions.permission_change_refusal(record.session_id)
@@ -1506,10 +1578,11 @@ class SessionScreens(ScreenActions):
             refusal = None
         if refusal is not None:
             # Said before any mode is offered, not after a pick (close-out demo, DEC-091).
-            return self._message(
-                escape(permission_refusal_sentence(refusal)),
-                back=back,
-                back_label="Back to session",
+            return await self._outcome_reply(
+                session_value,
+                "Not changed",
+                _sentence(permission_refusal_sentence(refusal)),
+                worked=False,
             )
         try:
             state = await self.backend.sessions.permission_state(record.session_id)
@@ -1521,7 +1594,8 @@ class SessionScreens(ScreenActions):
         live = () if settings is None else settings.live_choices(record.profile_id)
         choices = tuple(
             (
-                Button(
+                button(
+                    "session.permissions",
                     choice.label
                     + (f" · {choice.note}" if choice.note else "")
                     + (" ✓" if choice.value == current else ""),
@@ -1535,11 +1609,13 @@ class SessionScreens(ScreenActions):
             for choice in live
         )
         return self._message(
-            "<b>Permissions</b>\nChange this session's mode now. Its continuations keep it; "
-            "the Settings default stays unchanged.",
+            f"{marked('session.permissions', '<b>Permissions</b>')} · "
+            f"{escape(session_label(record))}\n"
+            "<i>Changes this session's mode now. Its continuations keep it; the Settings default "
+            "stays unchanged.</i>",
             choices,
-            back=back,
-            back_label="Back to session",
+            back=self._callback("session.detail", session_value),
+            back_label=back_label(session_label(record)),
         )
 
     async def _live_permissions_reply(
@@ -1548,7 +1624,6 @@ class SessionScreens(ScreenActions):
         """A pick: claimed once, so a redelivered press changes nothing (DEC-011), then the
         shared outcome sentence (DEC-091)."""
         value, _, session_value = entity_id.partition(":")
-        back = self._callback("session.detail", session_value)
         try:
             preset = PermissionPreset(value)
         except ValueError:
@@ -1559,54 +1634,58 @@ class SessionScreens(ScreenActions):
             () if record is None or settings is None else settings.live_choices(record.profile_id)
         )
         if preset is None or preset not in {choice.value for choice in live}:
-            return _reply_arguments(self._message("That permission selection is invalid."))
+            return _reply_arguments(await self._stale_reply(session_value))
         if not self.callbacks.claim_mutation(
             token,
             owner_id=self.owner_user_id,
             chat_id=self.owner_chat_id,
             message_id=message_id,
         ):
-            return _reply_arguments(self._message("That action has already run."))
+            return _reply_arguments(await self._stale_reply(session_value))
+        changed = False
         try:
-            said = permission_change_sentence(
-                await self.backend.change_session_permissions(
-                    SessionId.parse(session_value), preset
-                )
+            change = await self.backend.change_session_permissions(
+                SessionId.parse(session_value), preset
             )
+            changed, said = change.changed, permission_change_sentence(change)
         except Exception:
             _LOG.exception("the permission change for %s failed", session_value)
             said = "not changed: the change could not be recorded"
         return _reply_arguments(
-            self._message(escape(said), back=back, back_label="Back to session")
+            await self._outcome_reply(session_value, "Permissions", _sentence(said), worked=changed)
         )
 
     # -- a form, field by field -----------------------------------------------------------
 
     async def _form_open(self, session_value: str) -> RenderedMessage:
         """Start answering this session's form, or say why this surface cannot."""
-        back = self._callback("session.detail", session_value)
         try:
             session_id = SessionId.parse(session_value)
         except ValueError:
-            return self._message(
-                "That action is no longer available.", back=back, back_label="Back"
-            )
+            return await self._stale_reply()
         form = await self.backend.sessions.pending_form(session_id)
         if form is None:
-            return self._message(
-                "Nothing is waiting for an answer on that session any more.",
-                back=back,
-                back_label="Back",
-            )
+            return await self._stale_reply(session_value)
         if not answerable_form(form):
             # A multi-select field has no single keyed answer, and a field with neither
             # options nor a typed route has nothing this surface knows how to fill. Both are
             # answered in the pane rather than guessed at here.
-            return self._message(
+            return await self._outcome_reply(
+                session_value,
+                "Not answered here",
                 "This question needs typing or several values, so answer it in the pane.",
-                back=back,
-                back_label="Back",
+                worked=False,
             )
+        return await self._form_render(self._form_begin(session_value, form))
+
+    async def form_from_notice(self, session_value: str, shown: PendingForm) -> str | None:
+        """The handle of a flow opened on the question a notice showed; None where that is over."""
+        form = await self.backend.sessions.pending_form(SessionId.parse(session_value))
+        if form is None or form_exact(form) != form_exact(shown):
+            return None
+        return self._form_begin(session_value, form)
+
+    def _form_begin(self, session_value: str, form: PendingForm) -> str:
         if len(self.form_progress) >= _ASK_BINDINGS_MAX:
             self.form_progress.pop(next(iter(self.form_progress)), None)
         handle = secrets.token_urlsafe(16)
@@ -1618,25 +1697,25 @@ class SessionScreens(ScreenActions):
             answers={},
             index=0,
         )
-        return await self._form_render(handle)
+        return handle
 
     async def _form_render(self, handle: str) -> RenderedMessage:
         """Draw the field the owner is on, with its options and the way onward."""
         progress = self.form_progress.get(handle)
         if progress is None:
-            return self._message("That question is no longer open. Refresh the session.")
+            return await self._stale_reply()
         try:
             session_id = SessionId.parse(progress.session_value)
         except ValueError:
-            return self._message("That action is no longer available.")
+            return await self._stale_reply()
         form = await self.backend.sessions.pending_form(session_id)
         if form is None or form_exact(form) != progress.exact:
             self.form_progress.pop(handle, None)
-            return self._message(not_the_one_shown(form))
+            return await self._not_answered(progress.session_value, not_the_one_shown(form))
         index = max(0, min(progress.index, len(form.fields) - 1))
         field = form.fields[index]
         lines = [
-            f"<b>Question {index + 1} of {len(form.fields)}</b>",
+            marked("session.form.open", f"<b>Question {index + 1} of {len(form.fields)}</b>"),
         ]
         if field.title is not None:
             lines.append(f"<b>{escape(field.title)}</b>")
@@ -1679,18 +1758,12 @@ class SessionScreens(ScreenActions):
             )
         if left_out:
             lines.append(_OPTIONS_LEFT_OUT)
-        if pages > 1:
-            pager: list[Button] = []
-            if page > 0:
-                pager.append(
-                    Button("‹ Previous page", self._callback("session.form.page.back", handle))
-                )
-            if page + 1 < pages:
-                pager.append(
-                    Button("Next page ›", self._callback("session.form.page.next", handle))
-                )
-            if pager:
-                rows.append(tuple(pager))
+        rows.extend(
+            paging_row(
+                self._callback("session.form.page.back", handle) if page > 0 else None,
+                self._callback("session.form.page.next", handle) if page + 1 < pages else None,
+            )
+        )
         if field.custom:
             # The provider offered a typed answer for this field, so the surface offers the
             # route to it. What is typed is bound to *this* field: the text step carries the
@@ -1698,41 +1771,49 @@ class SessionScreens(ScreenActions):
             # is still pending when it arrives.
             rows.append(
                 (
-                    Button(
+                    button(
+                        "session.form.type",
                         "Type your own answer",
                         self._callback("session.form.type", f"{handle}:{index}"),
                     ),
                 )
             )
-        navigation: list[Button] = []
-        if index > 0:
-            navigation.append(Button("‹ Back", self._callback("session.form.back", handle)))
-        if index + 1 < len(form.fields):
-            navigation.append(Button("Next ›", self._callback("session.form.next", handle)))
-        else:
-            navigation.append(Button("Review", self._callback("session.form.review", handle)))
-        rows.append(tuple(navigation))
-        rows.append((Button("Dismiss question", self._callback("session.form.dismiss", handle)),))
-        return self._message(
-            "\n".join(lines),
-            tuple(rows),
-            back=self._callback("session.detail", progress.session_value),
-            back_label="‹ Back to session",
+        # Between questions, each button names the one it opens.
+        rows.extend(
+            paging_row(
+                self._callback("session.form.back", handle) if index > 0 else None,
+                self._callback("session.form.next", handle)
+                if index + 1 < len(form.fields)
+                else None,
+                words=(f"Question {index}", f"Question {index + 2}"),
+            )
         )
+        if index + 1 == len(form.fields):
+            rows.append(
+                (
+                    button(
+                        "session.form.review",
+                        "Review",
+                        self._callback("session.form.review", handle),
+                    ),
+                )
+            )
+        rows.append((self._dismiss_button(handle),))
+        return await self._form_screen(progress.session_value, "\n".join(lines), tuple(rows))
 
     async def _form_pick(self, handle: str, position: int) -> RenderedMessage:
         """Record one choice for the field on screen, after re-checking the whole form."""
         progress = self.form_progress.get(handle)
         if progress is None:
-            return self._message("That question is no longer open. Refresh the session.")
+            return await self._stale_reply()
         try:
             session_id = SessionId.parse(progress.session_value)
         except ValueError:
-            return self._message("That action is no longer available.")
+            return await self._stale_reply()
         form = await self.backend.sessions.pending_form(session_id)
         if form is None or form_exact(form) != progress.exact:
             self.form_progress.pop(handle, None)
-            return self._message(not_the_one_shown(form))
+            return await self._not_answered(progress.session_value, not_the_one_shown(form))
         field = form.fields[progress.index]
         if position >= len(field.options):
             return await self._form_render(handle)
@@ -1756,30 +1837,36 @@ class SessionScreens(ScreenActions):
         handle, _, position = payload.rpartition(":")
         progress = self.form_progress.get(handle)
         if progress is None:
-            return self._message("That question is no longer open. Refresh the session.")
+            return await self._stale_reply()
         try:
             index = int(position)
         except ValueError:
-            return self._message("That action is no longer available.")
+            return await self._stale_reply()
         try:
             session_id = SessionId.parse(progress.session_value)
         except ValueError:
-            return self._message("That action is no longer available.")
+            return await self._stale_reply()
         form = await self.backend.sessions.pending_form(session_id)
         if form is None or form_exact(form) != progress.exact:
             self.form_progress.pop(handle, None)
-            return self._message(not_the_one_shown(form))
+            return await self._not_answered(progress.session_value, not_the_one_shown(form))
         if index != progress.index or index >= len(form.fields):
-            return self._message("That field is no longer the one on screen. Nothing was sent.")
+            return await self._not_answered(
+                progress.session_value,
+                "That field is no longer the one on screen. Nothing was sent.",
+            )
         field = form.fields[index]
         if not field.custom:
-            return self._message("That field does not take a typed answer. Nothing was sent.")
+            return await self._not_answered(
+                progress.session_value, "That field does not take a typed answer. Nothing was sent."
+            )
         answer = value.strip()
         if not answer:
-            return self._message("An empty answer was not sent.")
+            return await self._not_answered(progress.session_value, "An empty answer was not sent.")
         if len(answer) > MAX_ANSWER_CHARS:
-            return self._message(
-                f"Use an answer of up to {MAX_ANSWER_CHARS} characters. Nothing was sent."
+            return await self._not_answered(
+                progress.session_value,
+                f"Use an answer of up to {MAX_ANSWER_CHARS} characters. Nothing was sent.",
             )
         answers = dict(progress.answers)
         answers[field.key] = answer
@@ -1794,18 +1881,35 @@ class SessionScreens(ScreenActions):
         handle, _, _position = payload.rpartition(":")
         return await self._form_render(handle)
 
+    async def form_place(self, payload: str) -> str:
+        """`question 2 of 3`: the field a typed answer is for, or nothing once it is gone."""
+        handle, _, position = payload.rpartition(":")
+        progress = self.form_progress.get(handle)
+        if progress is None or not position.isdigit() or self.backend.sessions is None:
+            return ""
+        form = await self.backend.sessions.pending_form(SessionId.parse(progress.session_value))
+        if form is None or form_exact(form) != progress.exact:
+            return ""
+        return f"question {int(position) + 1} of {len(form.fields)}"
+
+    async def queue_place(self, handle: str) -> str:
+        """`#7`: the session a replacement is for, or nothing once it is gone."""
+        binding = self.ask_bindings.get(handle)
+        record = None if binding is None else await self._record(binding.session_value)
+        return "" if record is None else f"#{record.display.sequence}"
+
     async def _form_page(self, handle: str, delta: int) -> RenderedMessage:
         """Turn one page of a field's options, without touching the field or an answer."""
         progress = self.form_progress.get(handle)
         if progress is None:
-            return self._message("That question is no longer open. Refresh the session.")
+            return await self._stale_reply()
         self.form_progress[handle] = progress.advanced(page=max(0, progress.page + delta))
         return await self._form_render(handle)
 
     async def _form_step(self, handle: str, delta: int) -> RenderedMessage:
         progress = self.form_progress.get(handle)
         if progress is None:
-            return self._message("That question is no longer open. Refresh the session.")
+            return await self._stale_reply()
         self.form_progress[handle] = progress.advanced(index=max(0, progress.index + delta), page=0)
         return await self._form_render(handle)
 
@@ -1813,29 +1917,31 @@ class SessionScreens(ScreenActions):
         """Show every answer before anything is sent. A review, not a submission."""
         progress = self.form_progress.get(handle)
         if progress is None:
-            return self._message("That question is no longer open. Refresh the session.")
+            return await self._stale_reply()
         try:
             session_id = SessionId.parse(progress.session_value)
         except ValueError:
-            return self._message("That action is no longer available.")
+            return await self._stale_reply()
         form = await self.backend.sessions.pending_form(session_id)
         if form is None or form_exact(form) != progress.exact:
             self.form_progress.pop(handle, None)
-            return self._message(not_the_one_shown(form))
+            return await self._not_answered(progress.session_value, not_the_one_shown(form))
         missing = [field for field in form.fields if field.key not in progress.answers]
         if missing:
             self.form_progress[handle] = progress.advanced(index=form.fields.index(missing[0]))
             return await self._form_render(handle)
-        lines = ["<b>Review your answers</b>"]
+        lines = [marked("session.form.review", "<b>Review your answers</b>")]
         for field in form.fields:
             value = progress.answers[field.key]
             label = next((option.label for option in field.options if option.value == value), value)
             lines.append(f"{escape(field.title or field.key)}: <b>{escape(label)}</b>")
-        return self._message(
+        return await self._form_screen(
+            progress.session_value,
             "\n".join(lines),
             (
                 (
-                    Button(
+                    button(
+                        "session.form.submit",
                         "Submit answers",
                         self._callback("session.form.submit", handle, mutation=True),
                     ),
@@ -1843,73 +1949,102 @@ class SessionScreens(ScreenActions):
                 # Back from the review returns to the last field, not one before it: the
                 # review is a step of its own, and stepping back from it must land where the
                 # owner can change what they just answered.
-                (Button("‹ Back", self._callback("session.form.reviewback", handle)),),
-                (Button("Dismiss question", self._callback("session.form.dismiss", handle)),),
+                (
+                    button(
+                        "back",
+                        f"Question {len(form.fields)}",
+                        self._callback("session.form.reviewback", handle),
+                    ),
+                ),
+                (self._dismiss_button(handle),),
             ),
-            back=self._callback("session.detail", progress.session_value),
-            back_label="‹ Back to session",
+        )
+
+    def _dismiss_button(self, handle: str) -> Button:
+        return button(
+            "session.form.dismiss",
+            "Dismiss question",
+            self._callback("session.form.dismiss", handle),
+        )
+
+    async def _form_screen(
+        self, session_value: str, text: str, rows: tuple[tuple[Button, ...], ...]
+    ) -> RenderedMessage:
+        """One page of the question flow, over the way back to its session's card."""
+        record = await self._record(session_value)
+        if record is None:
+            return await self._ended_reply()
+        return self._message(
+            text,
+            rows,
+            back=self._callback("session.detail", session_value),
+            back_label=back_label(session_label(record)),
+        )
+
+    async def _not_answered(self, session_value: str, why: str) -> RenderedMessage:
+        return await self._outcome_reply(session_value, "Not answered", why, worked=False)
+
+    async def _answered(self, session_value: str, verb: str | None) -> RenderedMessage:
+        """An answer the agent took, in `verb`; None is one it did not confirm."""
+        if verb is not None:
+            return await self._outcome_reply(session_value, verb)
+        return await self._outcome_reply(
+            session_value,
+            "Not confirmed",
+            ANSWER_UNCONFIRMED,
+            worked=False,
+        )
+
+    async def _dismissed(self, session_value: str, cancelled: bool) -> RenderedMessage:
+        if cancelled:
+            return await self._outcome_reply(session_value, "Dismissed the question")
+        return await self._outcome_reply(
+            session_value,
+            "Not confirmed",
+            "Dismissal was not confirmed. Check the pane.",
+            worked=False,
         )
 
     async def _form_submit(self, handle: str) -> RenderedMessage:
         """Send every answer at once, if the form is still the one that was reviewed."""
         progress = self.form_progress.pop(handle, None)
         if progress is None:
-            return self._message("That question is no longer open. Refresh the session.")
-        back = self._callback("session.detail", progress.session_value)
+            return await self._stale_reply()
         if progress.owner_user_id != self.owner_user_id:
-            return self._message("That answer is not yours.", back=back, back_label="Back")
+            return self._message("That answer is not yours.")
         try:
             session_id = SessionId.parse(progress.session_value)
         except ValueError:
-            return self._message(
-                "That action is no longer available.", back=back, back_label="Back"
-            )
+            return await self._stale_reply()
         form = await self.backend.sessions.pending_form(session_id)
         if form is None or form_exact(form) != progress.exact:
-            return self._message(
-                not_the_one_shown(form),
-                back=back,
-                back_label="Back",
-            )
+            return await self._not_answered(progress.session_value, not_the_one_shown(form))
         if any(field.key not in progress.answers for field in form.fields):
-            return self._message(
-                "Some fields were left unanswered. Nothing was sent.", back=back, back_label="Back"
+            return await self._not_answered(
+                progress.session_value, "Some fields were left unanswered. Nothing was sent."
             )
         answered = await self.backend.sessions.answer_form(
             session_id, form.form_id, dict(progress.answers), expected=form
         )
-        said = (
-            "Answered."
-            if answered
-            else "The answer was not confirmed. Check the pane before acting again."
-        )
-        return self._message(escape(said), back=back, back_label="Back")
+        return await self._answered(progress.session_value, "Answered" if answered else None)
 
     async def _form_dismiss(self, handle: str) -> RenderedMessage:
         progress = self.form_progress.pop(handle, None)
         if progress is None:
-            return self._message("That question is no longer open. Refresh the session.")
-        back = self._callback("session.detail", progress.session_value)
+            return await self._stale_reply()
         try:
             session_id = SessionId.parse(progress.session_value)
         except ValueError:
-            return self._message(
-                "That action is no longer available.", back=back, back_label="Back"
-            )
+            return await self._stale_reply()
         if progress.owner_user_id != self.owner_user_id:
-            return self._message("That answer is not yours.", back=back, back_label="Back")
+            return self._message("That answer is not yours.")
         form = await self.backend.sessions.pending_form(session_id)
         if form is None or form_exact(form) != progress.exact:
-            return self._message(not_the_one_shown(form), back=back, back_label="Back")
+            return await self._not_answered(progress.session_value, not_the_one_shown(form))
         cancelled = await self.backend.sessions.cancel_form(
             session_id, progress.form_id, expected=form
         )
-        said = (
-            "Dismissed the question."
-            if cancelled
-            else "Dismissal was not confirmed. Check the pane."
-        )
-        return self._message(escape(said), back=back, back_label="Back")
+        return await self._dismissed(progress.session_value, cancelled)
 
     async def _answer_form(self, handle: str, action: str) -> RenderedMessage:
         """Settle the form bound to this handle, if it is still the one that was shown."""
@@ -1940,91 +2075,74 @@ class SessionScreens(ScreenActions):
         """The single-field path: one option, one answer, settled immediately."""
         binding = self.ask_bindings.pop(handle, None)
         if binding is None:
-            return self._message("That answer is no longer available. Refresh the session.")
-        back = self._callback("session.detail", binding.session_value)
+            return await self._stale_reply()
         if binding.owner_user_id != self.owner_user_id:
-            return self._message("That answer is not yours.", back=back, back_label="Back")
+            return self._message("That answer is not yours.")
         try:
             session_id = SessionId.parse(binding.session_value)
         except ValueError:
-            return self._message(
-                "That action is no longer available.", back=back, back_label="Back"
-            )
+            return await self._stale_reply()
         pending = await self.backend.sessions.pending_form(session_id)
         if pending is None or form_exact(pending) != binding.exact:
-            return self._message(
-                not_the_one_shown(pending),
-                back=back,
-                back_label="Back",
-            )
+            return await self._not_answered(binding.session_value, not_the_one_shown(pending))
         if binding.kind == "form-cancel":
             cancelled = await self.backend.sessions.cancel_form(
                 session_id, pending.form_id, expected=pending
             )
-            said = (
-                "Dismissed the question."
-                if cancelled
-                else "Dismissal was not confirmed. Check the pane."
-            )
-            return self._message(escape(said), back=back, back_label="Back")
+            return await self._dismissed(binding.session_value, cancelled)
         index, value = binding.chosen
         if pending.field_key is None or index >= len(pending.options):
-            return self._message(
-                "That question can only be answered in its pane.", back=back, back_label="Back"
+            return await self._not_answered(
+                binding.session_value, "That question can only be answered in its pane."
             )
         if pending.options[index][0] != value:
-            return self._message(
+            return await self._not_answered(
+                binding.session_value,
                 "The options changed since this was shown. Nothing was sent. Refresh the session.",
-                back=back,
-                back_label="Back",
             )
         answered = await self.backend.sessions.answer_form(
             session_id, pending.form_id, {pending.field_key: value}, expected=pending
         )
-        said = (
-            f"Answered: {escape(pending.options[index][1])}."
-            if answered
-            else "The answer was not confirmed. Check the pane before acting again."
+        return await self._answered(
+            binding.session_value, f"Answered: {pending.options[index][1]}" if answered else None
         )
-        return self._message(said, back=back, back_label="Back")
 
     async def _answer_ask(self, handle: str, action: str) -> RenderedMessage:
         """Answer the permission request bound to this handle, once, if it still holds."""
         binding = self.ask_bindings.pop(handle, None)
         if binding is None:
-            return self._message("That answer is no longer available. Refresh the session.")
-        back = self._callback("session.detail", binding.session_value)
+            return await self._stale_reply()
         if binding.owner_user_id != self.owner_user_id:
-            return self._message("That answer is not yours.", back=back, back_label="Back")
+            return self._message("That answer is not yours.")
         try:
             session_id = SessionId.parse(binding.session_value)
         except ValueError:
-            return self._message(
-                "That action is no longer available.", back=back, back_label="Back"
-            )
+            return await self._stale_reply()
         reading = await self.backend.sessions.waiting_ask(session_id)
         if not reading.readable:
-            return self._message(NOT_ANSWERED[AskOutcome.UNREACHABLE], back=back, back_label="Back")
+            return await self._not_answered(
+                binding.session_value, NOT_ANSWERED[AskOutcome.UNREACHABLE]
+            )
         pending = reading.pending
         if pending is None:
-            return self._message(PERMISSION_GONE, back=back, back_label="Back")
+            return await self._not_answered(binding.session_value, PERMISSION_GONE)
         if pending.request_id != binding.request_id or (pending,) != binding.exact:
             # The request on the server is not the one whose text this handle showed. That is
             # the whole failure this binding exists for: sending the decision anyway would
             # approve the replacement, which nobody read.
-            return self._message(
-                PERMISSION_CHANGED,
-                back=back,
-                back_label="Back",
-            )
+            return await self._not_answered(binding.session_value, PERMISSION_CHANGED)
         if action == "session.ask.always" and whole_request(pending.save, ASK_TEXT_LIMIT) is None:
-            return self._message(PERMISSION_GRANT_UNSHOWN, back=back)
+            return await self._not_answered(binding.session_value, PERMISSION_GRANT_UNSHOWN)
         answer = ASK_CALLBACKS[action]
         outcome = await self.backend.sessions.answer_ask(session_id, pending, answer)
-        said = NOT_ANSWERED.get(outcome) or f"Answered: {ASK_LABELS[action.rsplit('.', 1)[-1]]}."
+        refused = NOT_ANSWERED.get(outcome)
+        verb = f"Answered: {ASK_LABELS[action.rsplit('.', 1)[-1]]}"
+        said = refused or f"{verb}."
         if outcome is not AskOutcome.UNREACHABLE:
             self.ask_told(binding.session_value, pending, said, outcome is AskOutcome.ANSWERED)
-        return self._message(escape(said), back=back, back_label="Back")
+        if refused is not None:
+            return await self._not_answered(binding.session_value, refused)
+        return await self._outcome_reply(binding.session_value, verb)
 
     async def _turn(self, record: SessionRecord) -> tuple[bool, object | None]:
         """Whether work is known to run, and when the turn an interrupt would end started.
@@ -2062,55 +2180,53 @@ class SessionScreens(ScreenActions):
         """
         binding = self.ask_bindings.pop(handle, None)
         if binding is None or binding.kind != "interrupt":
-            return self._message("That interrupt is no longer available.")
+            return await self._stale_reply()
         session_value = binding.session_value
-        back = self._callback("session.detail", session_value)
         try:
             session_id = SessionId.parse(session_value)
         except ValueError:
-            return self._message(
-                "That action is no longer available.", back=back, back_label="Back"
-            )
+            return await self._stale_reply()
         try:
             started = datetime.fromisoformat(binding.exact[0])
         except (ValueError, TypeError):
-            return self._message(
-                "That interrupt is no longer available.", back=back, back_label="Back"
-            )
+            return await self._stale_reply()
         try:
             outcome = await self.backend.sessions.interrupt(session_id, expected_started_at=started)
         except Exception:
             _LOG.exception("interrupting the turn on %s failed", session_id)
             outcome = InterruptOutcome.UNKNOWN
-        return self._message(
-            escape(interrupt_sentence(outcome)),
-            back=back,
-            back_label="Back to session",
+        verb = {
+            InterruptOutcome.INTERRUPTED: "Interrupted",
+            InterruptOutcome.UNAVAILABLE: "Not confirmed",
+        }.get(outcome, "Not interrupted")
+        return await self._outcome_reply(
+            session_value,
+            verb,
+            interrupt_sentence(outcome),
+            worked=outcome is InterruptOutcome.INTERRUPTED,
         )
 
     async def _interrupt_all_reply(self, handle: str) -> RenderedMessage:
         """End the session's turn and its subagents, and report the count the control gave."""
         binding = self.ask_bindings.pop(handle, None)
         if binding is None or binding.kind != "interrupt_all":
-            return self._message("That interrupt is no longer available.")
+            return await self._stale_reply()
         session_value = binding.session_value
-        back = self._callback("session.detail", session_value)
         try:
             session_id = SessionId.parse(session_value)
         except ValueError:
-            return self._message(
-                "That action is no longer available.", back=back, back_label="Back"
-            )
+            return await self._stale_reply()
         try:
             expected = binding.exact[0] if binding.exact else None
             count = await self.backend.sessions.interrupt_all(session_id, expected=expected)
         except Exception:
             _LOG.exception("interrupting the family of %s failed", session_id)
             count = None
-        return self._message(
-            escape(interrupt_all_sentence(count)),
-            back=back,
-            back_label="Back to session",
+        return await self._outcome_reply(
+            session_value,
+            "Interrupted" if count else "Not interrupted",
+            interrupt_all_sentence(count),
+            worked=bool(count),
         )
 
     async def _reconnect_reply(self, session_value: str) -> RenderedMessage:
@@ -2120,22 +2236,28 @@ class SessionScreens(ScreenActions):
         except Exception:
             _LOG.exception("reconnecting the pane of %s failed", session_value)
             outcome = ReconnectOutcome.UNKNOWN
-        return self._message(
-            escape(reconnect_sentence(outcome)),
-            back=self._callback("session.detail", session_value),
-            back_label="Back to session",
+        worked = outcome is ReconnectOutcome.RECONNECTED
+        return await self._outcome_reply(
+            session_value,
+            "Reconnected" if worked else "Not reconnected",
+            reconnect_sentence(outcome),
+            worked=worked,
         )
 
     async def _compact_reply(self, session_value: str) -> RenderedMessage:
         """Ask the agent once to compact, and say what came of it."""
-        back = self._callback("session.detail", session_value)
         try:
-            result = await self.backend.sessions.compact(SessionId.parse(session_value))
+            came = await self.backend.sessions.compact(SessionId.parse(session_value))
         except Exception:
             _LOG.exception("compacting %s failed", session_value)
-            result = CompactResult(CompactOutcome.UNCONFIRMED)
-        return self._message(
-            escape(compact_sentence(result)), back=back, back_label="Back to session"
+            came = CompactResult(CompactOutcome.UNCONFIRMED)
+        outcome = None if came is None else came.outcome
+        verb = {
+            CompactOutcome.STARTED: "Compacting",
+            CompactOutcome.UNCONFIRMED: "Not confirmed",
+        }.get(outcome, "Not compacted")
+        return await self._outcome_reply(
+            session_value, verb, compact_sentence(came), worked=outcome is CompactOutcome.STARTED
         )
 
     async def _queue_cancel_reply(self, handle: str) -> RenderedMessage:
@@ -2147,25 +2269,20 @@ class SessionScreens(ScreenActions):
         """
         binding = self.ask_bindings.pop(handle, None)
         if binding is None or binding.kind != "queue":
-            return self._message("That queued message is no longer available.")
-        back = self._callback("session.detail", binding.session_value)
+            return await self._stale_reply()
         if binding.owner_user_id != self.owner_user_id:
-            return self._message("That answer is not yours.", back=back, back_label="Back")
+            return self._message("That answer is not yours.")
         try:
             session_id = SessionId.parse(binding.session_value)
         except ValueError:
-            return self._message(
-                "That action is no longer available.", back=back, back_label="Back"
-            )
+            return await self._stale_reply()
         entry = QueueEntry(
             item_id=binding.request_id,
             delivery=binding.exact[0],
             text=binding.exact[1],
         )
         receipt = await self.backend.sessions.cancel_queued(session_id, entry)
-        return self._message(
-            escape(queue_sentence(receipt)), back=back, back_label="Back to session"
-        )
+        return await self._queue_outcome(binding.session_value, receipt)
 
     async def _queue_replace_text(self, handle: str, text: str) -> RenderedMessage:
         """Remove the shown item, then hold the typed replacement once.
@@ -2176,38 +2293,52 @@ class SessionScreens(ScreenActions):
         """
         binding = self.ask_bindings.pop(handle, None)
         if binding is None or binding.kind != "queue":
-            return self._message("That queued message is no longer available.")
-        back = self._callback("session.detail", binding.session_value)
+            return await self._stale_reply()
         if binding.owner_user_id != self.owner_user_id:
-            return self._message("That answer is not yours.", back=back, back_label="Back")
+            return self._message("That answer is not yours.")
         try:
             session_id = SessionId.parse(binding.session_value)
         except ValueError:
-            return self._message(
-                "That action is no longer available.", back=back, back_label="Back"
-            )
+            return await self._stale_reply()
         entry = QueueEntry(
             item_id=binding.request_id,
             delivery=binding.exact[0],
             text=binding.exact[1],
         )
         receipt = await self.backend.sessions.replace_queued(session_id, entry, text)
-        said = escape(queue_sentence(receipt))
+        also = ""
         if receipt.mutation in {
             QueueMutation.UNCERTAIN,
             QueueMutation.REMOVED_NOT_REPLACED,
         }:
-            said += f"\n\nYour replacement:\n<code>{escape(text)}</code>"
-        return self._message(said, back=back, back_label="Back to session")
+            also = f"\n\nYour replacement:\n<code>{escape(text)}</code>"
+        return await self._queue_outcome(binding.session_value, receipt, also=also)
+
+    async def _queue_outcome(
+        self, session_value: str, receipt: QueueReceipt, *, also: str = ""
+    ) -> RenderedMessage:
+        verb = {
+            QueueMutation.CANCELLED: "Cancelled",
+            QueueMutation.REPLACED: "Replaced",
+            QueueMutation.UNCERTAIN: "Not confirmed",
+            QueueMutation.REMOVED_NOT_REPLACED: "Removed, not replaced",
+        }.get(receipt.mutation, "Not changed")
+        return await self._outcome_reply(
+            session_value,
+            verb,
+            queue_sentence(receipt),
+            worked=receipt.mutation in {QueueMutation.CANCELLED, QueueMutation.REPLACED},
+            also=also,
+        )
 
     async def _queue_landing(self, handle: str) -> RenderedMessage:
         """Where abandoning a typed replacement puts the owner: the session they were on."""
         binding = self.ask_bindings.get(handle)
         if binding is None or binding.kind != "queue":
-            return self._message("That queued message is no longer available.")
+            return await self._stale_reply()
         return await self._detail_reply(binding.session_value)
 
-    def _unqueue_reply(self, session_value: str) -> RenderedMessage:
+    async def _unqueue_reply(self, session_value: str) -> RenderedMessage:
         session_id = SessionId.parse(session_value)
         # Read before cancelling: a claimed message is being typed right now, and removing its
         # row cannot take back keys already sent. Saying "cancelled" there would be the one
@@ -2215,7 +2346,8 @@ class SessionScreens(ScreenActions):
         waiting = self._waiting_message(session_id)
         cancelled = self.message_relay is not None and self.message_relay.cancel(session_id)
         if not cancelled:
-            text = "Nothing was waiting — the message had already been sent or dropped."
+            verb = "Nothing was waiting"
+            text = "The message had already been sent or dropped."
         elif (
             waiting is not None
             and waiting.claimed_at is not None
@@ -2223,39 +2355,22 @@ class SessionScreens(ScreenActions):
             # "it was already being sent" would describe a process that died (BL-107).
             and datetime.now(UTC) - waiting.claimed_at < CLAIM_ABANDONED_AFTER_FOR_MESSAGES
         ):
-            text = (
-                "Cancelled, but it was already being sent, so it may still arrive. "
-                "You'll be told if it does."
-            )
+            verb = "Cancelled"
+            text = "It was already being sent, so it may still arrive. You'll be told if it does."
         else:
-            text = "Queued message cancelled."
-        return self._message(
-            text,
-            back=self._callback("session.detail", session_value),
-            back_label="Back to session",
-        )
+            verb, text = "Queued message cancelled", ""
+        return await self._outcome_reply(session_value, verb, text, worked=cancelled)
 
     async def _limit_block(self) -> str:
-        """Each account's fullest window, as a monospace block under the rows.
+        """The account closest to its limit, as one monospace line under the rows.
 
         Last on the screen and separated by a blank line, because it is a statement about the
         account rather than about any row — the placement that stops a window reading as the
-        spend of whichever session it happens to sit beside, which is the report this block
-        exists to answer. `limits_block` lays it out, and it has a line for every row the
-        terminal's limits pane has (DEC-061).
-
-        **The rows are the accounts'**, as they are on the terminal: an account that answered
-        nothing keeps its row and says which silence it is, and one that is off has none.
-
-        **A failed read shows every account as unreadable, never a vanished block.** A block that
-        disappeared read as "no limits to report", which is a different answer. The broad
-        `except` is `_usage`'s trade made again one screen up, and it matters more here:
-        this block sits on the screen that is the only way to reach a session at all, so a
-        provider that changed its file format under an upgrade must not be able to cost the
-        owner the list.
+        spend of whichever session it happens to sit beside. The line is the one `limits_block`
+        lays out for that account; `/limits` has them all.
         """
-        block = limits_block(await self._account_rows())
-        return f"\n\n{block}" if block else ""
+        line = limits_line(await self._account_rows())
+        return f"\n\n{line}" if line else ""
 
     async def _account_rows(self) -> tuple[LimitRow, ...]:
         if self.backend.account_limits is None:
@@ -2276,18 +2391,16 @@ class SessionScreens(ScreenActions):
         rows = await self._account_rows()
         # Taken as the read lands, so the stamp is the read's and not the render's.
         read = read_time().astimezone().strftime("%H:%M")
-        pages = limits_pages(rows)
+        pages = limits_pages(rows, icons=self.icons)
         page = min(max(1, page), len(pages))
         self.mark_screen("limits")
-        buttons = []
-        if page > 1:
-            buttons.append(Button("Previous", self._callback("limits.page", str(page - 1))))
-        buttons.append(Button("Refresh", self._callback("limits.page", str(page))))
-        if page < len(pages):
-            buttons.append(Button("Next", self._callback("limits.page", str(page + 1))))
-        count = f" · {page}/{len(pages)}" if len(pages) > 1 else ""
-        heading = f"<b>{TITLE}</b> · read {read}{count}"
-        return self._message(f"{heading}\n\n{pages[page - 1]}", (tuple(buttons),))
+        buttons = paging_row(
+            self._callback("limits.page", str(page - 1)) if page > 1 else None,
+            self._callback("limits.page", str(page + 1)) if page < len(pages) else None,
+        ) + ((button("refresh", "Refresh", self._callback("limits.page", str(page))),),)
+        count = f" · page {page}/{len(pages)}" if len(pages) > 1 else ""
+        heading = f"{marked('limits', f'<b>{TITLE}</b>')} · read {read}{count}"
+        return self._message(f"{heading}\n\n{pages[page - 1]}", buttons)
 
     async def _usage(self, record: SessionRecord) -> tuple[bool, AgentUsage | None]:
         """Ask the provider what this session has spent, and never let the answer cost a screen.
@@ -2345,19 +2458,10 @@ class SessionScreens(ScreenActions):
             logging.getLogger(__name__).debug("the agent server read failed", exc_info=True)
             return None
 
-    async def _git_reads(self, records: Sequence[SessionRecord]) -> dict[str, SessionGit]:
-        """Every shown row's git summary, read side by side: a page of eight sequential reads
-        could cost eight budgets on a slow disk, side by side it costs one."""
-        reads = await asyncio.gather(*(self._git_read(record) for record in records))
-        return {
-            str(record.session_id): read
-            for record, read in zip(records, reads, strict=True)
-            if read is not None
-        }
-
     async def _attach_reply(self, session_value: str) -> RenderedMessage:
         record = await self._record(session_value)
-        back = self._callback("session.detail", session_value)
+        if record is None:
+            return await self._ended_reply()
         # One question, asked once. This used to check `_can_copy_attach` and *then* call
         # `copy_attach`, so it inspected the same pane twice to reach one answer — and the
         # first of those two asked a rule the adapter had restated for itself. `copy_attach`
@@ -2365,12 +2469,17 @@ class SessionScreens(ScreenActions):
         # same refusal by the same rule, so the extra round trip bought exactly nothing.
         command = await self._attach_command(record)
         if command is None:
-            return self._message(
-                "Copy Attach is unavailable: this session has no pane on this host any more.",
-                back=back,
+            return await self._outcome_reply(
+                session_value,
+                "Nothing to attach to",
+                "This session has no pane on this host any more.",
+                worked=False,
             )
         return self._message(
-            f"<b>Copy attach command</b>\n<code>{escape(command)}</code>", back=back
+            f"{marked('session.attach', '<b>Copy attach command</b>')} · "
+            f"{escape(session_label(record))}\n<code>{escape(command)}</code>",
+            back=self._callback("session.detail", session_value),
+            back_label=back_label(session_label(record)),
         )
 
     async def _attach_command(self, record: SessionRecord | None) -> str | None:
@@ -2454,16 +2563,23 @@ class SessionScreens(ScreenActions):
         """
         session_value, separator, direction_value = entity_id.partition("|")
         if not separator or direction_value != RemoteControlDirection.TOGGLE.value:
-            return _reply_arguments(self._message("That Remote Control request is incomplete."))
+            return _reply_arguments(await self._stale_reply())
         if self.backend.sessions is None:
-            return _reply_arguments(self._message("Remote Control is unavailable."))
+            return _reply_arguments(self._message("Remote Control is unavailable on this machine."))
         record = await self._record(session_value)
-        if record is None or not remote_control_available(record):
+        if record is None:
+            return _reply_arguments(await self._ended_reply())
+        if not remote_control_available(record):
             return _reply_arguments(
-                self._message("Remote Control is unavailable for this session.")
+                await self._outcome_reply(
+                    session_value,
+                    "Not changed",
+                    "Remote Control is unavailable for this session.",
+                    worked=False,
+                )
             )
         if not self._claim_press("remote.control", token, message_id):
-            return _reply_arguments(self._message("That action has already run."))
+            return _reply_arguments(await self._stale_reply(session_value))
         live = await self.backend.sessions.remote_control_state(record.session_id)
         reading = remote_control_reading(live, record.remote_control_state)
         try:
@@ -2471,12 +2587,16 @@ class SessionScreens(ScreenActions):
                 RemoteControlCommand(record.session_id, remote_control_target(reading), token)
             )
         except RemoteControlRefused as refused:
-            return _reply_arguments(self._message(remote_control_refusal(refused)))
+            return _reply_arguments(
+                await self._outcome_reply(
+                    session_value, "Not changed", remote_control_refusal(refused), worked=False
+                )
+            )
         return _reply_arguments(
-            self._message(
-                escape(remote_control_result(live, record.remote_control_state, result)),
-                back=self._callback("session.detail", session_value),
-                back_label="Back to session",
+            await self._outcome_reply(
+                session_value,
+                f"Remote Control {_REMOTE_CONTROL_WORDS.get(result, 'unknown')}",
+                remote_control_result(live, record.remote_control_state, result),
             )
         )
 
@@ -2484,7 +2604,7 @@ class SessionScreens(ScreenActions):
         self, entity_id: str, token: str, message_id: int
     ) -> dict[str, object]:
         if self.backend.sessions is None:
-            return _reply_arguments(self._message("Remote Control is unavailable."))
+            return _reply_arguments(self._message("Remote Control is unavailable on this machine."))
         session_value, separator, state_value = entity_id.partition("|")
         # The membership test moved down from the confirm screen, which no longer receives a
         # direction to check: its own entity now reads `<session>|toggle`, and this one is
@@ -2494,33 +2614,43 @@ class SessionScreens(ScreenActions):
             RemoteControlState.ACTIVE.value,
             RemoteControlState.INACTIVE.value,
         }:
-            return _reply_arguments(self._message("That Remote Control request is incomplete."))
+            return _reply_arguments(await self._stale_reply())
         # Re-read before the claim, for the reason `_launch_reply` gives: the session this
         # button names may have ended since the screen was drawn, and spending the one-shot
         # on it would answer the retry with "already run".
         if await self._record(session_value) is None:
-            return _reply_arguments(self._message("That session is no longer available."))
+            return _reply_arguments(await self._ended_reply())
         if not self.callbacks.claim_mutation(
             token,
             owner_id=self.owner_user_id,
             chat_id=self.owner_chat_id,
             message_id=message_id,
         ):
-            return _reply_arguments(self._message("That action has already run."))
+            return _reply_arguments(await self._stale_reply(session_value))
         state = RemoteControlState(state_value)
         try:
             result = await self.backend.sessions.set_remote_control(
                 RemoteControlCommand(SessionId.parse(session_value), state, token)
             )
         except RemoteControlRefused as refused:
-            return _reply_arguments(self._message(remote_control_refusal(refused)))
+            return _reply_arguments(
+                await self._outcome_reply(
+                    session_value, "Not changed", remote_control_refusal(refused), worked=False
+                )
+            )
         # A refusal is answered above with its reason; what remains is a reading.
         # Just the resulting state. Distinguishing "was already active" from "is now active"
         # is not knowable here: `remote_control` returns the desired state both when it had
         # to send keys and when it found the pane already there, so a message claiming the
         # difference would be asserting something this layer cannot see. The port would have
         # to say whether it acted, which is a wider change than this screen's wording.
-        return _reply_arguments(self._message(f"Remote Control: {result.value}."))
+        return _reply_arguments(
+            await self._outcome_reply(
+                session_value,
+                f"Remote Control {_REMOTE_CONTROL_WORDS.get(result, 'unknown')}",
+                f"Remote Control: {result.value}.",
+            )
+        )
 
     async def _awaiting_trust(self, record: SessionRecord) -> bool:
         """Whether to offer the trust row: `untrusted`, and the pane still asking.
@@ -2596,7 +2726,9 @@ class SessionScreens(ScreenActions):
 
     async def _trust_reply(self, entity_id: str, token: str, message_id: int) -> dict[str, object]:
         if self.backend.sessions is None:
-            return _reply_arguments(self._message("Answering the trust question is unavailable."))
+            return _reply_arguments(
+                self._message("Answering the trust question is unavailable on this machine.")
+            )
         # Re-read before the claim, for the reason `_launch_reply` and `_remote_control_reply`
         # both give: this button outlives the screen that drew it. The profile is re-checked
         # here too, and claiming first meant a refused press still burned the one-shot, so the
@@ -2612,10 +2744,13 @@ class SessionScreens(ScreenActions):
         # with a silent no-op.
         record = await self._record(entity_id)
         if record is None:
-            return _reply_arguments(self._message("That session is no longer available."))
+            return _reply_arguments(await self._ended_reply())
         if not trust_answerable(record.profile_id, self.trust_dialogs):
             return _reply_arguments(
-                self._message("That session's agent does not ask this question.")
+                await self._not_answered(
+                    entity_id,
+                    "That session's agent does not ask this question.",
+                )
             )
         if not self.callbacks.claim_mutation(
             token,
@@ -2623,7 +2758,7 @@ class SessionScreens(ScreenActions):
             chat_id=self.owner_chat_id,
             message_id=message_id,
         ):
-            return _reply_arguments(self._message("That action has already run."))
+            return _reply_arguments(await self._stale_reply(entity_id))
         try:
             result = await self.backend.sessions.answer_trust(
                 AnswerTrustCommand(SessionId.parse(entity_id), token)
@@ -2632,13 +2767,17 @@ class SessionScreens(ScreenActions):
             # Refused before any key went in (BL-037): the question is still on screen. A
             # fresh button, because this one's token is spent.
             return _reply_arguments(
-                self._message(
+                await self._outcome_reply(
+                    entity_id,
+                    "Not answered",
                     "Codex Remote Control is changing on this machine, so nothing was sent. "
                     "Press Trust again in a moment.",
-                    (
+                    worked=False,
+                    keyboard=(
                         (
-                            Button(
-                                "Trust",
+                            button(
+                                "session.trust",
+                                "Trust this project",
                                 self._callback("session.trust", entity_id, mutation=True),
                             ),
                         ),
@@ -2656,9 +2795,10 @@ class SessionScreens(ScreenActions):
             # being broken rather than as the question being over. Its sibling `_decline_reply`
             # has caught the equivalent from the start; this is the trust half catching up.
             return _reply_arguments(
-                self._message(
+                await self._not_answered(
+                    entity_id,
                     "That question has already been answered, so the session is no longer "
-                    "waiting. Nothing was sent to it."
+                    "waiting. Nothing was sent to it.",
                 )
             )
         # **`pressed` first, because it is the only branch that is not about the pane.**
@@ -2685,17 +2825,19 @@ class SessionScreens(ScreenActions):
                 # inviting one is the same dishonesty one layer along. The keyboard is the
                 # route that still works, and DEC-047 is why it is the one named.
                 return _reply_arguments(
-                    self._message(
+                    await self._not_answered(
+                        entity_id,
                         "No answer was confirmed: the dialog could not be read, or was not yet "
                         "taking keys, so no Enter went to it. The session is still waiting — "
-                        "answer it at the keyboard, or close it from its screen."
+                        "answer it at the keyboard, or close it from its screen.",
                     )
                 )
             return _reply_arguments(
-                self._message(
+                await self._not_answered(
+                    entity_id,
                     "Nothing was sent — the question cannot be read on its pane. It may already "
                     "have been answered, the pane may be too small to show it, or the session "
-                    "may no longer be live. Open the session to see where it stands."
+                    "may no longer be live. Open the session to see where it stands.",
                 )
             )
         # Past here a key was sent, so the pane state is an outcome. UNKNOWN is the expected
@@ -2706,13 +2848,16 @@ class SessionScreens(ScreenActions):
             # standing here because it predates it. The detail screen re-renders and mints a
             # fresh token, so it is the route that actually works.
             return _reply_arguments(
-                self._message(
+                await self._not_answered(
+                    entity_id,
                     "The keys were sent, but the question is still on screen. Open the session "
-                    "and answer it from there."
+                    "and answer it from there.",
                 )
             )
         return _reply_arguments(
-            self._message("Trusted. The agent can continue; relaunch if it already gave up.")
+            await self._outcome_reply(
+                entity_id, "Trusted", "The agent can continue; relaunch if it already gave up."
+            )
         )
 
     async def _decline_reply(
@@ -2734,32 +2879,38 @@ class SessionScreens(ScreenActions):
         the owner's phone. They are told what happened rather than that something broke.
         """
         if self.backend.sessions is None:
-            return _reply_arguments(self._message("Answering the trust question is unavailable."))
+            return _reply_arguments(
+                self._message("Answering the trust question is unavailable on this machine.")
+            )
         record = await self._record(entity_id)
         if record is None:
-            return _reply_arguments(self._message("That session is no longer available."))
+            return _reply_arguments(await self._ended_reply())
         if not decline_trust_available(record):
-            return _reply_arguments(self._message("That session is not waiting to be trusted."))
+            return _reply_arguments(
+                await self._not_answered(entity_id, "That session is not waiting to be trusted.")
+            )
         if not self.callbacks.claim_mutation(
             token,
             owner_id=self.owner_user_id,
             chat_id=self.owner_chat_id,
             message_id=message_id,
         ):
-            return _reply_arguments(self._message("That action has already run."))
+            return _reply_arguments(await self._stale_reply(entity_id))
         try:
             await self.backend.sessions.decline_trust(
                 DeclineTrustCommand(SessionId.parse(entity_id), token)
             )
         except StopNotPermittedError:
             return _reply_arguments(
-                self._message(
+                await self._not_answered(
+                    entity_id,
                     "Nothing was ended — the question cannot be read on its pane. It has "
                     "already been answered, or the pane is too small to show it. Stop the "
-                    "session from its own screen if you meant to end it."
+                    "session from its own screen if you meant to end it.",
                 )
             )
-        return _reply_arguments(await self._sessions_reply(notice="Closed without trusting."))
+        lead = result_line("Closed without trusting", subject(self.icons, record))
+        return _reply_arguments(await self._sessions_reply(notice=lead))
 
     async def _inspect_reply(self, session_value: str) -> RenderedMessage:
         """Render captured output over a way back to the session that produced it.
@@ -2770,11 +2921,17 @@ class SessionScreens(ScreenActions):
         discards the pane's output, so reading before stopping is the only order that works,
         and it was the most expensive path in the bot.
         """
-        back = self._callback("session.detail", session_value)
-        result = await self._inspection_result(session_value)
-        if result is None:
-            return self._message("Inspection is unavailable.", back=back)
-        return self._message(f"<pre>{escape(result.text)}</pre>", back=back)
+        record = await self._record(session_value)
+        if record is None:
+            return await self._ended_reply()
+        inspected = await self._inspection_result(session_value)
+        return self._message(
+            "Inspection is unavailable on this machine."
+            if inspected is None
+            else inspection_text(session_label(record), inspected),
+            back=self._callback("session.detail", session_value),
+            back_label=back_label(session_label(record)),
+        )
 
     async def _stop_reply(self, action: str, token: str, message_id: int) -> dict[str, object]:
         if action == FORCE:
@@ -2784,9 +2941,7 @@ class SessionScreens(ScreenActions):
             # DEC-008 drops the repeat rather than servicing it; where the *answer* is drawn
             # is a separate question, and it lands on the list like every other stop outcome
             # rather than on the one Home-only screen a stop button could still reach.
-            return _reply_arguments(
-                await self._sessions_reply(notice="That action has already run.")
-            )
+            return _reply_arguments(await self._stale_reply())
         # `profile_id` is passed rather than omitted, and that is DEC-006 rather than a
         # detail: `execute_stop` takes it optionally, because the local surface acts on the
         # record under its cursor and has nothing separate to compare. This surface *does* —
@@ -2814,7 +2969,11 @@ class SessionScreens(ScreenActions):
             # now already is, so the refusal keeps only the half that says what happened.
             return _reply_arguments(
                 await self._sessions_reply(
-                    notice="That session moved on before this could run, so nothing was done."
+                    notice=result_line(
+                        "Nothing was done",
+                        worked=False,
+                        why="That session moved on before this could run.",
+                    )
                 )
             )
         # `request.action` rather than the pressed one: a confirmed force arrives under an
@@ -2825,26 +2984,16 @@ class SessionScreens(ScreenActions):
                 request.action,
                 outcome.record,
                 outcome.failure,
-                also=f"\n{ROLLOVER_CANCELLED}" if outcome.rollover_cancelled else "",
+                also=ROLLOVER_CANCELLED if outcome.rollover_cancelled else "",
             )
         )
 
     async def _force_confirm_reply(self, token: str, message_id: int) -> RenderedMessage:
         """Name the session and the cost before offering the only irreversible button.
 
-        The rule is that the destructive button must not be where the thumb already rests,
-        and the **order that satisfies it changed** when the navigation bar arrived. Cancel
-        used to come first, above `Force stop`, because the row below was a lone `Home`
-        nobody pressed — so last-but-one was the safe distance. The bottom row is now the
-        bar, the one row in the bot the owner builds muscle memory for, which made
-        last-but-one the *worst* position on the screen rather than a safe one.
-
-        So `Force stop` is offered first and Cancel sits between it and the bar: the button
-        adjacent to the habitual tap target is the harmless one, and the irreversible one is
-        two rows away from it. That also puts this screen in line with every other
-        confirmation here — resume, Remote Control, create-project all offer the action
-        first and the way out beneath it; force stop was the lone inversion, for a reason
-        that has now expired.
+        The rule is that the destructive button must not be where the thumb already rests. The
+        last row is Back on every screen, the one row the owner builds muscle memory for, so
+        `Force stop` stands above it and the way out keeps its place.
 
         The confirming button is a **new** token carrying a different action, not the one the
         owner just pressed. Re-offering the pressed token cannot work when the screen is
@@ -2856,20 +3005,17 @@ class SessionScreens(ScreenActions):
         # A notification delivered in that gap rebinds the token, and re-asking the message
         # question would refuse the confirmation screen for a force stop that is still legal.
         # The same defect as `StopController.claim`, one window narrower.
-        state = self.callbacks.reread(
+        pressed = self.callbacks.reread(
             token,
             owner_id=self.owner_user_id,
             chat_id=self.owner_chat_id,
         )
-        if state is None:
-            return self._message("That action is no longer available.")
-        session_value, _, profile_value = state.entity_id.partition(":")
+        if pressed is None:
+            return await self._stale_reply()
+        session_value, _, profile_value = pressed.entity_id.partition(":")
         record = await self._record(session_value)
         if record is None:
-            return self._message(
-                "That session is no longer available.",
-                back=self._callback("sessions.open", "sessions"),
-            )
+            return await self._ended_reply()
         confirmed = self.stops.offer_confirmed_force(
             record.session_id,
             ProfileId(profile_value),
@@ -2879,25 +3025,26 @@ class SessionScreens(ScreenActions):
             self.owner_chat_id,
         )
         if confirmed is None:
-            return self._message(
-                "Force stop is no longer available for this session.",
-                back=self._callback("session.detail", session_value),
-            )
-        # The state line is carried onto the confirmation, not only onto the detail screen.
+            return await self._stale_reply(session_value)
+        # The state sentence is carried onto the confirmation wherever the card draws it, not only
+        # onto the card.
         # Its twin `ForceStopConfirmModal` on the local surface has always rendered it, and
         # after DEC-020 it is what tells the owner they are about to kill a pane this app
         # adopted rather than launched — which is exactly the sentence the one screen that
         # authorises a kill should not be the one screen to omit. The parity contract compares
         # rendered *action sets*, so this divergence was invisible to it.
+        named = session_label(record)
+        state = (
+            ""
+            if record.state is SessionState.RUNNING
+            else f"\n{escape(explain_state(record.state, record.orphan_provenance))}"
+        )
         return self._message(
-            f"<b>Force stop {escape(record.display.rendered)}?</b>\n"
-            "This kills the agent immediately and cannot be undone. Anything it has not "
-            "saved is lost.\n"
-            f"{escape(_state_explanation(record.state, record.orphan_provenance))}",
-            (
-                (Button(ACTION_LABELS[FORCE], confirmed),),
-                (Button("Cancel", self._callback("session.detail", session_value)),),
-            ),
+            f"{marked(FORCE, f'<b>Force stop {escape(named)}?</b>')}\n"
+            f"Kills the agent now. Unsaved work is lost, and this cannot be undone.{state}",
+            ((button(FORCE, ACTION_LABELS[FORCE], confirmed),),),
+            back=self._callback("session.detail", session_value),
+            back_label=back_label(named),
         )
 
     async def _stop_outcome_landing(
@@ -2912,9 +3059,8 @@ class SessionScreens(ScreenActions):
 
         The outcome used to be a screen of its own whose only exits were `Back` and `Home`,
         which left the owner one dead end away from the list they almost always wanted next.
-        It is now the notice on that list: the same words, over the rows they describe. The
-        wording is plain text rather than markup because `_sessions_reply` escapes the notice
-        once — see `_notice_line` — and that is also what keeps `failure`'s words intact.
+        It is now the notice on that list: the same words, over the rows they describe.
+        `grammar.result` escapes them, which is also what keeps `failure`'s words intact.
 
         A graceful stop that times out leaves the session RUNNING and removes nothing, so
         "completed" would have been false for the one outcome the owner most needs to act
@@ -2932,11 +3078,11 @@ class SessionScreens(ScreenActions):
         The words come from `application.session_actions`, which is where the local surface
         takes them from too — DEC-007 wants the two surfaces to agree about what a stop did,
         and being handed the same sentence is the cheapest form of agreeing. They are escaped
-        despite being ours — now by the notice rather than here — because `stop_failure`'s
+        despite being ours because `stop_failure`'s
         fallback interpolates the raw `detail` the terminal adapter reported, which this
         module does not author.
         """
-        subject = record.display.rendered
+        about = subject(self.icons, record)
         session_value = str(record.session_id)
         current = await self._record(session_value)
         if current is not None:
@@ -2953,16 +3099,15 @@ class SessionScreens(ScreenActions):
             said = (
                 f"{failure.summary} {failure.remedy}"
                 if failure is not None
-                else (
-                    "Nothing was removed and it was left as it is.\n"
-                    "Open it again to see where it is now."
-                )
+                else "Nothing was removed. Open the session to see where it is now."
             )
             # The session is still listed, so the row the owner needs is on the screen they
             # are about to land on. That is what replaced the "Open session" button this
             # branch used to carry: a list they can act from beats a screen about one session
             # they then have to leave.
-            return await self._sessions_reply(notice=f"{subject} is still running\n{said}{also}")
+            return await self._sessions_reply(
+                notice=result_line("Not stopped", about, worked=False, why=_lines(said, also))
+            )
         if failure is not None:
             # The session has left the list and the stop still had something to report. Two
             # producers reach here and the wording has to be true of both, which is why it says
@@ -2986,18 +3131,15 @@ class SessionScreens(ScreenActions):
             # being shared. The `endings` table below keeps "Force stopped X" for the case where
             # a pane was actually found and killed, which is the only case that may claim it.
             return await self._sessions_reply(
-                notice=(f"{subject} is no longer listed\n{failure.summary} {failure.remedy}{also}")
+                notice=result_line(
+                    "No longer listed",
+                    about,
+                    worked=False,
+                    why=_lines(f"{failure.summary} {failure.remedy}", also),
+                )
             )
-        endings = {
-            "graceful": (
-                f"Stopped {subject}\n"
-                "The session has ended. Its pane is gone, so its output is no longer there "
-                "to inspect."
-            ),
-            "cleanup": f"Cleaned up {subject}\nThe session has ended and its pane is gone.",
-            "force": f"Force stopped {subject}\nThe session has ended.",
-        }
-        return await self._sessions_reply(notice=endings[action] + also)
+        endings = {"graceful": "Stopped", "cleanup": "Cleaned up", "force": "Force stopped"}
+        return await self._sessions_reply(notice=result_line(endings[action], about, why=also))
 
     async def reply_for(
         self, action: str, entity_id: str, token: str, message_id: int
@@ -3016,6 +3158,9 @@ class SessionScreens(ScreenActions):
 
         if action == "session.detail":
             return _reply_arguments(await self._detail_reply(entity_id, message_id))
+
+        if action == "session.more":
+            return _reply_arguments(await self._detail_reply(entity_id, message_id, more=True))
 
         if action == "session.attach":
             return _reply_arguments(await self._attach_reply(entity_id))
@@ -3038,7 +3183,7 @@ class SessionScreens(ScreenActions):
             return _reply_arguments(await self._inspect_reply(entity_id))
 
         if action == "session.unqueue":
-            return _reply_arguments(self._unqueue_reply(entity_id))
+            return _reply_arguments(await self._unqueue_reply(entity_id))
 
         if action in ASK_CALLBACKS:
             return _reply_arguments(await self._answer_ask(entity_id, action))
@@ -3054,13 +3199,13 @@ class SessionScreens(ScreenActions):
 
         if action == "session.compact":
             if not self._claim_press(action, token, message_id):
-                return _reply_arguments(self._message("That action has already run."))
+                return _reply_arguments(await self._stale_reply(entity_id))
             return _reply_arguments(await self._compact_reply(entity_id))
 
         if action in {"session.reconnect", "session.reconnect.confirm"}:
             # "session.reconnect.confirm" is the button an older bot drew under its question.
             if not self._claim_press(action, token, message_id):
-                return _reply_arguments(self._message("That action has already run."))
+                return _reply_arguments(await self._stale_reply(entity_id))
             return _reply_arguments(await self._reconnect_reply(entity_id))
 
         if action == "session.queue.cancel":
@@ -3082,4 +3227,4 @@ class SessionScreens(ScreenActions):
                 _ROLLOVER_OF_CALLBACK[action], entity_id, token, message_id
             )
 
-        return _reply_arguments(self._message("That action is no longer available."))
+        return _reply_arguments(await self._stale_reply())

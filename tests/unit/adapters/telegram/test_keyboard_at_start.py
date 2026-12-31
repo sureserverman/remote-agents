@@ -190,7 +190,7 @@ async def test_an_answer_quoting_a_box_that_is_still_there_is_read(
     await boundary.text(answer, None)
 
     drawn = chat.messages[boundary.view.anchor()].text
-    assert drawn.startswith("No projects found."), drawn
+    assert drawn.startswith("⚠️ <b>No projects found.</b>"), drawn
 
 
 @pytest.mark.parametrize("button", ["entry.resume", "entry.cancel"])
@@ -211,7 +211,7 @@ async def test_a_button_0880_drew_for_a_suspended_step_works_after_the_start(
     entry = anchors.entry(OWNER, CHAT)
     if button == "entry.resume":
         assert entry is not None and not entry.suspended
-        assert chat.messages[50].text.startswith("Reply with a project name.")
+        assert chat.messages[50].text.startswith("🔎 <b>Search projects</b>")
     else:
         assert entry is None
-        assert chat.messages[50].text.startswith("<b>Projects")
+        assert chat.messages[50].text.startswith("📁 <b>Projects")

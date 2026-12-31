@@ -17,7 +17,6 @@ What is pinned:
   per press, and a replay of one is refused before it reaches the host (DEC-011).
 """
 
-import re
 from dataclasses import replace
 from datetime import UTC, datetime
 
@@ -31,6 +30,7 @@ from backends import (
 )
 from fake_telegram import FakeChat, Sent
 
+from remote_agents.adapters.telegram.grammar import STALE
 from remote_agents.adapters.telegram.presenters import unpadded
 from remote_agents.adapters.telegram.service import (
     _OWNER_COMMANDS,
@@ -249,8 +249,8 @@ async def test_a_replayed_press_never_reaches_the_host() -> None:
 
     replay = await bot.settings._host_remote_control_act_reply("active", token, 1)
 
-    assert "already run" in replay["text"]
-    assert control.calls == acted, "the redelivery stopped at the token, not at the daemon"
+    assert replay["text"].startswith(STALE)
+    assert control.calls == [*acted, "status"], "the redelivery only read: it set nothing"
 
 
 async def test_an_older_direction_button_shows_the_screen_and_changes_nothing() -> None:
@@ -290,15 +290,13 @@ async def test_a_machine_that_never_answered_does_not_read_as_a_daemon_that_did(
 
 
 def _reading(screen) -> str:
-    """The `<code>` line: the reading alone, without the sentence explaining it.
+    """The line under the title: the reading alone, without the sentence explaining it.
 
     Compared rather than the whole screen, and the difference is not cosmetic -- the sentences
     were already distinct while two *readings* said the same word, which is the half an owner
     scans. Asserting on the whole text let exactly that through.
     """
-    match = re.search(r"<code>(.*?)</code>", screen.text)
-    assert match is not None, screen.text
-    return match.group(1)
+    return screen.text.splitlines()[1]
 
 
 async def test_each_connection_the_daemon_can_report_reads_as_its_own_word() -> None:
@@ -323,7 +321,7 @@ async def test_a_host_that_wired_no_toggle_says_so_at_every_door() -> None:
     acted = await bot.settings._host_remote_control_act_reply("active", "token", 1)
 
     for text in (screen.text, acted["text"]):
-        assert text == "Remote Control for this machine is unavailable."
+        assert text == "Remote Control is unavailable on this machine."
     assert ON not in _labels(screen), "nothing to press on a host that cannot do it"
 
 
@@ -358,7 +356,7 @@ async def _one_limit() -> tuple[AgentLimits, ...]:
 
 
 @pytest.mark.parametrize("sessions", [_NoSessions, _OneSession], ids=["empty", "one row"])
-async def test_the_sessions_list_reports_this_machine_under_the_plan_limits(sessions) -> None:
+async def test_the_sessions_list_leaves_this_machine_to_its_own_settings_page(sessions) -> None:
     """A fact about the account belongs on the screen about every session, under the block
     that is already about the account rather than about any row.
 
@@ -379,9 +377,10 @@ async def test_the_sessions_list_reports_this_machine_under_the_plan_limits(sess
     )
 
     text = (await bot.sessions._sessions_reply()).text
+    page = (await bot.settings.host_reply()).text
 
-    assert f"{CODEX_HOST.title} · on (Paisleys-Blender)" in text
-    assert text.index("Limits") < text.index(CODEX_HOST.title)
+    assert "Limits" in text and CODEX_HOST.title not in text
+    assert CODEX_HOST.title in page and "Paisleys-Blender" in page
 
 
 async def test_a_host_with_no_toggle_leaves_the_sessions_list_as_it_was() -> None:

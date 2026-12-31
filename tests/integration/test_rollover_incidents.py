@@ -834,7 +834,7 @@ def test_R12_a_detail_that_adds_nothing_is_not_repeated(
     message = rollover_message(_ended(state, code, stored), project_name="remote-agents")
     reason = _rollover_failure_reason(code, stored)
 
-    assert bot in message and stored not in message, message
+    assert bot.lower() in message.lower() and stored not in message, message
     assert reason == console, reason
 
 

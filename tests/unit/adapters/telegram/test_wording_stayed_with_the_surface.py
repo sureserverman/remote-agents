@@ -44,6 +44,7 @@ _AT_THE_BASE = frozenset(
         # why it is silent.
         "activity notifications held: %.0fs left on the chat's flood hold",
         "an activity notification was sent without its Open session button",
+        "a notification was sent without its Open session button",
         "could not ask which notified sessions have finished",
         "could not deliver an activity notification; holding it for retry",
         # Added 2026-12-23 with the answers on a notice (`ask_notice`), redrawn on a clock of

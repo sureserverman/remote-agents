@@ -196,7 +196,7 @@ async def test_one_joined_journey_answers_interrupts_queues_and_reports_the_same
 
     # 1. The question is answered once, from the bot, and the console sees it gone.
     anchor = await _bot_detail(chat, bot, str(sessions.record.session_id))
-    assert "Answer question" in _label(chat.messages[anchor])
+    assert "❓ Answer question" in _label(chat.messages[anchor])
     await bot.callback(chat.press(_token(chat.messages[anchor], "Answer question")), None)
     await bot.callback(chat.press(_token(chat.messages[anchor], "Local machine")), None)
     await bot.callback(chat.press(_token(chat.messages[anchor], "Option 5")), None)
@@ -231,7 +231,7 @@ async def test_one_joined_journey_answers_interrupts_queues_and_reports_the_same
     anchor = await _bot_detail(chat, bot, str(sessions.record.session_id))
     labels = _label(chat.messages[anchor])
     assert not any(label.startswith("✕") for label in labels), "the queue is empty now"
-    assert "Answer question" not in labels, "the form stayed answered"
+    assert "❓ Answer question" not in labels, "the form stayed answered"
 
     # 4. A queued message is replaced once, while the session is idle -- the only condition
     #    under which a removal cannot be a delivery. Typed, reviewed by the use case, one call.

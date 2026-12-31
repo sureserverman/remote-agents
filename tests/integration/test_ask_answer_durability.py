@@ -106,7 +106,7 @@ async def test_one_drawn_answer_is_claimed_once_by_the_durable_store(tmp_path) -
 
     assert sessions.answers == [PermissionAnswer.ALWAYS], "one press, one decision"
     said = " ".join(unescape(message.text) for message in chat.messages.values())
-    assert said.count("Answered: Always allow.") == 1, "the answer is said once"
+    assert said.count("Answered: Always allow") == 1, "the answer is said once"
 
 
 async def test_a_pairing_link_goes_out_protected_and_is_never_edited(tmp_path) -> None:

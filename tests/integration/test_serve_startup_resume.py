@@ -399,8 +399,8 @@ def test_the_notice_names_how_many_came_back_and_why_the_rest_did_not() -> None:
         (resumed, not_nudged, skipped), unchecked=0, project_name=lambda _: "remote-agents"
     )
 
-    assert text.startswith("Resumed 2 sessions after restart")
-    assert "claude in remote-agents #3 — no conversation was recorded for it" in text
+    assert text.startswith("♻️ <b>Resumed 2 sessions after restart</b>")
+    assert "#3 remote-agents — no conversation was recorded for it" in text
     assert "a dialog was showing" in text
 
 
@@ -440,7 +440,7 @@ def test_every_reason_the_pass_can_write_has_words_in_the_notice() -> None:
 def test_the_notice_for_one_session_is_singular_and_unchecked_is_said() -> None:
     assert restart_message(
         (_report("resumed:x"),), unchecked=0, project_name=lambda _: "p"
-    ).startswith("Resumed 1 session after restart")
+    ).startswith("♻️ <b>Resumed 1 session after restart</b>")
     assert "Could not tell whether 2 sessions" in restart_message(
         (), unchecked=2, project_name=lambda _: "p"
     )

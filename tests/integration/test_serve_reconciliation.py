@@ -722,7 +722,7 @@ async def test_the_limits_watch_reports_one_early_reset_and_then_stops_talking(
     finally:
         connection.close()
 
-    assert view.sent == ["Claude limits were reset early — 5h 91% → 2%"], (
+    assert view.sent == ["📊 <b>Limits reset early</b>\nClaude · 5h 91% → 2%"], (
         f"the watch said {view.sent}"
     )
 

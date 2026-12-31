@@ -174,7 +174,7 @@ async def test_create_a_one_shot_in_the_past_is_not_offered_to_save() -> None:
         "nothing past is offered to save"
     )
     await _press(chat, boundary, anchor, "Choose another time")
-    assert "tomorrow 09:00" in _labels(chat.messages[anchor])
+    assert "⏰ tomorrow 09:00" in _labels(chat.messages[anchor])
     assert await book.list() == ()
 
 
@@ -185,6 +185,8 @@ async def test_create_chosen_days_repeat_on_those_days() -> None:
     anchor = await _to_time_step(chat, boundary)
     await _press(chat, boundary, anchor, "tomorrow 09:00")
     await _press(chat, boundary, anchor, "Pick days")
+    rows = chat.messages[anchor].reply_markup.inline_keyboard
+    assert [len(row) for row in rows] == [2, 2, 2, 1, 1], "the days go two to a row, then Back"
     await _press(chat, boundary, anchor, "Mon")
     await _press(chat, boundary, anchor, "Thu")
     await _press(chat, boundary, anchor, "Done")
@@ -246,11 +248,11 @@ async def test_manage_lists_each_schedule_with_its_facts_and_its_message() -> No
     anchor = await _open_schedules(chat, boundary)
 
     text = chat.messages[anchor].text
-    assert "claude · remote-agents · weekdays 09:00 · next Mon 09:00" in text
-    assert "claude · remote-agents · weekdays 18:00 · paused" in text
-    assert "summarise the open pull requests and sa…" in text
+    assert "<b>1</b> · Claude in remote-agents\nweekdays 09:00 · next Mon 09:00\n" in text
+    assert "<b>2</b> · Claude in remote-agents · <i>paused</i>\nweekdays 18:00\n" in text
+    assert "<code>summarise the open pull requests …</code>" in text
     labels = _labels(chat.messages[anchor])
-    assert "⏸ 1" in labels and "▶️ 2" in labels and "🗑 1" in labels
+    assert "⏸️ Pause 1" in labels and "▶️ Resume 2" in labels and "🗑️ Delete 1" in labels
 
 
 @pytest.mark.asyncio
@@ -260,11 +262,11 @@ async def test_manage_pause_shows_paused_and_drops_it_from_due() -> None:
     chat = FakeChat()
     anchor = await _open_schedules(chat, boundary)
 
-    await _press(chat, boundary, anchor, "⏸ 1")
+    await _press(chat, boundary, anchor, "Pause 1")
 
-    assert "· paused" in chat.messages[anchor].text
+    assert "· <i>paused</i>" in chat.messages[anchor].text
     assert await store.due(datetime(2026, 10, 9, tzinfo=UTC)) == ()
-    await _press(chat, boundary, anchor, "▶️ 1")
+    await _press(chat, boundary, anchor, "Resume 1")
     assert "next Mon 09:00" in chat.messages[anchor].text
     assert len(await store.due(datetime(2026, 10, 9, tzinfo=UTC))) == 1
 
@@ -277,10 +279,12 @@ async def test_manage_delete_removes_the_row_on_one_press() -> None:
     chat = FakeChat()
     anchor = await _open_schedules(chat, boundary)
 
-    await _press(chat, boundary, anchor, "🗑 1")
+    await _press(chat, boundary, anchor, "Delete 1")
 
     assert await book.list() == ()
     assert "No schedules" in chat.messages[anchor].text
+    first = chat.messages[anchor].text.splitlines()[0]
+    assert first.startswith("✅ <b>Deleted</b> · ") and " in " in first, first
 
 
 @pytest.mark.asyncio
@@ -293,7 +297,7 @@ async def test_a_second_tap_on_the_same_delete_button_deletes_nothing_more() -> 
         button.callback_data
         for row in chat.messages[anchor].reply_markup.inline_keyboard
         for button in row
-        if "🗑 1" in button.text
+        if "Delete 1" in button.text
     )
     deleted: list[str] = []
     original = book.delete
@@ -322,7 +326,7 @@ async def test_an_old_delete_question_button_redraws_the_list_and_deletes_nothin
     await boundary.callback(chat.press(old, on=anchor), None)
 
     assert len(await book.list()) == 1
-    assert "🗑 1" in " ".join(
+    assert "Delete 1" in " ".join(
         b.text for row in chat.messages[anchor].reply_markup.inline_keyboard for b in row
     )
 
@@ -376,15 +380,15 @@ async def test_manage_a_long_list_is_paged() -> None:
     anchor = await _open_schedules(chat, boundary)
 
     first = chat.messages[anchor]
-    assert "Schedules 1/3" in first.text
-    assert "🗑 8" in _labels(first) and "🗑 9" not in _labels(first)
+    assert "· 20 · page 1/3" in first.text
+    assert "🗑️ Delete 8" in _labels(first) and "🗑️ Delete 9" not in _labels(first)
     assert len(first.text) < 4096
     await _press(chat, boundary, anchor, "Next")
     second = chat.messages[anchor]
-    assert "Schedules 2/3" in second.text
-    assert "🗑 9" in _labels(second) and "🗑 16" in _labels(second)
-    await _press(chat, boundary, anchor, "⏸ 9")
-    assert "Schedules 2/3" in chat.messages[anchor].text, "a pause lands back on its page"
+    assert "· 20 · page 2/3" in second.text
+    assert "🗑️ Delete 9" in _labels(second) and "🗑️ Delete 16" in _labels(second)
+    await _press(chat, boundary, anchor, "Pause 9")
+    assert "· 20 · page 2/3" in chat.messages[anchor].text, "a pause lands back on its page"
 
 
 @pytest.mark.asyncio

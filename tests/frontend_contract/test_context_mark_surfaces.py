@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 from backends import SessionUseCaseDouble, backend_for
+from bot_screens import joined
 from opencode_models import FLASH, PRO, model_list, opencode_database, service_record
 from surfaces import surface_pairs
 from textual.widgets import OptionList
@@ -92,7 +93,7 @@ async def _telegram(record: SessionRecord, used: Reading, mark_at: dict[str, int
         backend=backend_for(sessions=_Sessions(record), usage=_usage(used), mark_at=mark_at),
     )
     page = _plain((await boundary.sessions._sessions_reply(records=(record,))).text)
-    detail = _plain((await boundary.sessions._detail_reply(str(record.session_id))).text)
+    detail = joined(_plain((await boundary.sessions._detail_reply(str(record.session_id))).text))
     return page + "\n" + detail
 
 

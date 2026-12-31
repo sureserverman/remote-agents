@@ -9,7 +9,8 @@ import pytest
 from backends import SessionUseCaseDouble, backend_for
 from fake_telegram import FakeChat
 
-from remote_agents.adapters.agents.registry import profile_names
+from remote_agents.adapters.agents.registry import profile_glyphs, profile_names
+from remote_agents.adapters.telegram.grammar import STALE
 from remote_agents.adapters.telegram.presenters import unpadded
 from remote_agents.adapters.telegram.service import PrivateBotBoundary, build_private_bot
 from remote_agents.application.conversations import ConversationService
@@ -48,7 +49,7 @@ def _session(profile: str, sequence: int, project: str = "p-demo") -> SessionRec
         ProfileId(profile),
         SessionDisplayIdentity("demo", profile, "regular", sequence),
         SessionState.RUNNING,
-        NOW,
+        NOW - timedelta(hours=3, minutes=1),
     )
 
 
@@ -103,7 +104,7 @@ def _bot(*records, conversations=None, catalogue=(DEMO,)) -> PrivateBotBoundary:
         ),
         profiles=(ProfileAvailability("claude", True),),
         names=profile_names(),
-        glyphs={"claude": "✳"},
+        glyphs=profile_glyphs(),
     )
 
 
@@ -150,14 +151,14 @@ async def test_sessions_then_new_session_then_history() -> None:
     chat = await _open(bot)
 
     assert _labels(chat, bot) == [
-        ["🟢 ✳ #7 demo · claude"],
-        ["New session"],
-        ["grok · 2h · Fix it"],
-        ["opencode · 5h · (no description)"],
-        ["Back"],
+        ["✳️ #7 · running · 3h"],
+        ["➕ New session"],
+        ["🔶 2h · Fix it"],
+        ["🔺 5h · (no description)"],
+        ["‹ Projects"],
     ]
     assert _text(chat, bot) == (
-        "<b>infra/demo</b>\nChoosing an earlier session resumes it at once."
+        "📁 <b>demo</b> · infra\n1 open · 2 earlier\n<i>An earlier session resumes on one tap.</i>"
     )
 
 
@@ -165,29 +166,29 @@ async def test_a_session_button_opens_that_session() -> None:
     bot = _bot(_session("claude", 7))
     chat = await _open(bot)
 
-    await _press(chat, bot, "#7 demo · claude")
+    await _press(chat, bot, "#7 · running · 3h")
 
-    assert ["‹ Back to sessions"] in _labels(chat, bot)
+    assert ["‹ Sessions"] in _labels(chat, bot)
 
 
 async def test_a_long_history_turns_by_tens_to_its_last_row_and_back() -> None:
     bot = _bot(conversations=_Conversations(*_long()))
     chat = await _open(bot)
     assert _history(chat, bot) == list(range(1, 11))
-    assert _labels(chat, bot)[-2:] == [["Older"], ["Back"]]
-    assert "Earlier sessions 1–10 of 25" in _text(chat, bot)
+    assert _labels(chat, bot)[-2:] == [["Older ›"], ["‹ Projects"]]
+    assert "25 earlier" in _text(chat, bot)
 
-    await _press(chat, bot, "Older")
+    await _press(chat, bot, "Older ›")
     assert _history(chat, bot) == list(range(11, 21))
-    assert _labels(chat, bot)[-2:] == [["Newer", "Older"], ["Back"]]
+    assert _labels(chat, bot)[-2:] == [["‹ Newer", "Older ›"], ["‹ Projects"]]
 
-    await _press(chat, bot, "Older")
+    await _press(chat, bot, "Older ›")
     assert _history(chat, bot) == list(range(21, 26))
-    assert _labels(chat, bot)[-2:] == [["Newer"], ["Back"]]
-    assert "Earlier sessions 21–25 of 25" in _text(chat, bot)
+    assert _labels(chat, bot)[-2:] == [["‹ Newer"], ["‹ Projects"]]
+    assert "25 earlier" in _text(chat, bot)
 
-    await _press(chat, bot, "Newer")
-    await _press(chat, bot, "Newer")
+    await _press(chat, bot, "‹ Newer")
+    await _press(chat, bot, "‹ Newer")
     assert _history(chat, bot) == list(range(1, 11))
 
 
@@ -201,7 +202,7 @@ async def test_an_agent_that_answers_one_page_only_hides_no_other_agent_s_row() 
     seen = _history(chat, bot)
 
     history.rows, history.unanswered = claude, ("codex",)
-    await _press(chat, bot, "Older")
+    await _press(chat, bot, "Older ›")
 
     # Row 5 again: it shares its instant with the codex row the page turned from.
     assert seen + _history(chat, bot) == [1, 2, 3, 4, 5, *range(5, 15)]
@@ -216,8 +217,8 @@ async def test_a_long_description_is_cut_at_a_word() -> None:
 
     cut, unbroken = (row[0] for row in _labels(chat, bot)[1:3])
 
-    assert cut == "claude · 1h · Rewrite the parser so that nested lists…"
-    assert unbroken == f"claude · 2h · {'x' * 47}…"
+    assert cut == "✳️ 1h · Rewrite the parser so that nested lists…"
+    assert unbroken == f"✳️ 2h · {'x' * 47}…"
 
 
 @pytest.mark.parametrize(
@@ -233,7 +234,7 @@ async def test_what_is_missing_is_one_line(history: _Conversations, line: str) -
     chat = await _open(bot)
 
     assert _text(chat, bot).splitlines()[-1] == line
-    assert ["New session"] in _labels(chat, bot)
+    assert ["➕ New session"] in _labels(chat, bot)
 
 
 async def test_a_project_that_is_gone_says_so_and_offers_back() -> None:
@@ -241,25 +242,25 @@ async def test_a_project_that_is_gone_says_so_and_offers_back() -> None:
     chat = await _open(bot, "p-gone")
 
     assert _text(chat, bot) == "The project is no longer available."
-    assert _labels(chat, bot) == [["Back"]]
+    assert _labels(chat, bot) == [["‹ Projects"]]
 
 
 async def test_new_session_offers_the_agents_and_back_returns_the_way_it_came() -> None:
     bot = _bot(catalogue=(*OTHERS, DEMO))
     chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
     await bot.projects_command(chat.message_update("/projects"), None)
-    await _press(chat, bot, "Next")
+    await _press(chat, bot, "Next ›")
     listed = _text(chat, bot)
-    assert listed.startswith("<b>Projects 2/2</b>")
+    assert listed.startswith("📁 <b>Projects</b> · 13 · page 2/2\n")
 
     await _press(chat, bot, "demo")
     screen = _labels(chat, bot)
     await _press(chat, bot, "New session")
-    assert _labels(chat, bot) == [["Claude"], ["Back"]]
+    assert _labels(chat, bot) == [["✳️ Claude"], ["‹ demo"]]
 
-    await _press(chat, bot, "Back")
+    await _press(chat, bot, "‹ demo")
     assert _labels(chat, bot) == screen
-    await _press(chat, bot, "Back")
+    await _press(chat, bot, "‹ Projects")
     assert _text(chat, bot) == listed
 
 
@@ -297,17 +298,22 @@ async def test_a_history_row_drawn_before_a_restart_still_resumes() -> None:
     await _press(chat, bot, "saved work")
 
     assert sessions.resumed == (past.reference,)
-    assert "Session resumed" in _text(chat, bot)
+    assert _text(chat, bot) == "✅ <b>Resumed</b> · ✳️ #9 demo"
 
 
 @pytest.mark.parametrize(
     "unanswered,said,ways",
     [
-        ((), "That conversation is no longer available.", ["Projects"]),
+        # A row that is gone is an old button: the project's screen, as it is now.
+        (
+            (),
+            f"{STALE}\n\n📁 <b>demo</b> · infra\nNo earlier sessions",
+            ["➕ New session", "‹ Projects"],
+        ),
         (
             ("codex",),
             "That conversation could not be found: codex did not answer.",
-            ["Try again", "Projects"],
+            ["↻ Try again", "‹ Projects"],
         ),
     ],
 )
@@ -342,5 +348,5 @@ async def test_a_project_that_cannot_be_read_says_so_and_offers_projects(action:
     token = bot.callbacks.create(action, "p-demo", OWNER, CHAT, anchor)
     await bot.callback(chat.press(token, on=anchor), None)
 
-    assert _text(chat, bot) == "That project could not be read."
-    assert _labels(chat, bot) == [["Projects"]]
+    assert _text(chat, bot) == "⚠️ <b>That project could not be read</b>"
+    assert _labels(chat, bot) == [["‹ Projects"]]

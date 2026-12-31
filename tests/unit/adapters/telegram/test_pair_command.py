@@ -214,7 +214,7 @@ async def test_foreign_listener_and_broken_route_are_distinguished_and_block_pai
         assert opencode_pairing_line(reading) in text
         if reading.state is PairingState.FOREIGN_LISTENER:
             assert "port held by another process" in text
-            assert all("Back" in label for label in labels), labels
+            assert labels == ["‹ Remote Control"], labels
         else:
             assert "remote route broken" in text
             assert any("local-only link" in label for label in labels)
@@ -304,7 +304,9 @@ async def test_every_remote_exposure_needs_its_own_press_even_after_one_pairing(
         assert sent["link_preview_options"].is_disabled is True
         assert f'<a href="{pairing.remote_link}">' in sent["text"]
         buttons = [button for row in sent["reply_markup"].inline_keyboard for button in row]
-        assert [(b.text, b.copy_text.text) for b in buttons] == [("Copy link", pairing.remote_link)]
+        assert [(b.text, b.copy_text.text) for b in buttons] == [
+            ("📋 Copy link", pairing.remote_link)
+        ]
         assert OPENCODE_PAIRING_COPY_HINT in text
         assert "every device signed into this account" in text
         assert "exposes this host to the internet" in text
@@ -346,7 +348,7 @@ async def test_a_stale_press_never_runs_even_when_the_action_remains_allowed(
     )
     await boundary.callback(chat.press(token), None)
     assert not _confirms(pairing)
-    assert "changed since this screen was drawn" in unescape(chat.messages[anchor].text)
+    assert "That button was out of date." in unescape(chat.messages[anchor].text)
 
     # Remote exposure: an identity change keeps the action allowed but makes the old press
     # stale, so no link is minted or sent.
@@ -363,7 +365,7 @@ async def test_a_stale_press_never_runs_even_when_the_action_remains_allowed(
     )
     await boundary.callback(chat.press(token), None)
     assert not _confirms(serving)
-    assert "changed since this screen was drawn" in unescape(chat.messages[anchor].text)
+    assert "That button was out of date." in unescape(chat.messages[anchor].text)
     assert not any("auth/connect" in item["text"] for item in sent)
 
 
@@ -381,7 +383,7 @@ async def test_a_local_link_whose_list_went_stale_is_not_minted() -> None:
     await boundary.callback(chat.press(token), None)
 
     assert not _confirms(pairing)
-    assert "changed since this screen was drawn" in unescape(chat.messages[anchor].text)
+    assert "That button was out of date." in unescape(chat.messages[anchor].text)
     assert not any("auth/connect" in item["text"] for item in sent)
 
 
@@ -445,7 +447,7 @@ async def test_an_entry_listed_as_unavailable_does_not_act_once_it_becomes_allow
     assert not _confirms(pairing)
     assert not any("auth/connect" in item["text"] for item in sent)
     text = unescape(chat.messages[anchor].text)
-    assert "changed since this screen was drawn" in text
+    assert "That button was out of date." in text
     assert OPENCODE_PAIRING_EXPOSURE_CONSEQUENCE in text
 
 

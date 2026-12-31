@@ -14,6 +14,7 @@ from test_terminal_launch import STARTUP_BUDGET
 from remote_agents.adapters.agents.registry import profile_names
 from remote_agents.adapters.sqlite.database import open_database
 from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
+from remote_agents.adapters.telegram.grammar import SESSION_ENDED
 from remote_agents.adapters.telegram.service import build_private_bot, unmarked
 from remote_agents.adapters.tmux.gateway import TmuxGateway
 from remote_agents.adapters.tmux.runtime import AsyncTmuxRunner, LaunchProfile, TmuxTerminal
@@ -133,14 +134,13 @@ async def test_integrated_resume_journey_uses_real_sqlite_and_an_isolated_tmux_s
         boundary.callbacks.bind_pending(11, 1)
         outcome = await boundary.sessions._stop_reply("graceful", graceful, 1)
         assert (await service.list_sessions())[0].state is SessionState.ENDED
-        # The result names the session it acted on and says what became of its output.
-        assert "The session has ended" in outcome["text"]
+        # The result names the session it acted on.
+        assert "✅ <b>Stopped</b> · #1 " in outcome["text"]
 
-        # The one button did the whole stop: the reopened detail has no second step left.
+        # The one button did the whole stop: the reopened detail is the list, saying it ended.
         boundary.callbacks.bind_pending(11, 1)
         detail = await boundary.sessions._detail_reply(str(record.session_id), 1)
-        labels = [button.text for row in detail.keyboard for button in row]
-        assert labels == ["‹ Back to sessions"]
+        assert detail.text.startswith(SESSION_ENDED) and detail.keyboard == ()
     finally:
         for record in await service.list_sessions():
             try:

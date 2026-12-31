@@ -17,6 +17,7 @@ from fake_telegram import FakeChat
 from surfaces import surface_pairs
 from textual.widgets import OptionList, Static
 
+from remote_agents.adapters.telegram.labels import unmarked
 from remote_agents.adapters.telegram.presenters import unpadded
 from remote_agents.adapters.telegram.service import build_private_bot
 from remote_agents.application.pane_reconnect import (
@@ -112,7 +113,7 @@ async def _telegram(record, reconnect, press: int) -> _Seen:  # noqa: ANN001
     def token(message, label: str) -> str | None:  # noqa: ANN001
         for row in message.reply_markup.inline_keyboard:
             for button in row:
-                if unpadded(button.text) == label:
+                if unmarked(unpadded(button.text)) == label:
                     return button.callback_data
         return None
 

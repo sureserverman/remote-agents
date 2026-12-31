@@ -1,8 +1,9 @@
 """The one message a restart that lost the tmux server sends: what came back, and what did not.
 
-`Resumed 2 sessions after restart`, then one line per session that was not resumed, or was
-resumed without its nudge, saying why. Nothing at all when nothing was interrupted. This is
-the notice DEC-127 amends DEC-031 for: one per restart, about sessions that are live again.
+`♻️ <b>Resumed 2 sessions after restart</b>`, then one subject per session: a resumed one, with
+why after ` — ` where it was not nudged, and under `Not resumed:` the others, each saying why.
+Nothing at all when nothing was interrupted. This is the notice DEC-127 amends DEC-031 for: one
+per restart, about sessions that are live again.
 
 The rollover notices' shape (`rollover_notifications.py`): sent apart from the live view, at once
 when the bot is attached, else held until it attaches -- the pass runs beside polling, so it can
@@ -21,6 +22,9 @@ from html import escape
 from telegram.constants import ParseMode
 
 from remote_agents.adapters.telegram.flood import FloodGate
+from remote_agents.adapters.telegram.grammar import notice
+from remote_agents.adapters.telegram.labels import MARKS, AgentIcons
+from remote_agents.adapters.telegram.notifications import session_subject
 from remote_agents.application.interrupted_resume import DEFERRED, NOT_NUDGED, ResumeReport
 from remote_agents.application.permission_apply import PERMISSIONS_HELD
 from remote_agents.ports.interrupted_resumes import RESUMED, SKIPPED
@@ -87,41 +91,47 @@ _WHY_NOT_NUDGED = {
 
 
 def restart_message(
-    reports: tuple[ResumeReport, ...], *, unchecked: int, project_name: Callable[[str], str]
+    reports: tuple[ResumeReport, ...],
+    *,
+    unchecked: int,
+    project_name: Callable[[str], str],
+    icons: AgentIcons = AgentIcons(),
 ) -> str:
     """The notice for one restart, or nothing when there is nothing to tell."""
 
     def label(report: ResumeReport) -> str:
         record = report.record
-        project = escape(project_name(str(record.project_id)))
-        return f"{escape(record.display.agent_label)} in {project} #{record.display.sequence}"
+        return session_subject(icons, record, project_name(str(record.project_id)))
 
     resumed = [report for report in reports if report.outcome.startswith(f"{RESUMED}:")]
     lines: list[str] = []
-    if resumed:
-        noun = "session" if len(resumed) == 1 else "sessions"
-        lines.append(f"Resumed {len(resumed)} {noun} after restart")
+    for report in resumed:
+        line = label(report)
+        if f"; {NOT_NUDGED}:" in report.outcome:
+            line = f"{line} — not told to carry on: {_not_nudged(report.outcome)}"
+        lines.append(line)
     not_resumed = [
-        f"• {label(report)} — {_skipped(report.outcome)}"
+        f"{label(report)} — {_skipped(report.outcome)}"
         for report in reports
         if not report.outcome.startswith(f"{RESUMED}:")
     ]
-    if not_resumed:
-        lines.extend(["Not resumed:", *not_resumed])
-    not_nudged = [
-        f"• {label(report)} — {_not_nudged(report.outcome)}"
-        for report in resumed
-        if f"; {NOT_NUDGED}:" in report.outcome
-    ]
-    if not_nudged:
-        lines.extend(["Resumed, but not told to carry on:", *not_nudged])
+    if resumed:
+        noun = "session" if len(resumed) == 1 else "sessions"
+        headline = f"Resumed {len(resumed)} {noun} after restart"
+        if not_resumed:
+            lines.append("Not resumed:")
+    elif not_resumed:
+        headline = "Not resumed after restart"
+    else:
+        headline = "Nothing resumed after restart"
+    lines.extend(not_resumed)
     if unchecked:
         noun = "session" if unchecked == 1 else "sessions"
         lines.append(
             f"Could not tell whether {unchecked} {noun} lost their panes in a restart; "
-            "none were resumed"
+            "none were resumed."
         )
-    return "\n".join(lines)
+    return notice(MARKS["settings.recovery"].glyph, headline, *lines) if lines else ""
 
 
 def _skipped(outcome: str) -> str:
@@ -146,8 +156,10 @@ class RestartNotifier:
         project_name: Callable[[str], str],
         flood: FloodGate | None = None,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
+        icons: AgentIcons = AgentIcons(),
     ) -> None:
         self._view = view
+        self._icons = icons
         self._project_name = project_name
         self._flood = flood if flood is not None else FloodGate()
         self._now = now
@@ -165,7 +177,9 @@ class RestartNotifier:
 
     async def notify(self, reports: tuple[ResumeReport, ...], unchecked: int) -> None:
         """Queue the restart's notice and send what is outstanding. Never raises."""
-        text = restart_message(reports, unchecked=unchecked, project_name=self._project_name)
+        text = restart_message(
+            reports, unchecked=unchecked, project_name=self._project_name, icons=self._icons
+        )
         if text:
             self._pending.append(text)
         await self.pass_once()

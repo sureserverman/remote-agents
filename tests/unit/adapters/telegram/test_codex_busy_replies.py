@@ -93,9 +93,10 @@ def _claimed(boundary: PrivateBotBoundary, action: str, entity: str) -> str:
 def _labels(reply: dict[str, object]) -> list[str]:
     markup = reply["reply_markup"]
     keyboard = getattr(markup, "inline_keyboard", None) or getattr(markup, "keyboard", ())
+    from remote_agents.adapters.telegram.labels import unmarked
     from remote_agents.adapters.telegram.presenters import unpadded
 
-    return [unpadded(button.text) for row in keyboard for button in row]
+    return [unmarked(unpadded(button.text)) for row in keyboard for button in row]
 
 
 @pytest.mark.asyncio
@@ -120,7 +121,7 @@ async def test_a_refused_trust_answer_keeps_the_question_answerable() -> None:
     )
 
     assert "nothing was sent" in str(reply["text"])
-    assert "Trust" in _labels(reply)
+    assert "Trust this project" in _labels(reply)
 
 
 @pytest.mark.asyncio

@@ -25,6 +25,7 @@ from remote_agents.adapters.agents.claude.remote_control_default import (
 from remote_agents.adapters.agents.claude.remote_control_default import (
     ClaudeRemoteControlDefault,
 )
+from remote_agents.adapters.telegram.grammar import STALE
 from remote_agents.adapters.telegram.presenters import unpadded
 from remote_agents.adapters.telegram.service import build_private_bot, unmarked
 from remote_agents.adapters.tui.app import RemoteAgentsTui
@@ -122,7 +123,7 @@ class Bot:
         """Two taps on one drawn button: the second lands before the page is drawn again."""
         token, message = self.token, self.message
         await self.tap(token, message)
-        assert "already run" in await self.tap(token, message)
+        assert (await self.tap(token, message)).startswith(unescape(re.sub(r"<[^>]+>", "", STALE)))
 
 
 class Console:
@@ -203,7 +204,13 @@ async def test_the_row_says_what_a_press_writes_and_the_answer_says_what_it_hold
         assert CAUTIONS[stored] not in before
         after = await shown.press()
     assert _stored(path) is written
-    assert f"{TITLE} is now {written.value}. {HOLDS_FOR}" in after
+    # The bot marks the result and puts what it holds for on the line under it.
+    said = (
+        f"{TITLE} is now {written.value}. {HOLDS_FOR}"
+        if surface is Console
+        else f"✅ {TITLE} is now {written.value}\n{HOLDS_FOR}"
+    )
+    assert said in after
     assert f"{sets}: {stored.value}. {CAUTIONS[stored]}" in after
 
 

@@ -80,8 +80,8 @@ async def _press_agent(launcher: _Launcher) -> tuple[PrivateBotBoundary, FakeCha
     chat = FakeChat()
     await boundary.launch_command(chat.message_update("/launch"), None)
     anchor = chat.content_messages[0].message_id
-    await boundary.callback(chat.press(_buttons(chat.messages[anchor])["Demo"]), None)
-    await boundary.callback(chat.press(_buttons(chat.messages[anchor])["New session"]), None)
+    await boundary.callback(chat.press(_buttons(chat.messages[anchor])["📁 Demo"]), None)
+    await boundary.callback(chat.press(_buttons(chat.messages[anchor])["➕ New session"]), None)
     await boundary.callback(chat.press(_buttons(chat.messages[anchor])["Claude"]), None)
     return boundary, chat, anchor
 
@@ -93,7 +93,7 @@ async def test_with_no_contention_one_press_launches_and_no_mode_is_asked() -> N
 
     assert len(launcher.commands) == 1
     assert launcher.commands[0].mode == "regular"
-    assert "Own worktree" not in _buttons(chat.messages[anchor])
+    assert "🌿 Own worktree" not in _buttons(chat.messages[anchor])
 
 
 @pytest.mark.asyncio
@@ -104,14 +104,14 @@ async def test_with_contention_the_modes_are_offered_and_nothing_launches_yet() 
     assert launcher.commands == []
     assert [str(project) for project in launcher.asked] == [_PROJECT]
     buttons = _buttons(chat.messages[anchor])
-    assert {"Shared folder", "Own worktree"} <= set(buttons)
-    for label in ("Shared folder", "Own worktree"):
+    assert {"📁 Shared folder", "🌿 Own worktree"} <= set(buttons)
+    for label in ("📁 Shared folder", "🌿 Own worktree"):
         assert len(buttons[label].encode()) <= 64, "Telegram's callback_data budget"
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("label", "mode"), [("Own worktree", "worktree"), ("Shared folder", "regular")]
+    ("label", "mode"), [("🌿 Own worktree", "worktree"), ("📁 Shared folder", "regular")]
 )
 async def test_the_chosen_mode_reaches_the_launch(label: str, mode: str) -> None:
     launcher = _Launcher(offered=True)
@@ -130,7 +130,7 @@ async def test_the_chosen_mode_reaches_the_launch(label: str, mode: str) -> None
 async def test_a_mode_button_is_a_one_shot_token_for_its_own_message() -> None:
     launcher = _Launcher(offered=True)
     boundary, chat, anchor = await _press_agent(launcher)
-    token = _buttons(chat.messages[anchor])["Own worktree"]
+    token = _buttons(chat.messages[anchor])["🌿 Own worktree"]
 
     state = boundary.callbacks.resolve(token, owner_id=7, chat_id=11, message_id=anchor)
     assert state is not None and state.mutation is True
@@ -157,10 +157,10 @@ async def test_a_worktree_that_could_not_be_made_says_why() -> None:
     )
     boundary, chat, anchor = await _press_agent(launcher)
 
-    await boundary.callback(chat.press(_buttons(chat.messages[anchor])["Own worktree"]), None)
+    await boundary.callback(chat.press(_buttons(chat.messages[anchor])["🌿 Own worktree"]), None)
 
     text = chat.messages[anchor].text
-    assert "Session did not start" in text
+    assert "⚠️ <b>Did not start</b>" in text
     # HTML: git's words are escaped, never taken as markup.
     assert "Its worktree could not be made: fatal: &lt;invalid&gt; reference" in text
     assert "Its pane may still exist" not in text

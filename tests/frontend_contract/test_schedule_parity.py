@@ -20,6 +20,7 @@ from fake_telegram import FakeChat
 from schedule_fakes import MemoryScheduleStore
 from textual.widgets import OptionList
 
+from remote_agents.adapters.agents.registry import profile_names
 from remote_agents.adapters.telegram.presenters import unpadded
 from remote_agents.adapters.telegram.service import build_private_bot
 from remote_agents.adapters.tui.panes import ProjectsPane
@@ -101,6 +102,7 @@ async def _bot_text() -> str:
         7,
         11,
         backend=backend_for(catalogue=(PROJECT,), sessions=_Launcher(), schedules=_book(store)),
+        names=profile_names(),
     )
     chat = FakeChat()
     await boundary.sessions_command(chat.message_update("/sessions"), None)
@@ -192,8 +194,21 @@ async def test_both_surfaces_draw_every_fact_of_each_schedule(index: int) -> Non
     bot = await _bot_text()
     terminal = await _terminal_rows()
 
-    assert line.facts in bot, (line.facts, bot)
-    assert line.preview in bot, (line.preview, bot)
+    # The bot draws the same facts on lines of its own: its punctuation, and `tonight`.
+    head, timing, message = bot.split("\n\n")[index + 1].split("\n")
+    repeat = line.repeat.replace("Mon Thu", "Mon, Thu")
+    following = line.next_words
+    if following == "next tomorrow 03:00":
+        following = "next tonight 03:00"
+    assert line.facts == " · ".join(
+        ("claude", line.project, line.repeat, line.next_words or "paused")
+    )
+    paused = " · <i>paused</i>" if following is None else ""
+    assert head == f"<b>{index + 1}</b> · Claude in {line.project}{paused}", bot
+    assert timing == (repeat if following is None else f"{repeat} · {following}"), bot
+    shown = line.first_line if len(line.first_line) <= 34 else line.first_line[:33] + "…"
+    assert message == f"<code>{shown}</code>", bot
+    assert line.preview.rstrip("…") == line.first_line[: len(line.preview.rstrip("…"))]
     assert any(line.facts in row and line.preview in row for row in terminal), (line, terminal)
 
 

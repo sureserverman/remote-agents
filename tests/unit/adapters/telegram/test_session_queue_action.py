@@ -204,7 +204,7 @@ async def test_a_replacement_is_typed_and_sent_as_one_pair_of_steps() -> None:
     boundary = _boundary(sessions)
     anchor = await _detail(chat, boundary)
 
-    await boundary.callback(chat.press(_token(chat.messages[anchor], "✎ Replace it")), None)
+    await boundary.callback(chat.press(_token(chat.messages[anchor], "✏️ Replace it")), None)
     await boundary.text(chat.message_update("the better message"), None)
 
     assert [(entry.text, text) for entry, text in sessions.replacements] == [
@@ -221,7 +221,7 @@ async def test_a_partial_replacement_keeps_the_owners_text_in_the_chat() -> None
     boundary = _boundary(sessions)
     anchor = await _detail(chat, boundary)
 
-    await boundary.callback(chat.press(_token(chat.messages[anchor], "✎ Replace it")), None)
+    await boundary.callback(chat.press(_token(chat.messages[anchor], "✏️ Replace it")), None)
     await boundary.text(chat.message_update("the better message"), None)
 
     said = _all_text(chat.messages[anchor])
@@ -239,7 +239,7 @@ async def test_an_uncertain_replacement_keeps_the_text_and_claims_nothing_replac
     boundary = _boundary(sessions)
     anchor = await _detail(chat, boundary)
 
-    await boundary.callback(chat.press(_token(chat.messages[anchor], "✎ Replace it")), None)
+    await boundary.callback(chat.press(_token(chat.messages[anchor], "✏️ Replace it")), None)
     await boundary.text(chat.message_update("the better message"), None)
 
     said = _all_text(chat.messages[anchor])
@@ -275,7 +275,7 @@ async def test_a_steer_message_offers_no_replace_button() -> None:
     anchor = await _detail(chat, boundary)
 
     labels = _labels(chat.messages[anchor])
-    assert not any(label.startswith("✎ Replace") for label in labels)
+    assert not any(label.startswith("✏️ Replace") for label in labels)
     assert any(label.startswith("✕ queued-one") for label in labels)
 
 
@@ -300,5 +300,5 @@ async def test_a_replacement_is_not_offered_while_a_turn_is_running() -> None:
     anchor = await _detail(chat, boundary)
 
     labels = _labels(chat.messages[anchor])
-    assert not any(label.startswith("✎ Replace") for label in labels)
+    assert not any(label.startswith("✏️ Replace") for label in labels)
     assert any(label.startswith("✕ queued-one") for label in labels)

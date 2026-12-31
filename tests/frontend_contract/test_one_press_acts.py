@@ -45,6 +45,7 @@ from backends import (
     codex_host,
     tui_context_for,
 )
+from bot_screens import card_buttons
 from fake_telegram import FakeChat
 from schedule_fakes import MemoryScheduleStore
 from stop_results import a_clean_stop
@@ -392,6 +393,7 @@ async def _session_bot(row: Row) -> Pressed:
     first = chat.messages[anchor].reply_markup.inline_keyboard[0][0].callback_data
     await boundary.callback(chat.press(first), None)
     act, opener = _SESSION_ACT[row.name]
+    await card_buttons(chat, boundary, anchor, opener)
 
     async def press(token: str) -> None:
         await boundary.callback(chat.press(token, on=anchor), None)
@@ -705,7 +707,7 @@ async def _schedule_bot(row: Row) -> Pressed:
         boundary,
         lambda: chat.messages[anchor].reply_markup.inline_keyboard,
         press,
-        "🗑 1",
+        "Delete 1",
         row.bot_acts,
         lambda: _CountingBook.deleted,
     )
@@ -820,7 +822,7 @@ async def _fresh_said_on_telegram(sessions: _Sessions) -> str:
     anchor = chat.content_messages[0].message_id
     first = chat.messages[anchor].reply_markup.inline_keyboard[0][0].callback_data
     await boundary.callback(chat.press(first), None)
-    token = _token(chat.messages[anchor].reply_markup.inline_keyboard, "Fresh session")
+    token = (await card_buttons(chat, boundary, anchor, "Fresh session"))["Fresh session"]
     await boundary.callback(chat.press(token, on=anchor), None)
     return _plain(chat.messages[anchor].text)
 

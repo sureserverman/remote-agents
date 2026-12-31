@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from html import escape
 
+from remote_agents.adapters.telegram.labels import marked
 from remote_agents.application.captures import render_capture
 
 
@@ -15,6 +17,17 @@ class InspectionResult:
     filename: str | None
     redacted: bool
     truncated: bool
+
+
+#: What `inspection_text` may put above the capture: a session's number and its folder's name.
+HEADING_UNITS = 300
+
+
+def inspection_text(about: str, result: InspectionResult) -> str:
+    """`📄 <b>Inspect</b> · #7 remote-agents` over the capture, or over why there is none."""
+    heading = marked("session.inspect", "<b>Inspect</b>") + (f" · {escape(about)}" if about else "")
+    shown = escape(result.text)
+    return f"{heading}\n{f'<pre>{shown}</pre>' if result.kind == 'text' else shown}"
 
 
 def inspect_capture(

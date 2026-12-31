@@ -17,6 +17,7 @@ from uuid import UUID
 from backends import SessionUseCaseDouble, backend_for
 from fake_telegram import FakeChat
 
+from remote_agents.adapters.telegram.labels import unmarked
 from remote_agents.adapters.telegram.presenters import unpadded
 from remote_agents.adapters.telegram.service import build_private_bot
 from remote_agents.application.permission_presets import (
@@ -138,7 +139,7 @@ def _boundary(sessions: _Sessions, choices=_LIVE):
 def _labels(message) -> list[str]:
     markup = getattr(message, "reply_markup", None)
     rows = getattr(markup, "inline_keyboard", ())
-    return [unpadded(button.text) for row in rows for button in row]
+    return [unmarked(unpadded(button.text)) for row in rows for button in row]
 
 
 def _token(message, label: str) -> str:
@@ -156,8 +157,14 @@ async def _detail(chat: FakeChat, boundary) -> int:
     return anchor
 
 
-async def _picker(chat: FakeChat, boundary) -> int:
+async def _more(chat: FakeChat, boundary) -> int:
     anchor = await _detail(chat, boundary)
+    await boundary.callback(chat.press(_token(chat.messages[anchor], "More")), None)
+    return anchor
+
+
+async def _picker(chat: FakeChat, boundary) -> int:
+    anchor = await _more(chat, boundary)
     await boundary.callback(chat.press(_token(chat.messages[anchor], "Permissions")), None)
     return anchor
 
@@ -165,14 +172,14 @@ async def _picker(chat: FakeChat, boundary) -> int:
 async def test_a_running_codex_session_offers_permissions() -> None:
     chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
     boundary = _boundary(_Sessions(_record()))
-    anchor = await _detail(chat, boundary)
-    assert "Permissions" in [label.split(" ", 1)[-1] for label in _labels(chat.messages[anchor])]
+    anchor = await _more(chat, boundary)
+    assert "Permissions" in _labels(chat.messages[anchor])
 
 
 async def test_a_running_claude_session_offers_permissions_with_only_its_live_choices() -> None:
     chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
     boundary = _boundary(_Sessions(_record("claude")))
-    anchor = await _detail(chat, boundary)
+    anchor = await _more(chat, boundary)
     assert any(label.endswith("Permissions") for label in _labels(chat.messages[anchor]))
     anchor = await _picker(chat, boundary)
     labels = [label.removesuffix(" ✓") for label in _labels(chat.messages[anchor])]
@@ -183,7 +190,7 @@ async def test_a_running_claude_session_offers_permissions_with_only_its_live_ch
 async def test_a_codex_session_that_is_not_running_has_no_permissions_button() -> None:
     chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
     boundary = _boundary(_Sessions(_record(state=SessionState.STARTING)))
-    anchor = await _detail(chat, boundary)
+    anchor = await _more(chat, boundary)
     assert not any(label.endswith("Permissions") for label in _labels(chat.messages[anchor]))
 
 
@@ -202,7 +209,7 @@ async def test_the_keyboards_choices_are_exactly_the_live_choices() -> None:
     anchor = await _picker(chat, boundary)
     message = chat.messages[anchor]
     picks = [
-        unpadded(button.text).removesuffix(" ✓")
+        unmarked(unpadded(button.text)).removesuffix(" ✓")
         for row in message.reply_markup.inline_keyboard[:-1]
         for button in row
         if not unpadded(button.text).startswith(("‹", "•", "Back"))
@@ -225,7 +232,7 @@ async def test_the_picker_lists_exactly_what_the_agent_declares_live() -> None:
 async def test_a_session_whose_agent_declares_no_live_choice_has_no_permissions_button() -> None:
     chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
     boundary = _boundary(_Sessions(_record()), choices=())
-    anchor = await _detail(chat, boundary)
+    anchor = await _more(chat, boundary)
     assert not any(label.endswith("Permissions") for label in _labels(chat.messages[anchor]))
 
 
@@ -237,7 +244,8 @@ async def test_a_pick_changes_once_even_when_the_press_is_redelivered() -> None:
     token = _token(chat.messages[anchor], "Full access")
     await boundary.callback(chat.press(token), None)
     text = unescape(chat.messages[anchor].text)
-    assert permission_change_sentence(PermissionChange(True, PermissionPreset.FULL_ACCESS)) in text
+    sentence = permission_change_sentence(PermissionChange(True, PermissionPreset.FULL_ACCESS))
+    assert text == f"✅ <b>Permissions</b> · #1 Demo\n{sentence[0].upper()}{sentence[1:]}."
     await boundary.callback(chat.press(token), None)
     assert sessions.changes == [(_SESSION, PermissionPreset.FULL_ACCESS)]
 
@@ -251,7 +259,7 @@ async def test_a_failed_pick_says_not_changed_with_the_reason_escaped() -> None:
     await boundary.callback(chat.press(_token(chat.messages[anchor], "Full access")), None)
     raw = chat.messages[anchor].text
     assert "&lt;nope&gt;" in raw and "<nope>" not in raw
-    assert "not changed: daemon said <nope>" in unescape(raw)
+    assert "Not changed: daemon said <nope>" in unescape(raw)
 
 
 async def test_a_session_on_the_providers_configuration_is_refused_with_the_od12_sentence(
@@ -282,8 +290,9 @@ async def test_a_session_on_the_providers_configuration_is_refused_with_the_od12
         anchor = await _picker(chat, boundary)
         await boundary.callback(chat.press(_token(chat.messages[anchor], "Full access")), None)
         assert unescape(chat.messages[anchor].text) == (
-            "not changed: uses the agent's own configuration; "
-            "relaunch with a mode to change it live"
+            "⚠️ <b>Permissions</b> · #1 Demo\n"
+            "Not changed: uses the agent's own configuration; "
+            "relaunch with a mode to change it live."
         )
     finally:
         connection.close()
@@ -317,8 +326,9 @@ async def test_a_session_that_can_never_change_is_refused_before_any_mode_is_off
         anchor = await _picker(chat, boundary)
         message = chat.messages[anchor]
         assert unescape(message.text) == (
-            "cannot change permissions: uses the agent's own configuration; relaunch with a mode "
-            "to change it live"
+            "⚠️ <b>Not changed</b> · #1 Demo\n"
+            "Cannot change permissions: uses the agent's own configuration; relaunch with a mode "
+            "to change it live."
         )
         assert not {"Approve for me", "Ask me", "Full access"} & set(_labels(message))
         assert sessions.changes == []

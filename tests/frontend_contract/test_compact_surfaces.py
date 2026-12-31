@@ -15,6 +15,7 @@ from datetime import UTC, datetime
 
 import pytest
 from backends import SessionUseCaseDouble, backend_for
+from bot_screens import card_buttons
 from fake_telegram import FakeChat
 from surfaces import surface_pairs
 from textual.widgets import OptionList
@@ -126,7 +127,7 @@ async def _telegram(sessions, *, press: bool, first=lambda: None) -> tuple[list[
 
     detail = next(data for label, data in buttons().items() if "Editor" in label)
     await boundary.callback(chat.press(detail), None)
-    labels = buttons()
+    labels = await card_buttons(chat, boundary, anchor)
     if not press:
         return list(labels), ""
     first()

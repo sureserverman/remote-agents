@@ -24,6 +24,7 @@ from remote_agents.adapters.sqlite.database import (
     open_ui_database,
     ui_database_path,
 )
+from remote_agents.adapters.telegram.grammar import STALE
 from remote_agents.adapters.telegram.presenters import unpadded
 from remote_agents.adapters.telegram.service import (
     _BOT_DESCRIPTION,
@@ -188,19 +189,19 @@ async def test_private_bot_boundary_renders_and_refreshes_only_issued_owner_call
 
     await boundary.start(update, None)
 
-    assert message.replies[0]["text"] == "<b>Sessions</b> · 0\nNothing is running."
+    assert message.replies[0]["text"] == "🗂️ <b>Sessions</b> · 0\n\nNothing is running."
     # Legacy boards retain their issued, message-bound navigation tokens.
     launch = boundary.callbacks.create("launch.open", "projects", 7, 11, message_id=1)
     callback = _Callback(launch)
     await boundary.callback(_trusted_update(callback=callback), None)
 
     assert callback.answers == [None]
-    assert callback.edits[0]["text"] == "<b>Projects 1/1</b>\nSelect a project."
+    assert callback.edits[0]["text"].startswith("📁 <b>Projects</b> · 0")
 
     await boundary.callback(_trusted_update(callback=callback), None)
 
     # A delayed repeat acknowledges the old keyboard and keeps the current Projects page.
-    assert callback.answers == [None, "That screen has moved on."]
+    assert callback.answers == [None, "That button was out of date."]
     assert len(callback.edits) == 1
     assert not callback.sends
 
@@ -279,7 +280,7 @@ async def test_the_launch_reply_names_remote_control_only_when_the_launch_carrie
 
     reply = await boundary.launch_resume._launch_reply("a" * 24 + "|claude", token, 1)
 
-    assert "Session created" in reply["text"]
+    assert "<b>Started</b>" in reply["text"]
     assert ("with Remote Control" in reply["text"]) is carried, (
         "the reply must name the flag when the launch carried it and stay silent when it "
         "did not -- the sentence is a report about this launch, not about the settings file"
@@ -314,14 +315,12 @@ async def test_a_genuinely_failed_launch_no_longer_blames_workspace_trust() -> N
 
     reply = await boundary.launch_resume._launch_reply("a" * 24 + "|cursor-agent", token, 1)
 
-    assert "Session did not become ready" in reply["text"]
+    assert "<b>Did not become ready</b>" in reply["text"]
     assert "never approved remotely" not in reply["text"]
     assert "trust" not in reply["text"].lower()
     assert [
         unpadded(button.text) for row in reply["reply_markup"].inline_keyboard for button in row
-    ] == [
-        "Details",
-    ]
+    ] == ["↗ Open #1"]
 
 
 @pytest.mark.asyncio
@@ -356,7 +355,7 @@ async def test_private_bot_boundary_hides_ended_history_from_sessions_list() -> 
     reply = await boundary.sessions._sessions_reply()
 
     labels = tuple(unpadded(button.text) for row in reply.keyboard for button in row)
-    assert labels[0] == "🟢 #1 Demo", labels
+    assert labels[0] == "#1 Demo", labels
     assert labels[1:] == ()
     assert "ended" not in labels
 
@@ -382,10 +381,10 @@ async def test_private_bot_boundary_searches_projects_and_launches_from_a_result
     launch = boundary.callbacks.create("launch.open", "projects", 7, 11, message_id=1)
     projects = _Callback(launch)
     await boundary.callback(_trusted_update(callback=projects), None)
-    search = projects.edits[0]["reply_markup"].inline_keyboard[2][0].callback_data
+    search = _button(projects.edits[0], "Search")
     awaiting_search = _Callback(search)
     await boundary.callback(_trusted_update(callback=awaiting_search), None)
-    assert awaiting_search.edits[0]["text"].startswith("Reply with a project name.")
+    assert awaiting_search.edits[0]["text"].startswith("🔎 <b>Search projects</b>\n")
     assert awaiting_search.sends == [], "the question is drawn, never sent beside the screen"
 
     result = _Message("verse")
@@ -422,8 +421,8 @@ async def test_owner_commands_render_only_the_private_chat_surface() -> None:
     await boundary.sessions_command(_trusted_update(message=sessions), None)
     await boundary.help_command(_trusted_update(message=help_message), None)
 
-    assert launch.replies[0]["text"] == "<b>Projects 1/1</b>\nSelect a project."
-    assert sessions.replies[0]["text"] == ("<b>Sessions</b> · 0\nNothing is running.")
+    assert launch.replies[0]["text"].startswith("📁 <b>Projects</b> · 1\n")
+    assert sessions.replies[0]["text"] == "🗂️ <b>Sessions</b> · 0\n\nNothing is running."
     assert not sessions.replies[0]["reply_markup"].inline_keyboard
     assert len(launch.carriers) == 1
     assert help_message.replies[0]["text"].startswith("<b>Remote agents</b>")
@@ -455,7 +454,9 @@ async def test_inspection_sends_the_existing_oversized_output_as_a_utf8_attachme
 
     await boundary.callback(_trusted_update(callback=callback), None)
 
-    assert callback.edits[0]["text"] == "<pre>Output is attached as UTF-8 text.</pre>"
+    heading, said = callback.edits[0]["text"].split("\n")
+    assert heading.startswith("📄 <b>Inspect</b> · #1 ")
+    assert said == "Output is attached as UTF-8 text."
     # Marked unforwardable: a pane's transcript is exactly the thing that should not be one
     # tap from leaving this private chat.
     assert callback.documents == [
@@ -491,7 +492,7 @@ async def test_inspecting_a_pane_that_died_since_the_view_was_drawn_answers_the_
 
     await boundary.callback(_trusted_update(callback=callback), None)
 
-    assert callback.edits[0]["text"] == "Inspection is unavailable."
+    assert callback.edits[0]["text"] == "Inspection is unavailable on this machine."
     assert callback.documents == []
 
 
@@ -532,20 +533,22 @@ async def test_private_bot_boundary_pages_through_the_entire_project_catalogue()
     await boundary.callback(_trusted_update(callback=first), None)
 
     first_page = first.edits[0]["reply_markup"].inline_keyboard
-    assert first.edits[0]["text"] == "<b>Projects 1/3</b>\nSelect a project."
-    assert [row[0].text for row in first_page[:10]] == [f"Project {number}" for number in range(10)]
+    assert first.edits[0]["text"].startswith("📁 <b>Projects</b> · 25 · page 1/3\n")
+    assert [unmarked(unpadded(button.text)) for row in first_page[:5] for button in row] == [
+        f"Project {number}" for number in range(10)
+    ]
     second = _Callback(
         next(
             button.callback_data
             for row in first_page
             for button in row
-            if unpadded(button.text) == "Next"
+            if unpadded(button.text) == "Next ›"
         )
     )
     await boundary.callback(_trusted_update(callback=second), None)
 
     second_page = second.edits[0]["reply_markup"].inline_keyboard
-    assert [row[0].text for row in second_page[:10]] == [
+    assert [unmarked(unpadded(button.text)) for row in second_page[:5] for button in row] == [
         f"Project {number}" for number in range(10, 20)
     ]
     third = _Callback(
@@ -553,13 +556,13 @@ async def test_private_bot_boundary_pages_through_the_entire_project_catalogue()
             button.callback_data
             for row in second_page
             for button in row
-            if unpadded(button.text) == "Next"
+            if unpadded(button.text) == "Next ›"
         )
     )
     await boundary.callback(_trusted_update(callback=third), None)
 
     third_page = third.edits[0]["reply_markup"].inline_keyboard
-    assert [row[0].text for row in third_page[:5]] == [
+    assert [unmarked(unpadded(button.text)) for row in third_page[:3] for button in row] == [
         f"Project {number}" for number in range(20, 25)
     ]
 
@@ -1015,12 +1018,12 @@ def test_the_list_of_projects_is_paged() -> None:
 
     listed = boundary.launch_resume._projects_reply(boundary.catalogue, view_id="all")
 
-    assert listed.text.startswith("<b>Projects 1/10</b>")
+    assert listed.text.startswith("📁 <b>Projects</b> · 94 · page 1/10\n")
     # No Back: the picker is reachable in one press from every screen, so it has no single
     # parent for Back to name, and the bar is the way out.
     assert [[unpadded(button.text) for button in row] for row in listed.keyboard[-2:]] == [
-        ["Next"],
-        ["Search"],
+        ["Next ›"],
+        ["🔎 Search"],
     ]
 
 
@@ -1028,11 +1031,11 @@ def test_a_search_nobody_kept_is_refused_and_the_whole_list_is_not() -> None:
     """A restart empties the stored views while the buttons that page them survive it."""
     boundary = build_private_bot(7, 11, backend=backend_for(catalogue=_catalogue(30)))
 
-    assert boundary.launch_resume._project_page_reply("search|2").text == (
-        "That search is no longer open. Search again."
+    assert boundary.launch_resume._project_page_reply("search|2").text.startswith(
+        f"{STALE}\n\n📁 <b>Projects</b> · 30"
     )
     assert boundary.launch_resume._project_page_reply("all|2").text.startswith(
-        "<b>Projects 2/3</b>"
+        "📁 <b>Projects</b> · 30 · page 2/3\n"
     )
 
 
@@ -1061,9 +1064,9 @@ async def test_session_detail_offers_a_way_back_and_keeps_the_stops_on_their_own
     # `unmarked` takes the bot's own marks off (`📄 Inspect` → `Inspect`); the shape is what is
     # asserted: reads paired on their row, stops on their own, then the way back, then the bar.
     rows = [[unmarked(unpadded(button.text)) for button in row] for row in detail.keyboard]
-    assert rows[0] == ["Inspect", "Rename"]
-    assert rows[-2] == ["Stop and close", "Force stop"]
-    assert rows[-1] == ["‹ Back to sessions"]
+    assert "Inspect" in rows[0]
+    assert rows[-2] == ["Stop and close", "More"]
+    assert rows[-1] == ["Sessions"]
 
 
 @pytest.mark.asyncio
@@ -1098,7 +1101,7 @@ async def test_a_refresh_token_drawn_before_the_button_was_removed_still_answers
     reply = await boundary._reply_for("nav.refresh", "home")
 
     assert "Sessions" in str(reply["text"])
-    assert "🟢 1" in str(reply["text"])
+    assert "🟢 <b>Active</b> · 1" in str(reply["text"])
 
 
 @pytest.mark.asyncio
@@ -1115,13 +1118,12 @@ async def test_back_from_a_session_detail_returns_to_the_page_it_was_opened_from
     boundary.session_page_size = 4
 
     listing = await boundary.sessions._sessions_reply(3)
-    assert "Sessions 3/3" in listing.text
+    assert "<b>Sessions</b> · 9 · page 3/3\n" in listing.text
     row = next(
         button
         for button_row in listing.keyboard
         for button in button_row
-        if unpadded(button.text)
-        not in {"Previous", "Next", "Sessions", "Launch", "Resume", "Settings"}
+        if unpadded(button.text) not in {"‹ Prev", "Next ›"}
     )
     boundary.callbacks.bind_pending(11, 1)
     opened = boundary.callbacks.resolve(row.callback_data, owner_id=7, chat_id=11, message_id=1)
@@ -1132,7 +1134,7 @@ async def test_back_from_a_session_detail_returns_to_the_page_it_was_opened_from
         button
         for row_ in detail.keyboard
         for button in row_
-        if unpadded(button.text) == "‹ Back to sessions"
+        if unpadded(button.text) == "‹ Sessions"
     )
     boundary.callbacks.bind_pending(11, 1)
     state = boundary.callbacks.resolve(back.callback_data, owner_id=7, chat_id=11, message_id=1)
@@ -1141,7 +1143,7 @@ async def test_back_from_a_session_detail_returns_to_the_page_it_was_opened_from
     assert state.action == "sessions.page"
     assert state.entity_id == "3"
     returned = await boundary.sessions._sessions_reply(int(state.entity_id))
-    assert "Sessions 3/3" in returned.text
+    assert "<b>Sessions</b> · 9 · page 3/3\n" in returned.text
 
 
 @pytest.mark.asyncio
@@ -1156,12 +1158,12 @@ async def test_the_sessions_list_pages_instead_of_growing_past_the_message() -> 
     last = await boundary.sessions._sessions_reply(3)
     beyond = await boundary.sessions._sessions_reply(99)
 
-    assert first.text.startswith("<b>Sessions 1/3</b> · ")
-    assert [unpadded(button.text) for button in first.keyboard[-1]] == ["Next"]
+    assert first.text.startswith("🗂️ <b>Sessions</b> · 9 · page 1/3\n")
+    assert [unpadded(button.text) for button in first.keyboard[-1]] == ["Next ›"]
     # Four pickers two to a row, then Previous/Next, then the bar.
     assert len(first.keyboard) == 2 + 1
-    assert last.text.startswith("<b>Sessions 3/3</b> · ")
-    assert [unpadded(button.text) for button in last.keyboard[-1]] == ["Previous"]
+    assert last.text.startswith("🗂️ <b>Sessions</b> · 9 · page 3/3\n")
+    assert [unpadded(button.text) for button in last.keyboard[-1]] == ["‹ Prev"]
     # A page number past the end clamps rather than rendering an empty list.
     assert beyond.text == last.text
 
@@ -1170,8 +1172,6 @@ async def test_the_sessions_list_pages_instead_of_growing_past_the_message() -> 
 async def test_force_confirmation_names_the_session_and_buffers_the_kill_from_the_bar() -> None:
     running = _record(SessionState.RUNNING, "active", ProjectId("a" * 24))
     boundary, _ = _stop_boundary(running)
-    # The name the bot shows carries the catalogue's project name, not the opaque slug.
-    subject = (await boundary._record(str(running.session_id))).display.rendered
     token = boundary.stops.offer(
         running.session_id, running.profile_id, running.state, None, "force", 7, 11
     )
@@ -1182,19 +1182,18 @@ async def test_force_confirmation_names_the_session_and_buffers_the_kill_from_th
     rows = [
         [unpadded(button.text) for button in row] for row in reply["reply_markup"].inline_keyboard
     ]
-    assert subject in reply["text"]
+    # The name the bot shows carries the catalogue's project name, not the opaque slug.
+    assert "#1 Demo" in reply["text"]
     assert "cannot be undone" in reply["text"]
-    # Force stop first, Cancel beneath it: the bar is the bottom row now, so last-but-one is
-    # the worst place for an irreversible button rather than a safe one.
-    assert rows[0] == ["Force stop"]
-    assert rows[1] == ["Cancel"]
+    # Force stop first, the way back beneath it: last-but-one is the worst place for an
+    # irreversible button rather than a safe one.
+    assert rows == [["⛔ Force stop"], ["‹ #1 Demo"]]
 
 
 @pytest.mark.asyncio
-async def test_a_completed_stop_names_the_session_and_what_became_of_its_output() -> None:
+async def test_a_completed_stop_names_the_session_over_the_list() -> None:
     running = _record(SessionState.RUNNING, "active", ProjectId("a" * 24))
     boundary, launcher = _stop_boundary(running)
-    subject = (await boundary._record(str(running.session_id))).display.rendered
     token = boundary.stops.offer(
         running.session_id, running.profile_id, running.state, None, "graceful", 7, 11
     )
@@ -1203,9 +1202,7 @@ async def test_a_completed_stop_names_the_session_and_what_became_of_its_output(
     reply = await boundary.sessions._stop_reply("graceful", token, 1)
 
     assert launcher.stopped == ["graceful"]
-    assert subject in reply["text"]
-    assert "The session has ended" in reply["text"]
-    assert "no longer there to inspect" in reply["text"]
+    assert reply["text"].startswith("✅ <b>Stopped</b> · #1 Demo\n\n")
 
 
 @pytest.mark.asyncio
@@ -1221,13 +1218,13 @@ async def test_a_graceful_stop_that_times_out_reports_the_session_as_still_runni
 
     reply = await boundary.sessions._stop_reply("graceful", token, 1)
 
-    assert "is still running" in reply["text"]
+    assert reply["text"].startswith("⚠️ <b>Not stopped</b> · #1 Demo\n")
     assert "did not exit in time" in reply["text"]
     # The outcome now leads the session list rather than a screen of its own. The session is
     # still listed precisely because the stop did not take, so the row the owner needs to act
     # on is already under the notice — which is what the "Open session" button was for, and
     # why this keyboard no longer carries it or the Back that led out of that dead end.
-    assert "<b>Sessions</b> · 1  🟢 1" in reply["text"]
+    assert "<b>Sessions</b> · 1\n\n🟢 <b>Active</b> · 1" in reply["text"]
     labels = [
         unpadded(button.text) for row in reply["reply_markup"].inline_keyboard for button in row
     ]
@@ -1277,12 +1274,12 @@ async def test_a_slow_action_shows_a_keyboardless_pending_screen_before_its_resu
 
     await boundary.callback(_trusted_update(callback=callback), None)
 
-    assert callback.answers == ["Stopping the session — waiting for the agent to exit…"]
+    assert callback.answers == ["Stopping — waiting for the agent to exit…"]
     assert len(callback.edits) == 2
-    assert callback.edits[0]["text"] == "Stopping the session — waiting for the agent to exit…"
+    assert callback.edits[0]["text"] == "⏳ <b>Stopping #1</b> · waiting for the agent to exit"
     # No keyboard while it runs: the button that started this cannot be pressed again.
     assert callback.edits[0]["reply_markup"].inline_keyboard == ()
-    assert "The session has ended" in callback.edits[1]["text"]
+    assert callback.edits[1]["text"].startswith("✅ <b>Stopped</b>")
 
 
 @pytest.mark.asyncio
@@ -1293,7 +1290,7 @@ async def test_a_press_this_screen_cannot_account_for_is_a_race_not_an_error() -
 
     await boundary.callback(_trusted_update(callback=callback), None)
 
-    assert callback.answers == ["That screen has moved on."]
+    assert callback.answers == ["That button was out of date."]
     assert callback.alerts == [False]
     assert not callback.edits
     assert len(callback.sends) == 1
@@ -1395,7 +1392,7 @@ async def test_a_stop_button_survives_the_render_that_drew_it() -> None:
     graceful = _Callback(_edited_button(row, -1, text="Stop and close"))
     await boundary.callback(_trusted_update(callback=graceful), None)
 
-    assert graceful.answers == ["Stopping the session — waiting for the agent to exit…"], (
+    assert graceful.answers == ["Stopping — waiting for the agent to exit…"], (
         "the stop button did not resolve, so the press did nothing"
     )
     assert launcher.stopped == ["graceful"], "the stop never reached the application"
@@ -1415,7 +1412,9 @@ async def test_the_force_confirmation_button_survives_the_render_that_drew_it() 
     await boundary.callback(_trusted_update(callback=sessions), None)
     row = _Callback(_edited_button(sessions, 0))
     await boundary.callback(_trusted_update(callback=row), None)
-    force = _Callback(_edited_button(row, -1, text="Force stop"))
+    more = _Callback(_edited_button(row, -1, text="More"))
+    await boundary.callback(_trusted_update(callback=more), None)
+    force = _Callback(_edited_button(more, -1, text="Force stop"))
     await boundary.callback(_trusted_update(callback=force), None)
 
     assert "Force stop" in str(force.edits[0]["text"]) and "cannot be undone" in str(
@@ -1424,15 +1423,17 @@ async def test_the_force_confirmation_button_survives_the_render_that_drew_it() 
     confirmed = _Callback(_edited_button(force, 0, text="Force stop"))
     await boundary.callback(_trusted_update(callback=confirmed), None)
 
-    assert confirmed.answers == ["Force stopping the session…"]
+    assert confirmed.answers == ["Force stopping — killing the agent…"]
     assert launcher.stopped == ["force"], "the confirmed force never reached the application"
 
 
 def _named(record) -> str:
-    """How a notification names a session since the redesign: the compact identity and `#n`."""
-    from remote_agents.application.session_views import session_identity
+    """How a notification names a session: its number and its project."""
+    return f"#{record.display.sequence} {record.display.project_slug}"
 
-    return f"{session_identity(record)} #{record.display.sequence}"
+
+def _numbered(record, sequence: int):
+    return replace(record, display=replace(record.display, sequence=sequence))
 
 
 def _button(reply: dict[str, object], text: str) -> str:
@@ -1861,7 +1862,7 @@ async def test_a_notification_is_not_the_live_view_and_keeps_its_own_keyboard(tm
     assert boundary.view.anchor() is None, "a notification took over the chat's live view"
     assert len(bot.markups) == 1
     keyboard = bot.markups[0]["reply_markup"].inline_keyboard
-    assert [unpadded(button.text) for row in keyboard for button in row] == ["Open session"]
+    assert [unpadded(button.text) for row in keyboard for button in row] == ["↗ Open #1"]
     token = keyboard[0][0].callback_data
     assert (
         boundary.callbacks.resolve(
@@ -2121,7 +2122,7 @@ async def test_two_sessions_in_one_pass_get_one_message_each(tmp_path) -> None:
     """Grouping is per session, not per pass. Collapsing across sessions would put two agents'
     news under one name, which is worse than the flood it would be fixing."""
     first = _running("one")
-    second = _record(SessionState.RUNNING, "two", ProjectId("r" * 24))
+    second = _numbered(_record(SessionState.RUNNING, "two", ProjectId("r" * 24)), 2)
     boundary, bot = _notified(first, second)
     spool = tmp_path / "activity"
     # Two observations each, deliberately: with one apiece this test would pass unchanged under
@@ -2324,7 +2325,7 @@ async def test_an_untrusted_launch_asks_the_question_instead_of_reporting_a_fail
         # through one function -- and the bar, because this is a screen the owner is standing
         # on rather than a message that outlives its screen (DEC-032).
         "✅ Trust this project",
-        "⛔ Don't trust — close it",
+        "🚫 Don't trust — close it",
     ]
 
 
@@ -2359,7 +2360,7 @@ async def test_an_untrusted_launch_of_a_readable_dialog_offers_both_answers() ->
         unpadded(button.text) for row in reply["reply_markup"].inline_keyboard for button in row
     ]
     assert "✅ Trust this project" in labels
-    assert "⛔ Don't trust — close it" in labels
+    assert "🚫 Don't trust — close it" in labels
 
 
 @pytest.mark.asyncio
@@ -2392,7 +2393,7 @@ async def test_an_untrusted_launch_of_an_agent_that_asks_nothing_offers_only_the
         unpadded(button.text) for row in reply["reply_markup"].inline_keyboard for button in row
     ]
     assert "✅ Trust this project" not in labels
-    assert "⛔ Don't trust — close it" in labels, (
+    assert "🚫 Don't trust — close it" in labels, (
         "declining ends a session that never started and needs no screen to read"
     )
 
@@ -2522,7 +2523,7 @@ class _RecordingRelay:
 
 async def test_a_finished_activity_retries_that_sessions_waiting_message(tmp_path) -> None:
     finished = _running("finished")
-    asking = _running("asking")
+    asking = _numbered(_running("asking"), 2)
     boundary, bot = _notified(finished, asking)
     spool = tmp_path / "activity"
     _spool(spool, str(finished.session_id))
@@ -3194,7 +3195,7 @@ async def test_a_helpers_question_reaches_the_notice_in_one_fast_check_and_one_p
         os.close(holding)
 
     assert HELPER_ASK_NOTE in phone.text
-    assert {"Allow", "Deny"} <= set(phone.buttons)
+    assert {"✅ Allow once", "🚫 Deny"} <= set(phone.buttons)
 
 
 async def test_fast_check_wakes_again_when_the_same_helper_asks_a_new_question(tmp_path) -> None:

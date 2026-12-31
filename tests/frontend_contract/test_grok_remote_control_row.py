@@ -248,9 +248,7 @@ async def test_the_help_action_list_uses_the_declared_words() -> None:
     bot = build_private_bot(OWNER, CHAT, backend=backend)
     chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
     await bot.help_command(chat.message_update("/help"), None)
-    text = _plain(chat.content_messages[0].text)
-    assert SPEC.title in text
-    assert SPEC.summary in text
+    assert f"/remote — {SPEC.title}" in _plain(chat.content_messages[0].text)
 
 
 # --- one reading for both surfaces ----------------------------------------------------------

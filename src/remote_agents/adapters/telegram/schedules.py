@@ -9,8 +9,16 @@ from datetime import datetime
 from html import escape
 from math import ceil
 
+from remote_agents.adapters.telegram.grammar import STALE, refused, result
+from remote_agents.adapters.telegram.labels import button, marked
 from remote_agents.adapters.telegram.launch_resume import _split_launch
-from remote_agents.adapters.telegram.navigation import _button_rows, _page_number, notice_line
+from remote_agents.adapters.telegram.navigation import (
+    _button_rows,
+    _page_number,
+    back_label,
+    notice_line,
+    paging_row,
+)
 from remote_agents.adapters.telegram.presenters import Button, RenderedMessage
 from remote_agents.adapters.telegram.screen import ScreenActions
 from remote_agents.adapters.telegram.screen import reply_arguments as _reply_arguments
@@ -26,14 +34,12 @@ from remote_agents.application.schedule_times import (
     when_from,
 )
 from remote_agents.application.session_views import (
-    SCHEDULE_PREVIEW_WIDTH,
     ScheduleLine,
     fire_words,
     project_name,
     repeat_words,
     schedule_lines,
 )
-from remote_agents.domain.cli_generation import launch_token
 from remote_agents.domain.models import ProfileId, ProjectId
 from remote_agents.ports.schedules import Weekday
 
@@ -73,12 +79,34 @@ _DAY_LABELS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 
 _SCHEDULES_PAGE_SIZE = 8
 
+_CODE_WIDTH = 34
+"""The most a `<code>` line shows on a phone without wrapping."""
+
+
+def _cut(text: str) -> str:
+    return text if len(text) <= _CODE_WIDTH else text[: _CODE_WIDTH - 1] + "…"
+
+
+def _timing(repeat: str, following: str | None, now: datetime) -> str:
+    """The shared repeat and next-fire words, as this surface punctuates them: chosen days with
+    commas, and `tonight` for a fire before 06:00 of the coming night. `now` is local."""
+    *days, at = repeat.split(" ")
+    if len(days) > 1 and days[0] in _DAY_LABELS:
+        repeat = f"{', '.join(days)} {at}"
+    if following is None:
+        return repeat
+    if now.hour >= 6 and following.startswith("next tomorrow 0"):
+        hour = following.rpartition(" ")[2]
+        if hour < "06:00":
+            following = f"next tonight {hour}"
+    return f"{repeat} · {following}"
+
 
 @dataclass
 class ScheduleState:
     draft: _ScheduleDraft | None = None
     page: int = 1
-    last_lines: tuple[object, ...] = ()
+    last_lines: tuple[ScheduleLine, ...] = ()
 
     def snapshot(self) -> str | None:
         draft = self.draft
@@ -153,7 +181,7 @@ class ScheduleScreens(ScreenActions):
         message holds 4096 characters and a keyboard 100 buttons."""
         book = self.backend.schedules
         if book is None:
-            return self._message("Scheduling is unavailable.")
+            return self._message("Scheduling is unavailable on this machine.")
         if mark:
             self.mark_screen("schedules")
         if lines is None:
@@ -163,47 +191,67 @@ class ScheduleScreens(ScreenActions):
             # own redraw records its lines only once its edit has landed.
             self.state.last_lines = tuple(lines)
         lead = notice_line(notice)
+        up = back_label("Sessions")
         if not lines:
             return self._message(
-                f"{lead}<b>Schedules</b>\nNo schedules. Make one from Projects: choose a project, "
+                f"{lead}⏰ <b>Schedules</b> · 0\nNo schedules. Make one from a project: "
                 "New session, then ⏰ Schedule.",
                 back=self._callback("sessions.open", "sessions"),
+                back_label=up,
             )
         page_count = max(1, ceil(len(lines) / _SCHEDULES_PAGE_SIZE))
         page = min(max(self.state.page, 1), page_count)
         self.state.page = page
         start = (page - 1) * _SCHEDULES_PAGE_SIZE
         shown = tuple(enumerate(lines, start=1))[start : start + _SCHEDULES_PAGE_SIZE]
-        body = "\n\n".join(
-            f"<b>{number}.</b> {escape(line.facts)}\n<code>{escape(line.preview)}</code>"
-            for number, line in shown
-        )
+        now = book.now().astimezone(book.zone)
+        body = "\n\n".join(self._schedule_entry(number, line, now) for number, line in shown)
         rows: list[tuple[Button, ...]] = [
             (
-                Button(f"▶️ {number}", self._callback("schedules.resume", line.schedule_id))
+                button(
+                    "schedules.resume",
+                    f"Resume {number}",
+                    self._callback("schedules.resume", line.schedule_id),
+                )
                 if line.paused
-                else Button(f"⏸ {number}", self._callback("schedules.pause", line.schedule_id)),
+                else button(
+                    "schedules.pause",
+                    f"Pause {number}",
+                    self._callback("schedules.pause", line.schedule_id),
+                ),
                 # One press deletes (DEC-169): the button is the one-shot act itself, and
                 # the row above it names the schedule it removes.
-                Button(
-                    f"🗑 {number}",
+                button(
+                    "schedules.deleted",
+                    f"Delete {number}",
                     self._callback("schedules.deleted", line.schedule_id, mutation=True),
                 ),
             )
             for number, line in shown
         ]
-        navigation = []
-        if page > 1:
-            navigation.append(Button("Previous", self._callback("schedules.page", str(page - 1))))
-        if page < page_count:
-            navigation.append(Button("Next", self._callback("schedules.page", str(page + 1))))
-        if navigation:
-            rows.append(tuple(navigation))
-        title = "Schedules" if page_count == 1 else f"Schedules {page}/{page_count}"
+        rows += paging_row(
+            self._callback("schedules.page", str(page - 1)) if page > 1 else None,
+            self._callback("schedules.page", str(page + 1)) if page < page_count else None,
+        )
+        pages = f" · page {page}/{page_count}" if page_count > 1 else ""
         return self._message(
-            f"{lead}<b>{title}</b> · {len(lines)}\n\n{body}",
+            f"{lead}⏰ <b>Schedules</b> · {len(lines)}{pages}\n\n{body}",
             tuple(rows),
             back=self._callback("sessions.open", "sessions"),
+            back_label=up,
+        )
+
+    def _schedule_subject(self, profile_id: str, project: str) -> str:
+        """`✳️ Claude in remote-agents`, as markup."""
+        agent = escape(self._provider_name(profile_id))
+        return f"{self.icons.text(profile_id)}{agent} in {escape(project)}"
+
+    def _schedule_entry(self, number: int, line: ScheduleLine, now: datetime) -> str:
+        paused = " · <i>paused</i>" if line.next_words is None else ""
+        return (
+            f"<b>{number}</b> · {self._schedule_subject(line.profile_id, line.project)}{paused}\n"
+            f"{escape(_timing(line.repeat, line.next_words, now))}\n"
+            f"<code>{escape(_cut(line.first_line))}</code>"
         )
 
     async def _schedules_action_reply(
@@ -211,7 +259,7 @@ class ScheduleScreens(ScreenActions):
     ) -> dict[str, object]:
         book = self.backend.schedules
         if book is None:
-            return _reply_arguments(self._message("Scheduling is unavailable."))
+            return _reply_arguments(self._message("Scheduling is unavailable on this machine."))
         if action == "schedules.open":
             self.state.page = 1
             return _reply_arguments(await self._schedules_reply())
@@ -220,20 +268,24 @@ class ScheduleScreens(ScreenActions):
             return _reply_arguments(await self._schedules_reply())
         if action == "schedules.pause":
             paused = await book.pause(entity_id)
-            notice = None if paused is not None else "That schedule is no longer there."
+            notice = None if paused is not None else self._gone("Not paused")
             return _reply_arguments(await self._schedules_reply(notice))
         if action == "schedules.resume":
             resumed = await book.resume(entity_id)
             if resumed is None:
-                notice = "That schedule is no longer there."
+                notice = self._gone("Not resumed")
             elif isinstance(resumed, ScheduleRefused):
-                notice = "Its one time passed while it was paused, so it was removed."
+                notice = result(
+                    "Removed",
+                    worked=False,
+                    why="Its one time passed while it was paused, so it was removed.",
+                )
             else:
                 notice = None
             return _reply_arguments(await self._schedules_reply(notice))
         if action == "schedules.delete":
             # The question an older bot's list drew. No question exists since DEC-169, so a
-            # press on it redraws the list, whose 🗑 buttons delete, and deletes nothing.
+            # press on it redraws the list, whose 🗑️ buttons delete, and deletes nothing.
             return _reply_arguments(await self._schedules_reply())
         if action == "schedules.deleted":
             if not self.callbacks.claim_mutation(
@@ -242,11 +294,23 @@ class ScheduleScreens(ScreenActions):
                 chat_id=self.owner_chat_id,
                 message_id=message_id,
             ):
-                return _reply_arguments(self._message("That action has already run."))
+                return _reply_arguments(await self._schedules_reply(STALE))
+            about = next(
+                (
+                    self._schedule_subject(line.profile_id, line.project)
+                    for line in self.state.last_lines or ()
+                    if line.schedule_id == entity_id
+                ),
+                "",
+            )
             deleted = await book.delete(entity_id)
-            notice = "Deleted." if deleted else "That schedule is no longer there."
+            notice = result("Deleted", about) if deleted else self._gone("Not deleted")
             return _reply_arguments(await self._schedules_reply(notice))
-        return _reply_arguments(self._message("That action is no longer available."))
+        return _reply_arguments(await self._schedules_reply(STALE))
+
+    @staticmethod
+    def _gone(verb: str) -> str:
+        return result(verb, worked=False, why="That schedule is no longer there.")
 
     async def _schedule_step_reply(
         self, action: str, entity_id: str, token: str, message_id: int
@@ -255,7 +319,7 @@ class ScheduleScreens(ScreenActions):
         restart sends the owner back to the start rather than guessing."""
         book = self.backend.schedules
         if book is None:
-            return _reply_arguments(self._message("Scheduling is unavailable."))
+            return _reply_arguments(self._message("Scheduling is unavailable on this machine."))
         if action == "sched.agents":
             return _reply_arguments(self._schedule_agents_reply(entity_id))
         if action == "sched.profile":
@@ -285,13 +349,14 @@ class ScheduleScreens(ScreenActions):
             return _reply_arguments(self._schedule_days_reply())
         if action == "sched.confirm":
             return await self._schedule_confirm_reply(token, message_id)
-        return _reply_arguments(self._message("That action is no longer available."))
+        return _reply_arguments(await self._schedules_reply(STALE))
 
     def _schedule_agents_reply(self, project_id: str) -> RenderedMessage:
         if not any(project.opaque_id == project_id for project in self.catalogue):
             return self._message("The project is no longer available.")
         buttons = tuple(
-            Button(
+            self.icons.button(
+                profile.profile_id,
                 self._provider_name(profile.profile_id),
                 self._callback("sched.profile", f"{project_id}|{profile.profile_id}"),
             )
@@ -299,36 +364,41 @@ class ScheduleScreens(ScreenActions):
             if profile.available
         )
         return self._message(
-            "<b>Schedule an agent</b>\nChoose the agent to start.",
+            "⏰ <b>Schedule an agent</b>\nChoose the agent to start.",
             _button_rows(buttons),
             back=self._callback("launch.agents", project_id),
+            back_label=back_label("New session"),
         )
 
     def _schedule_heading(self, draft: _ScheduleDraft) -> str:
         project = project_name(draft.project_id, self.catalogue)
-        return f"<b>Schedule</b> · {escape(launch_token(draft.profile_id))} in {escape(project)}"
+        return f"⏰ <b>Schedule</b> · {self._schedule_subject(draft.profile_id, project)}"
 
     def _schedule_time_reply(self, notice: str | None = None) -> RenderedMessage:
         draft = self.state.draft
         assert draft is not None
         presets = tuple(
-            Button(_TIME_PRESET_LABELS[key], self._callback("sched.time", key))
+            button("schedule", _TIME_PRESET_LABELS[key], self._callback("sched.time", key))
             for key in TIME_PRESETS
         )
-        lead = f"{escape(notice)}\n" if notice else ""
+        lead = notice_line(None if notice is None else refused(notice))
         return self._message(
             f"{lead}{self._schedule_heading(draft)}\nWhen should it start? Times are this host's "
             "local time.",
-            _button_rows(presets, width=3)
-            + ((Button("⌨️ Type a time", self._callback("schedule.time", "draft")),),),
+            _button_rows(presets)
+            + (
+                (button("schedule.time", "Type a time", self._callback("schedule.time", "draft")),),
+            ),
             back=self._callback("sched.agents", draft.project_id),
+            back_label=back_label("Agents"),
         )
 
     def _schedule_repeat_reply(self) -> RenderedMessage:
         draft = self.state.draft
         assert draft is not None and draft.at is not None
         repeats = tuple(
-            Button(
+            button(
+                "schedule",
                 _REPEAT_LABELS[key],
                 # Every repeat but a choice of days opens the message step at once, carrying
                 # the repeat it was chosen with.
@@ -343,25 +413,30 @@ class ScheduleScreens(ScreenActions):
             "How often?",
             _button_rows(repeats),
             back=self._callback("sched.profile", f"{draft.project_id}|{draft.profile_id}"),
+            back_label=back_label("Time"),
         )
 
     def _schedule_days_reply(self) -> RenderedMessage:
         draft = self.state.draft
         assert draft is not None and draft.at is not None
         days = tuple(
-            Button(
-                f"✅ {label}" if index in draft.days else label,
+            button(
+                "sched.days" if index in draft.days else "schedule",
+                label,
                 self._callback("sched.day", str(index)),
             )
             for index, label in enumerate(_DAY_LABELS)
         )
         done = (
-            ((Button("Done", self._callback("schedule.message", "days")),),) if draft.days else ()
+            ((button("sched.days", "Done", self._callback("schedule.message", "days")),),)
+            if draft.days
+            else ()
         )
         return self._message(
             f"{self._schedule_heading(draft)}\nAt {draft.at:%H:%M} on which days?",
-            _button_rows(days, width=4) + done,
+            _button_rows(days) + done,
             back=self._callback("sched.repeat", "draft"),
+            back_label=back_label("How often"),
         )
 
     def _draft_when(self, draft: _ScheduleDraft):
@@ -374,40 +449,58 @@ class ScheduleScreens(ScreenActions):
         book = self.backend.schedules
         when = self._draft_when(draft)
         fire = next_fire(when, book.now(), book.zone)
-        first = " ".join(draft.message.split())
-        if len(first) > SCHEDULE_PREVIEW_WIDTH:
-            first = first[: SCHEDULE_PREVIEW_WIDTH - 1] + "…"
+        first = _cut(" ".join(draft.message.split()))
         lines = [
             self._schedule_heading(draft),
-            escape(repeat_words(when)),
-            (
-                f"next {fire_words(fire, book.zone, book.now())}"
-                if fire is not None
-                else _SCHEDULE_REFUSALS["past"]
+            escape(
+                _timing(
+                    repeat_words(when),
+                    None if fire is None else f"next {fire_words(fire, book.zone, book.now())}",
+                    book.now().astimezone(book.zone),
+                )
             ),
             f"Message: <code>{escape(first)}</code>",
         ]
+        if fire is None:
+            lines.insert(2, _SCHEDULE_REFUSALS["past"])
         if notice:
-            lines.insert(0, escape(notice))
+            lines.insert(0, f"{refused(notice)}\n")
         confirm = (
-            ((Button("✅ Confirm", self._callback("sched.confirm", "draft", mutation=True)),),)
+            (
+                (
+                    button(
+                        "sched.confirm",
+                        "Confirm",
+                        self._callback("sched.confirm", "draft", mutation=True),
+                    ),
+                ),
+            )
             if fire is not None
             # Nothing to confirm: a time already passed is chosen again, not saved.
-            else ((Button("⏰ Choose another time", self._callback("sched.retime", "draft")),),)
+            else (
+                (
+                    button(
+                        "schedule",
+                        "Choose another time",
+                        self._callback("sched.retime", "draft"),
+                    ),
+                ),
+            )
         )
         return self._message(
             "\n".join(lines),
             confirm
             + (
                 (
-                    Button(
-                        "✏️ Change the message",
+                    button(
+                        "schedule.message",
+                        "Change the message",
                         self._callback("schedule.message", draft.repeat or "once"),
                     ),
                 ),
             ),
             back=self._callback("launch.agents", draft.project_id),
-            back_label="Cancel",
+            back_label=marked("entry.cancel", "Cancel"),
         )
 
     async def _schedule_confirm_reply(self, token: str, message_id: int) -> dict[str, object]:
@@ -419,7 +512,7 @@ class ScheduleScreens(ScreenActions):
         if not self.callbacks.claim_mutation(
             token, owner_id=self.owner_user_id, chat_id=self.owner_chat_id, message_id=message_id
         ):
-            return _reply_arguments(self._message("That action has already run."))
+            return _reply_arguments(await self._schedules_reply(STALE))
         added = await book.add(
             ProjectId(draft.project_id),
             ProfileId(draft.profile_id),
@@ -435,7 +528,19 @@ class ScheduleScreens(ScreenActions):
         (line,) = schedule_lines((added,), self.catalogue, book.zone, book.now())
         return _reply_arguments(
             self._message(
-                f"<b>Scheduled</b>\n{escape(line.facts)}",
-                ((Button("⏰ Schedules", self._callback("schedules.open", "schedules")),),),
+                result(
+                    "Scheduled",
+                    self._schedule_subject(line.profile_id, line.project),
+                    why=_timing(line.repeat, line.next_words, book.now().astimezone(book.zone)),
+                ),
+                (
+                    (
+                        button(
+                            "schedule",
+                            "Schedules",
+                            self._callback("schedules.open", "schedules"),
+                        ),
+                    ),
+                ),
             )
         )

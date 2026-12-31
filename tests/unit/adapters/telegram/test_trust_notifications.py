@@ -48,19 +48,16 @@ def _labels(message) -> list[str]:
     return [button.text for row in message.keyboard for button in row]
 
 
-def test_an_answerable_agent_gets_both_answers_side_by_side_on_one_row() -> None:
-    """Two wide, which supersedes DEC-032's one-answer-per-row clause (owner, 2026-09-11).
+def test_an_answerable_agent_gets_each_answer_on_its_own_row() -> None:
+    """One to a row: the owner overruled DEC-083's one row on 2026-12-31.
 
-    This used to assert `[1, 1]`, on the reasoning that a pair of answers drawn two-wide would
-    read as a pair of stops. The owner asked for the pair to share a row anyway: the two
-    answers to one question are one choice, and stacking them made the message taller than the
-    question it asks. DEC-032's other half is untouched — the stop row keeps its own two-wide
-    row, and no stop is ever drawn on this message.
+    DEC-032's stop row is untouched, and no stop is ever drawn on this message.
     """
     message = render_trust_question(_record(), answerable=True, trust=_TRUST, decline=_DECLINE)
 
-    assert [len(row) for row in message.keyboard] == [2]
-    assert _labels(message) == ["✅ Trust this project", "⛔ Don't trust — close it"]
+    assert [len(row) for row in message.keyboard] == [1, 1]
+    assert _labels(message) == ["✅ Trust this project", "🚫 Don't trust — close it"]
+    assert [row[0].style for row in message.keyboard] == ["success", None]
 
 
 def test_an_agent_whose_dialog_cannot_be_read_gets_only_the_no() -> None:
@@ -69,7 +66,7 @@ def test_an_agent_whose_dialog_cannot_be_read_gets_only_the_no() -> None:
     message = render_trust_question(_record(profile="codex"), answerable=False, decline=_DECLINE)
 
     assert [len(row) for row in message.keyboard] == [1]
-    assert _labels(message) == ["⛔ Don't trust — close it"]
+    assert _labels(message) == ["🚫 Don't trust — close it"]
 
 
 def test_the_question_names_the_session_and_says_nothing_runs_until_it_is_answered() -> None:
@@ -99,13 +96,13 @@ def test_a_trusted_session_amends_to_a_message_that_still_carries_a_keyboard() -
     message = render_trust_settled(_record(SessionState.RUNNING), open_session=_OPEN)
 
     assert "Trusted" in message.text
-    assert _labels(message) == ["Open session"]
+    assert _labels(message) == ["↗ Open #7"]
 
 
 def test_a_declined_session_amends_to_a_message_with_nothing_left_to_press() -> None:
     message = render_trust_settled(_record(SessionState.ENDED), open_session=_OPEN)
 
-    assert "Closed without trusting." in message.text
+    assert "Closed without trusting" in message.text
     assert message.keyboard == ()
 
 
@@ -125,24 +122,26 @@ def test_an_answerable_question_without_a_trust_token_is_a_programming_error() -
         render_trust_question(_record(), answerable=True, decline=_DECLINE)
 
 
-def test_an_owner_supplied_label_cannot_carry_markup_into_the_message() -> None:
-    """The message is sent with `parse_mode=HTML` and the label is the owner's own words.
+def test_an_owner_supplied_name_cannot_carry_markup_into_the_message() -> None:
+    """The message is sent with `parse_mode=HTML` and a project's name is the owner's own words.
 
     Every caller of `_message` escapes; moving the wording into a shared renderer moved that
-    responsibility here, and it was dropped in the move. A label containing a tag does not
+    responsibility here, and it was dropped in the move. A name containing a tag does not
     merely render oddly — Telegram refuses the send outright, which then feeds the refusal
     counter and can abandon the question entirely.
     """
     record = replace(
         _record(),
-        display=SessionDisplayIdentity("editor", "claude", "regular", 7, "Tom & <b>Jerry</b>"),
+        display=SessionDisplayIdentity(
+            "<b>Jerry</b>&", "claude", "regular", 7, "Tom & <b>Jerry</b>"
+        ),
     )
 
     message = render_trust_question(record, answerable=False, decline=_DECLINE)
 
     assert "<b>Jerry</b>" not in message.text
-    assert "&lt;b&gt;Jerry&lt;/b&gt;" in message.text
-    assert "Tom &amp; " in message.text
+    assert "#7 &lt;b&gt;Jerry&lt;/b&gt;&amp;\n" in message.text
+    assert "Tom" not in message.text, "the subject line carries no label"
 
 
 def test_a_settled_session_that_is_not_running_is_not_called_running() -> None:
@@ -156,5 +155,5 @@ def test_a_settled_session_that_is_not_running_is_not_called_running() -> None:
     for state in (SessionState.FAILED, SessionState.PRESERVED, SessionState.ORPHANED):
         message = render_trust_settled(_record(state), open_session=_OPEN)
 
-        assert "The agent is running" not in message.text, state
+        assert "<b>Trusted</b>" not in message.text, state
         assert state_word(state, None) in message.text, state

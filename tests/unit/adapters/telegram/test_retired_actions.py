@@ -16,6 +16,7 @@ from fake_telegram import FakeChat
 
 from remote_agents.adapters.agents.registry import profile_names
 from remote_agents.adapters.telegram import service
+from remote_agents.adapters.telegram.grammar import STALE
 from remote_agents.adapters.telegram.presenters import unpadded
 from remote_agents.adapters.telegram.service import PrivateBotBoundary, build_private_bot
 from remote_agents.application.profiles import ProfileAvailability
@@ -53,8 +54,10 @@ SUMMARY = ConversationSummary(
     "saved work",
 )
 
-PROJECTS, SECOND_PAGE, PROJECT = "<b>Projects 1/", "<b>Projects 2/", "<b>infra/demo</b>"
-SEARCH = "Reply with a project name."
+PROJECTS = "📁 <b>Projects</b> · 13 · page 1/2"
+SECOND_PAGE = "📁 <b>Projects</b> · 13 · page 2/2"
+PROJECT = "📁 <b>demo</b> · infra"
+SEARCH = "🔎 <b>Search projects</b>"
 
 #: Every `launch.*` and `resume.*` name v0.89.0 stored, with an entity it stored under it.
 RETIRED = [
@@ -80,6 +83,7 @@ KEPT = {
     "launch.agents",
     "launch.mode",
     "launch.permissions",
+    "launch.permissions.open",
     "launch.permissions.set",
     "launch.profile",
     "resume.confirm",
@@ -168,9 +172,9 @@ async def test_a_stored_search_answers_with_projects(action: str) -> None:
     await bot.text(chat.message_update("demo"), None)
 
     shown = chat.messages[bot.view.anchor()]
-    assert shown.text.startswith(PROJECTS)
+    assert shown.text.startswith("📁 <b>Projects</b> · 1\n")
     row = shown.reply_markup.inline_keyboard[0][0]
-    assert unpadded(row.text) == "demo"
+    assert unpadded(row.text) == "📁 demo"
     await bot.callback(chat.press(row.callback_data, on=bot.view.anchor()), None)
     assert chat.messages[bot.view.anchor()].text.startswith(PROJECT)
 
@@ -204,8 +208,8 @@ async def test_an_old_row_for_a_conversation_nobody_lists_any_more_offers_projec
     )
 
     shown = chat.messages[anchor]
-    assert shown.text == "That conversation is no longer available."
-    assert [unpadded(row[0].text) for row in shown.reply_markup.inline_keyboard] == ["Projects"]
+    assert shown.text.startswith(f"{STALE}\n\n{PROJECTS}")
+    assert unpadded(shown.reply_markup.inline_keyboard[0][0].text) == "📁 demo"
     assert sessions.acts == []
 
 

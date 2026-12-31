@@ -22,7 +22,7 @@ from textual.widgets import OptionList, Static
 from tui_feedback import announcements
 
 from remote_agents.adapters.telegram.presenters import Button
-from remote_agents.adapters.telegram.service import build_private_bot
+from remote_agents.adapters.telegram.service import build_private_bot, unmarked
 from remote_agents.adapters.tui.app import RemoteAgentsTui
 from remote_agents.adapters.tui.context import TuiContext
 from remote_agents.adapters.tui.screens.confirm import (
@@ -103,7 +103,8 @@ def _telegram_boundary(pairing: FakeHostPairingService):
 
 
 def _labels(buttons: tuple[Button, ...]) -> list[str]:
-    return [button.text for button in buttons if "Back" not in button.text]
+    # Back says where it goes, so it is the one button led by the back mark.
+    return [unmarked(button.text) for button in buttons if not button.text.startswith("‹ ")]
 
 
 def _tui_context(pairing: FakeHostPairingService) -> TuiContext:

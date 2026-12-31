@@ -56,12 +56,15 @@ class FakeLauncher(SessionUseCaseDouble):
                 "state": SessionState.RUNNING,
                 "session_id": "00000000-0000-0000-0000-000000000001",
                 "project_id": "a" * 24,
+                "profile_id": "claude",
+                "cli_generation": None,
                 "display": type(
                     "Display",
                     (),
                     {
                         "rendered": "opaque-editor · Claude · resumed #1",
                         "project_slug": "opaque-editor",
+                        "sequence": 1,
                     },
                 )(),
             },

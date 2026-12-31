@@ -22,7 +22,6 @@ from fake_telegram import FakeChat
 from remote_agents.adapters.telegram.presenters import unpadded
 from remote_agents.adapters.telegram.service import build_private_bot
 from remote_agents.application.project_catalog import CatalogProject
-from remote_agents.application.session_views import state_emoji
 from remote_agents.domain.models import (
     ProfileId,
     ProjectId,
@@ -89,18 +88,17 @@ async def test_two_agents_in_one_project_get_two_different_buttons() -> None:
     listing = _Listing(_record(1, "claude", "Claude"), _record(2, "codex", "Codex"))
     labels = await _picker_labels(_boundary(listing, {"claude": "◆", "codex": "▲"}))
 
-    running = state_emoji(SessionState.RUNNING)
-    assert f"{running} ◆ #1 Demo" in labels
-    assert f"{running} ▲ #2 Demo" in labels
+    assert "◆ #1 Demo" in labels
+    assert "▲ #2 Demo" in labels
 
 
-async def test_the_label_puts_the_mark_between_the_state_and_the_sequence() -> None:
-    """Position is the contract: state first, because the state group is what the eye scans."""
+async def test_the_label_puts_the_mark_before_the_sequence_and_the_state_over_the_list() -> None:
+    """One mark a button: the agent's. The state is the group's heading in the text above."""
     listing = _Listing(_record(1, "claude", "Claude"))
     (label,) = [
         text for text in await _picker_labels(_boundary(listing, {"claude": "◆"})) if "#1" in text
     ]
-    assert label == f"{state_emoji(SessionState.RUNNING)} ◆ #1 Demo"
+    assert label == "◆ #1 Demo"
 
 
 async def test_a_profile_with_no_mark_renders_the_label_it_always_did() -> None:
@@ -113,4 +111,4 @@ async def test_a_profile_with_no_mark_renders_the_label_it_always_did() -> None:
     listing = _Listing(_record(1, "claude", "Claude"))
     for glyphs in ({}, {"codex": "▲"}, {"claude": ""}):
         labels = await _picker_labels(_boundary(listing, glyphs))
-        assert f"{state_emoji(SessionState.RUNNING)} #1 Demo" in labels, glyphs
+        assert "#1 Demo" in labels, glyphs

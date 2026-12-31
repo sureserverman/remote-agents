@@ -17,6 +17,7 @@ from backends import (
 from fake_telegram import FakeChat
 from keyed_accounts import FakeSwitch, KeyedAccount
 
+from remote_agents.adapters.telegram.grammar import STALE
 from remote_agents.adapters.telegram.presenters import unpadded
 from remote_agents.adapters.telegram.service import (
     PrivateBotBoundary,
@@ -169,8 +170,7 @@ async def test_help_names_the_settings_screen_where_a_row_is_wired() -> None:
     await bare.help_command(chat.message_update("/help"), None)
     spoken, quiet = (message.text for message in chat.content_messages[:2])
 
-    assert "Settings" in spoken, spoken
-    assert "/settings" in quiet and "No editable settings" in quiet
+    assert "/settings — " in spoken and "/settings — " in quiet, spoken
 
 
 async def test_both_rows_read_the_value_they_currently_have() -> None:
@@ -264,7 +264,7 @@ async def test_every_claude_press_mints_its_own_idempotency_key() -> None:
 
     replay = await bot._reply_for("settings.claude", "claude", token=token, message_id=1)
 
-    assert "already run" in replay["text"], replay["text"]
+    assert replay["text"].startswith(STALE), replay["text"]
     assert claude.value is after_first, "the redelivery moved the setting a second time"
 
 
@@ -375,7 +375,7 @@ async def test_the_remote_control_page_closes_with_back_and_the_navigation_bar()
     ).settings.remote()
 
     rows = _rows(screen)
-    assert rows[-1] == ["Back to Settings"]
+    assert rows[-1] == ["Settings"]
     assert all(len(row) == 1 for row in rows), f"every row is one answer wide: {rows}"
 
 
@@ -458,18 +458,19 @@ async def _press_limits_source(bot: PrivateBotBoundary, screen) -> dict[str, obj
     return await bot._reply_for(state.action, state.entity_id, token=token, message_id=1)
 
 
-async def test_the_root_lists_only_available_groups_without_reading_their_ports() -> None:
+async def test_the_root_lists_only_available_groups_and_only_reads_them() -> None:
     source = FakeLimitsSource()
     claude = FakeClaudeDefault()
     host = FakeHostRemoteControl(HostConnection.CONNECTED)
     bot = _bot_with_limits_source(claude, host, source)
-    screen = bot.settings.root()
-    assert [row[0] for row in _rows(screen)] == ["Remote Control", "Usage limits"]
-    assert "Recovery is unavailable." in screen.text
-    assert source.calls == claude.calls == host.calls == []
+    screen = await bot.settings.root()
+    assert [label for row in _rows(screen) for label in row] == ["Remote Control", "Usage limits"]
+    assert "♻️ <b>Recovery</b>\nunavailable on this machine" in screen.text
+    assert source.calls == claude.calls == ["read"]
+    assert host.calls == ["status"]
     await bot.settings.limits()
-    assert source.calls == ["read"]
-    assert claude.calls == host.calls == []
+    assert source.calls == ["read", "read"]
+    assert claude.calls == ["read"] and host.calls == ["status"]
 
 
 async def test_the_limits_source_row_reads_the_value_it_currently_has() -> None:
@@ -532,7 +533,7 @@ async def test_a_redelivered_limits_source_callback_does_not_advance_twice() -> 
     again = await bot._reply_for(state.action, state.entity_id, token=token, message_id=1)
 
     assert source.value == "usage-api", "the first press landed"
-    assert "already run" in str(again["text"]), again["text"]
+    assert str(again["text"]).startswith(STALE), again["text"]
 
 
 async def test_a_refused_limits_source_write_says_so_rather_than_redrawing_an_unchanged_row() -> (
@@ -610,7 +611,7 @@ async def test_help_names_the_settings_screen_for_a_host_that_wired_only_the_lim
     await only_limits.help_command(chat.message_update("/help"), None)
 
     said = chat.content_messages[0].text
-    assert "Settings" in said, said
+    assert "/settings — " in said, said
 
 
 async def test_help_says_the_screen_holds_more_than_remote_control() -> None:
@@ -706,7 +707,7 @@ async def test_a_redelivered_resume_callback_does_not_flip_twice() -> None:
     again = await bot._reply_for(state.action, state.entity_id, token=token, message_id=1)
 
     assert setting.value is False, "the first press landed and the retry did not undo it"
-    assert "already run" in str(again["text"]), again["text"]
+    assert str(again["text"]).startswith(STALE), again["text"]
 
 
 async def test_a_refused_resume_write_says_so() -> None:
@@ -728,7 +729,7 @@ async def test_a_composition_with_no_resume_setting_says_so_rather_than_hiding_t
 
     screen = await _bot_with_resume(None).settings.recovery()
 
-    assert f"{RESUME_TITLE} is unavailable." in screen.text, screen.text
+    assert f"{RESUME_TITLE} is unavailable on this machine." in screen.text, screen.text
     assert not any(label.startswith(RESUME_TITLE) for label in _labels(screen))
 
 
@@ -813,7 +814,7 @@ async def test_a_redelivered_cursor_limits_press_does_not_run_twice() -> None:
     again = await bot._reply_for(state.action, state.entity_id, token=token, message_id=1)
 
     assert source.calls.count("write:usage-api") == 1
-    assert "already run" in str(again["text"]), again["text"]
+    assert str(again["text"]).startswith(STALE), again["text"]
 
 
 async def test_an_older_cursor_limits_question_button_shows_the_group_and_writes_nothing() -> None:
@@ -923,7 +924,7 @@ async def test_help_names_the_settings_screen_for_a_host_that_wired_only_cursor_
 
     await only_cursor.help_command(chat.message_update("/help"), None)
 
-    assert "Settings" in chat.content_messages[0].text
+    assert "/settings — " in chat.content_messages[0].text
 
 
 # --- The OpenCode limits row ------------------------------------------------------------------
@@ -982,9 +983,9 @@ def _bot_with_rollover(setting: object | None) -> PrivateBotBoundary:
 
 
 async def _press_rollover(bot: PrivateBotBoundary, screen) -> dict[str, object]:
-    from remote_agents.application.rollover_setting import ROLLOVER_TITLE
+    from remote_agents.application.rollover_setting import ROLLOVER_ROW
 
-    token = _token(screen, _row_label(screen, ROLLOVER_TITLE))
+    token = _token(screen, _row_label(screen, ROLLOVER_ROW))
     bot.callbacks.bind_pending(CHAT, 1)
     state = bot.callbacks.resolve(token, owner_id=OWNER, chat_id=CHAT, message_id=1)
     assert state is not None and state.action == "settings.auto_rollover"
@@ -992,18 +993,18 @@ async def _press_rollover(bot: PrivateBotBoundary, screen) -> dict[str, object]:
 
 
 async def test_the_rollover_row_reads_off_by_default() -> None:
-    from remote_agents.application.rollover_setting import ROLLOVER_LABELS, ROLLOVER_TITLE
+    from remote_agents.application.rollover_setting import ROLLOVER_LABELS, ROLLOVER_ROW
 
     setting = FakeResumeSetting(False)
 
     screen = await _bot_with_rollover(setting).settings.recovery()
 
-    assert _row_label(screen, ROLLOVER_TITLE) == f"{ROLLOVER_TITLE}: {ROLLOVER_LABELS[False]}"
+    assert _row_label(screen, ROLLOVER_ROW) == f"{ROLLOVER_ROW}: {ROLLOVER_LABELS[False]}"
     assert setting.calls == ["read"], "drawing the screen reads; it must not write"
 
 
 async def test_pressing_the_rollover_row_flips_it_and_reads_it_back() -> None:
-    from remote_agents.application.rollover_setting import ROLLOVER_LABELS, ROLLOVER_TITLE
+    from remote_agents.application.rollover_setting import ROLLOVER_LABELS, ROLLOVER_ROW
 
     setting = FakeResumeSetting(False)
     bot = _bot_with_rollover(setting)
@@ -1018,16 +1019,16 @@ async def test_pressing_the_rollover_row_flips_it_and_reads_it_back() -> None:
         for row in result["reply_markup"].inline_keyboard
         for button in row
     ]
-    assert f"{ROLLOVER_TITLE}: {ROLLOVER_LABELS[True]}" in labels
+    assert f"{ROLLOVER_ROW}: {ROLLOVER_LABELS[True]}" in labels
 
 
 async def test_a_redelivered_rollover_callback_does_not_flip_twice() -> None:
-    from remote_agents.application.rollover_setting import ROLLOVER_TITLE
+    from remote_agents.application.rollover_setting import ROLLOVER_ROW
 
     setting = FakeResumeSetting(False)
     bot = _bot_with_rollover(setting)
     screen = await bot.settings.recovery()
-    token = _token(screen, _row_label(screen, ROLLOVER_TITLE))
+    token = _token(screen, _row_label(screen, ROLLOVER_ROW))
     bot.callbacks.bind_pending(CHAT, 1)
     state = bot.callbacks.resolve(token, owner_id=OWNER, chat_id=CHAT, message_id=1)
     assert state is not None
@@ -1036,7 +1037,7 @@ async def test_a_redelivered_rollover_callback_does_not_flip_twice() -> None:
     again = await bot._reply_for(state.action, state.entity_id, token=token, message_id=1)
 
     assert setting.value is True, "the first press landed and the retry did not undo it"
-    assert "already run" in str(again["text"]), again["text"]
+    assert str(again["text"]).startswith(STALE), again["text"]
 
 
 async def test_a_refused_rollover_write_says_so() -> None:
@@ -1054,12 +1055,12 @@ async def test_a_refused_rollover_write_says_so() -> None:
 
 
 async def test_a_composition_with_no_rollover_setting_says_so_rather_than_hiding_the_row() -> None:
-    from remote_agents.application.rollover_setting import ROLLOVER_TITLE
+    from remote_agents.application.rollover_setting import ROLLOVER_ROW, ROLLOVER_TITLE
 
     screen = await _bot_with_rollover(None).settings.recovery()
 
-    assert f"{ROLLOVER_TITLE} is unavailable." in screen.text, screen.text
-    assert not any(label.startswith(ROLLOVER_TITLE) for label in _labels(screen))
+    assert f"{ROLLOVER_TITLE} is unavailable on this machine." in screen.text, screen.text
+    assert not any(label.startswith(ROLLOVER_ROW) for label in _labels(screen))
 
 
 async def test_help_names_the_settings_screen_for_a_host_that_wired_only_auto_rollover() -> None:
@@ -1068,7 +1069,7 @@ async def test_help_names_the_settings_screen_for_a_host_that_wired_only_auto_ro
 
     await only_rollover.help_command(chat.message_update("/help"), None)
 
-    assert "Settings" in chat.content_messages[0].text
+    assert "/settings — " in chat.content_messages[0].text
 
 
 # --- The restart-resume row --------------------------------------------------------------------
@@ -1144,7 +1145,7 @@ async def test_a_redelivered_restart_resume_callback_does_not_flip_twice() -> No
     again = await bot._reply_for(state.action, state.entity_id, token=token, message_id=1)
 
     assert setting.value is False, "the first press landed and the retry did not undo it"
-    assert "already run" in str(again["text"]), again["text"]
+    assert str(again["text"]).startswith(STALE), again["text"]
 
 
 async def test_a_refused_restart_resume_write_says_so() -> None:
@@ -1169,7 +1170,7 @@ async def test_an_unwired_restart_resume_setting_says_so_rather_than_hiding_the_
 
     screen = await _bot_with_restart_resume(None).settings.recovery()
 
-    assert f"{RESTART_RESUME_TITLE} is unavailable." in screen.text, screen.text
+    assert f"{RESTART_RESUME_TITLE} is unavailable on this machine." in screen.text, screen.text
     assert not any(label.startswith(RESTART_RESUME_TITLE) for label in _labels(screen))
 
 
@@ -1179,7 +1180,7 @@ async def test_help_names_the_settings_screen_for_a_host_that_wired_only_restart
 
     await only_restart.help_command(chat.message_update("/help"), None)
 
-    assert "Settings" in chat.content_messages[0].text
+    assert "/settings — " in chat.content_messages[0].text
 
 
 # --- The early-reset notice row ----------------------------------------------------------------
@@ -1263,7 +1264,7 @@ async def test_an_unwired_early_reset_setting_says_so_rather_than_hiding_the_row
 
     screen = await _bot_with_early_reset(None).settings.limits()
 
-    assert f"{EARLY_RESET_TITLE} is unavailable." in screen.text, screen.text
+    assert f"{EARLY_RESET_TITLE} is unavailable on this machine." in screen.text, screen.text
 
 
 #: The capabilities a vertical declares, by the name these tests give them, and the keyword
@@ -1321,10 +1322,10 @@ def _wiring(ports: dict[str, object]) -> dict[str, object]:
         ("permission_presets", "Launch permissions"),
     ],
 )
-def test_each_capability_has_one_root_destination_without_reading_it(capability, entry):
+async def test_each_capability_has_one_root_destination(capability, entry):
     bot = _bot(None, None)
     bot.backend = replace(bot.backend, **_wiring({capability: object()}))
-    assert _rows(bot.settings.root()) == [[entry]]
+    assert _rows(await bot.settings.root()) == [[entry]]
 
 
 async def test_an_unreadable_recovery_value_leaves_the_other_controls_usable():
@@ -1343,7 +1344,7 @@ async def test_an_unreadable_recovery_value_leaves_the_other_controls_usable():
     assert "private diagnostic" not in screen.text
     assert _row_label(screen, RESUME_TITLE)
     assert not any(label.startswith(RESTART_RESUME_TITLE) for label in _labels(screen))
-    assert "Back to Settings" in _labels(screen)
+    assert "Settings" in _labels(screen)
 
 
 async def test_each_settings_page_reads_only_its_own_controls_through_the_chat():
@@ -1393,10 +1394,16 @@ async def test_each_settings_page_reads_only_its_own_controls_through_the_chat()
     for title, owned in groups.items():
         await bot.settings_command(chat.message_update("/settings"), None)
         (anchor,) = chat.content_messages
-        rows = anchor.reply_markup.inline_keyboard
-        assert [unpadded(row[0].text) for row in rows] == list(groups)
-        assert all(reader.await_count == 0 for reader in readers.values())
-        button = next(row[0] for row in rows if unpadded(row[0].text) == title)
+        buttons = [b for row in anchor.reply_markup.inline_keyboard for b in row]
+        drawn = [unmarked(unpadded(b.text)) for b in buttons if unpadded(b.text)]
+        assert drawn == list(groups)
+        # The root's summaries read what the pages read; resume after a limit is not one.
+        assert {name for name, reader in readers.items() if reader.await_count} == set(readers) - {
+            "resume_after_limit"
+        }
+        for reader in readers.values():
+            reader.reset_mock()
+        button = next(b for b in buttons if unmarked(unpadded(b.text)) == title)
         await bot.callback(chat.press(button.callback_data), None)
         assert f"<b>{title}</b>" in anchor.text
         assert {name: reader.await_count for name, reader in readers.items()} == {

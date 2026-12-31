@@ -15,6 +15,7 @@ from remote_agents.adapters.telegram.service import build_private_bot, unmarked
 from remote_agents.adapters.tui.app import RemoteAgentsTui
 from remote_agents.adapters.tui.context import TuiContext
 from remote_agents.adapters.tui.screens.settings import settings_rows
+from remote_agents.application.rollover_setting import ROLLOVER_ROW, ROLLOVER_TITLE
 from remote_agents.application.settings_sections import settings_sections
 
 OWNER, CHAT = 7, 11
@@ -40,15 +41,21 @@ async def _in_the_bot(backend, titles: list[str]) -> dict[str, list[str]]:  # no
     bot, chat = build_private_bot(OWNER, CHAT, backend=backend), FakeChat()
     await bot.settings_command(chat.message_update("/settings"), None)
     (page,) = chat.content_messages
-    buttons = [unmarked(unpadded(row[0].text)) for row in page.reply_markup.inline_keyboard]
+    buttons = [
+        unmarked(unpadded(button.text))
+        for row in page.reply_markup.inline_keyboard
+        for button in row
+        if unpadded(button.text)
+    ]
     found = {}
     for name in buttons:
         await bot.settings_command(chat.message_update("/settings"), None)
         (page,) = chat.content_messages
         token = next(
-            row[0].callback_data
+            button.callback_data
             for row in page.reply_markup.inline_keyboard
-            if unmarked(unpadded(row[0].text)) == name
+            for button in row
+            if unmarked(unpadded(button.text)) == name
         )
         await bot.callback(chat.press(token), None)
         labels = [unmarked(unpadded(b.text)) for r in page.reply_markup.inline_keyboard for b in r]
@@ -69,7 +76,8 @@ async def test_both_surfaces_put_every_row_under_the_same_one_section() -> None:
 
     # An agent that takes no preset has no button in the bot, which says so in the page's text.
     named = {title: title for title in titles} | {
-        "Pi launch permissions": "Pi has no permissions to choose here."
+        "Pi launch permissions": "Pi has no permissions to choose here.",
+        ROLLOVER_TITLE: ROLLOVER_ROW,  # the bot's button reads the one-line title
     }
     bot = await _in_the_bot(backend, list(named.values()))
     assert list(bot) == [section.title for section in shared], "the bot has no This terminal"

@@ -204,5 +204,6 @@ async def test_a_pane_owned_by_another_project_is_refused_on_the_row_and_on_the_
         button.text.split(" ", 1)[-1] for row in detail.keyboard for button in row
     ]
     assert response.text == (
-        "Copy Attach is unavailable: this session has no pane on this host any more."
+        "⚠️ <b>Nothing to attach to</b> · #1 opaque-editor\n"
+        "This session has no pane on this host any more."
     )

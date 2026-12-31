@@ -46,6 +46,7 @@ from datetime import UTC, datetime
 
 import pytest
 from backends import CODEX_HOST, SessionUseCaseDouble, backend_for, codex_host
+from bot_screens import card_rows
 from surfaces import surface_pairs
 from textual.widgets import OptionList
 
@@ -127,6 +128,9 @@ class _Launcher(SessionUseCaseDouble):
     async def list_sessions(self):
         return (self.record,)
 
+    async def refresh_readiness(self):
+        return (self.record,)
+
     async def inspect(self, _query):
         return None
 
@@ -134,12 +138,12 @@ class _Launcher(SessionUseCaseDouble):
 async def _telegram_rendered_actions(record: SessionRecord) -> set[str]:
     """The stop actions the bot's detail view actually puts on screen."""
     boundary = build_private_bot(7, 11, backend=backend_for(sessions=_Launcher(record)))
-    detail = await boundary.sessions._detail_reply(str(record.session_id))
+    rows = await card_rows(boundary, record.session_id)
     # `unmarked` strips the bot's own mark (`⏹ Stop and close` → `Stop and close`): the mark is
     # this surface's presentation and the word behind it is what the policy pins.
     return {
         _LABEL_TO_ACTION[unmarked(button.text)]
-        for row in detail.keyboard
+        for row in rows
         for button in row
         if unmarked(button.text) in _LABEL_TO_ACTION
     }
@@ -238,12 +242,9 @@ async def _telegram_remote_control(record: SessionRecord) -> list[str]:
         backend=backend_for(sessions=_Launcher(record)),
         profiles=(ProfileAvailability("claude", True, None),),
     )
-    detail = await boundary.sessions._detail_reply(str(record.session_id))
+    rows = await card_rows(boundary, record.session_id)
     return [
-        unmarked(button.text)
-        for row in detail.keyboard
-        for button in row
-        if "Remote Control" in button.text
+        unmarked(button.text) for row in rows for button in row if "Remote Control" in button.text
     ]
 
 
@@ -544,10 +545,10 @@ def _rollover_backend(sessions, book, switch_on: bool):
 
 async def _telegram_rollover_rows(record, book, switch_on) -> set[str]:
     boundary = build_private_bot(7, 11, backend=_rollover_backend(_Stops(record), book, switch_on))
-    detail = await boundary.sessions._detail_reply(str(record.session_id))
+    rows = await card_rows(boundary, record.session_id)
     return {
         _ROLLOVER_WORDS[unmarked(button.text)]
-        for row in detail.keyboard
+        for row in rows
         for button in row
         if unmarked(button.text) in _ROLLOVER_WORDS
     }
@@ -646,13 +647,10 @@ async def _telegram_press(record, book, switch_on, action: str) -> tuple[str, li
     """Press the drawn button (or, when it is not drawn, the press a stale one would make)."""
     sessions = _Stops(record)
     boundary = build_private_bot(7, 11, backend=_rollover_backend(sessions, book, switch_on))
-    detail = await boundary.sessions._detail_reply(str(record.session_id))
+    rows = await card_rows(boundary, record.session_id)
     label = ROLLOVER_ACTION_LABELS[action]
     tokens = [
-        button.callback_data
-        for row in detail.keyboard
-        for button in row
-        if unmarked(button.text) == label
+        button.callback_data for row in rows for button in row if unmarked(button.text) == label
     ]
     callback = {
         ROLLOVER: "session.rollover",
@@ -822,10 +820,8 @@ async def _telegram_offers_interrupt(record: SessionRecord, working: bool | None
         11,
         backend=backend_for(sessions=_WorkingLauncher(record, working)),  # type: ignore[arg-type]
     )
-    detail = await boundary.sessions._detail_reply(str(record.session_id))
-    return any(
-        unmarked(button.text) == INTERRUPT_LABEL for row in detail.keyboard for button in row
-    )
+    rows = await card_rows(boundary, record.session_id)
+    return any(unmarked(button.text) == INTERRUPT_LABEL for row in rows for button in row)
 
 
 async def _tui_offers_interrupt(record: SessionRecord, working: bool | None) -> bool:
@@ -884,8 +880,8 @@ async def _telegram_offers_interrupt_all(
             sessions=_WorkingLauncher(record, working, family)  # type: ignore[arg-type]
         ),
     )
-    detail = await boundary.sessions._detail_reply(str(record.session_id))
-    labels = [unmarked(button.text) for row in detail.keyboard for button in row]
+    rows = await card_rows(boundary, record.session_id)
+    labels = [unmarked(button.text) for row in rows for button in row]
     return INTERRUPT_LABEL in labels, INTERRUPT_ALL_LABEL in labels
 
 

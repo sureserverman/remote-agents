@@ -6,7 +6,6 @@ import sys
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from html import escape
 from time import monotonic
 from types import SimpleNamespace
 from uuid import UUID
@@ -21,6 +20,7 @@ from backends import (
     codex_host,
     declared_remote_defaults,
 )
+from bot_screens import named
 from fake_telegram import FakeChat
 from owner_channels import recording_channels
 from stop_results import (
@@ -45,6 +45,7 @@ from remote_agents.adapters.sqlite.database import (
 )
 from remote_agents.adapters.telegram.callbacks import CallbackStateStore
 from remote_agents.adapters.telegram.inspection import inspect_capture
+from remote_agents.adapters.telegram.labels import unmarked
 from remote_agents.adapters.telegram.presenters import MAX_TELEGRAM_TEXT_UNITS, unpadded
 from remote_agents.adapters.telegram.service import PrivateBotBoundary, build_private_bot
 from remote_agents.adapters.telegram.sessions import SessionScreens
@@ -54,7 +55,6 @@ from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_catalog import CatalogProject
 from remote_agents.application.remote_control_default import (
     REMOTE_CONTROL_DEFAULT_TITLE,
-    remote_control_default_line,
 )
 from remote_agents.application.session_actions import pane_is_attachable
 from remote_agents.application.session_views import state_emoji, state_group
@@ -150,7 +150,7 @@ def test_fake_journey_contract_covers_commands_recovery_and_oversized_inspection
         "help",
     )
     # Not "expired" — tokens have no clock (DEC-011). A token this store never minted is
-    # simply unknown, and the boundary answers it with "That screen has moved on."
+    # simply unknown, and the boundary answers it with "That button was out of date."
     assert unknown_token is None
     assert attachment.filename == "session-output.txt"
     assert attachment.attachment is not None
@@ -273,8 +273,13 @@ async def _open_rename(chat: FakeChat, boundary: PrivateBotBoundary) -> int:
     await boundary.callback(
         chat.press(_button(chat.messages[anchor], "Demo · Claude · regular · #1")), None
     )
-    await boundary.callback(chat.press(_button(chat.messages[anchor], "Rename")), None)
+    await _press(chat, boundary, anchor, "More", "Rename")
     return anchor
+
+
+async def _press(chat: FakeChat, boundary: PrivateBotBoundary, anchor: int, *labels: str) -> None:
+    for label in labels:
+        await boundary.callback(chat.press(_button(chat.messages[anchor], label)), None)
 
 
 @pytest.mark.asyncio
@@ -286,7 +291,7 @@ async def test_rename_asks_in_the_live_view_and_sends_nothing_beside_it() -> Non
 
     anchor = await _open_rename(chat, boundary)
 
-    assert chat.messages[anchor].text.startswith("Reply with a name for this session.")
+    assert chat.messages[anchor].text.startswith("✏️ <b>Rename</b> · #1 Demo\n")
     assert [m.message_id for m in chat.content_messages] == [anchor], chat.transcript()
 
 
@@ -301,7 +306,7 @@ async def test_rename_applies_the_new_name_and_redraws_the_detail() -> None:
 
     assert launcher.renames == ["release review"], "collapsed whitespace, one call"
     assert "release review" in chat.messages[anchor].text
-    assert "✏️ Rename" in [
+    assert "⋯ More" in [
         unpadded(button.text)
         for row in chat.messages[anchor].reply_markup.inline_keyboard
         for button in row
@@ -322,7 +327,9 @@ async def test_rename_refuses_a_name_the_rule_rejects_without_calling_the_store(
     assert launcher.renames == [], "nothing invalid reaches the store"
     assert [m.message_id for m in chat.content_messages] == [anchor], chat.transcript()
     assert "up to 40 characters" in chat.messages[anchor].text
-    assert "Reply with a name for this session." in chat.messages[anchor].text
+    assert (
+        "✏️ <b>Rename</b> · #1 Demo\nSend the new name as a message." in chat.messages[anchor].text
+    )
     assert chat.owner_messages == [], chat.transcript()
 
 
@@ -336,7 +343,7 @@ async def test_rename_skipped_leaves_the_session_exactly_as_it_was() -> None:
     await boundary.text(chat.message_update("Skip"), None)
 
     assert launcher.renames == [], "Skip must not reach the store at all"
-    assert "✏️ Rename" in [
+    assert "⋯ More" in [
         unpadded(button.text)
         for row in chat.messages[anchor].reply_markup.inline_keyboard
         for button in row
@@ -368,7 +375,7 @@ async def test_rename_of_a_session_that_ended_under_the_owner_lands_on_the_list(
 
     await boundary.text(chat.message_update("too late"), None)
 
-    assert chat.messages[anchor].text.startswith("That session is no longer available.")
+    assert chat.messages[anchor].text.startswith("⚠️ <b>That session has ended.</b>\n\n")
     assert "Nothing is running." in chat.messages[anchor].text
     assert len(chat.content_messages) == 1, chat.transcript()
     assert chat.owner_messages == []
@@ -387,29 +394,30 @@ def _button(message, label: str) -> str:
     # and the bar's "Launch" answered a lookup for "Launch" with the body button, so the test
     # passed while pressing something else.
     #
-    # The marker is stripped first: a navigation-bar button carries it exactly when the owner
-    # is already inside that flow, so matching only the bare label would miss the tab in
-    # precisely the case it is being pressed from.
+    # The mark is stripped first: the label a test names is the words.
     buttons = [button for row in message.reply_markup.inline_keyboard for button in row]
     for button in buttons:
-        if unpadded(button.text).removeprefix("• ") == label:
+        if unmarked(unpadded(button.text)) == label:
             return button.callback_data
+    # Back is the last row alone, and its words are where it goes: `‹ #7 remote-agents`.
+    if label == "Back" and unpadded(buttons[-1].text).startswith("‹ "):
+        return buttons[-1].callback_data
     for button in buttons:
-        if unpadded(button.text).removeprefix("• ").startswith(label):
+        if unmarked(unpadded(button.text)).startswith(label):
             return button.callback_data
-    # A session picker reads `🟢 #7 Demo` and an action button `📄 Inspect` since the redesign:
+    # A session picker reads `✳️ #7 Demo` since the redesign:
     # the label a test names is the last token, behind a mark it did not write.
     for button in buttons:
         if unpadded(button.text).endswith(f" {label}"):
             return button.callback_data
-    # A session picker reads `🟢 #7 Demo` since the redesign, and the tests that name a row by
+    # A session picker reads `✳️ #7 Demo` since the redesign, and the tests that name a row by
     # its rendered identity (`Demo · Claude · regular · #1`) still find it: the picker ends with
     # the sequence and the project the identity begins with.
     parts = label.split(" · ")
     sequence = next((part for part in parts if part.startswith("#")), None)
     if sequence is not None:
         for button in buttons:
-            if unpadded(button.text).endswith(f" {sequence} {parts[0]}"):
+            if f" {unpadded(button.text)}".endswith(f" {sequence} {parts[0]}"):
                 return button.callback_data
     raise AssertionError(f"no {label!r} button in {message.text!r}")
 
@@ -542,7 +550,7 @@ async def test_guided_entry_leaves_the_live_view_and_nothing_else() -> None:
     await boundary.callback(chat.press(search), None)
 
     assert [m.message_id for m in chat.content_messages] == [anchor], chat.transcript()
-    assert chat.messages[anchor].text.startswith("Reply with a project name.")
+    assert chat.messages[anchor].text.startswith("🔎 <b>Search projects</b>\n")
 
     await boundary.text(chat.message_update("Demo"), None)
 
@@ -573,7 +581,7 @@ async def test_guided_entry_that_is_refused_re_asks_without_accumulating() -> No
     # is the same string whatever action produced it, so without this a wrong action threaded
     # into the retry would ask for a session name after a project search and every other
     # assertion here would still pass.
-    assert "Reply with a project name." in chat.messages[anchor].text
+    assert "🔎 <b>Search projects</b>\n" in chat.messages[anchor].text
 
     await boundary.text(chat.message_update("Demo"), None)
 
@@ -596,7 +604,7 @@ async def test_guided_entry_cancelled_returns_to_its_picker() -> None:
     assert len(chat.content_messages) == 1, chat.transcript()
     assert chat.owner_messages == []
     # Back to the list of projects the search was opened from, not out of the flow.
-    assert chat.messages[anchor].text.startswith("<b>Projects")
+    assert chat.messages[anchor].text.startswith("📁 <b>Projects")
 
 
 @pytest.mark.asyncio
@@ -850,11 +858,7 @@ async def test_a_session_waiting_on_folder_trust_is_offered_the_answer() -> None
 
     anchor = await _open_detail(chat, boundary)
 
-    labels = [
-        unpadded(button.text)
-        for row in chat.messages[anchor].reply_markup.inline_keyboard
-        for button in row
-    ]
+    labels = list(named(chat.messages[anchor]))
     assert "Trust this project" in labels, labels
 
 
@@ -884,11 +888,7 @@ async def test_a_session_not_waiting_on_trust_is_offered_no_such_row() -> None:
 
     anchor = await _open_detail(chat, boundary)
 
-    labels = [
-        unpadded(button.text)
-        for row in chat.messages[anchor].reply_markup.inline_keyboard
-        for button in row
-    ]
+    labels = list(named(chat.messages[anchor]))
     assert "Trust this project" not in labels, labels
 
 
@@ -967,8 +967,10 @@ async def test_a_launch_that_raises_lands_on_the_list_like_a_stop_does() -> None
     await boundary.callback(chat.press(token, on=anchor), None)
 
     screen = chat.messages[anchor]
-    assert screen.text.startswith("That action did not complete")
-    assert "<b>Sessions</b> · 1  🟢 1" in screen.text, "it landed on the list, not on a dead end"
+    assert screen.text.startswith("⚠️ <b>That action did not complete</b>\n")
+    assert "<b>Sessions</b> · 1\n\n🟢 <b>Active</b> · 1" in screen.text, (
+        "it landed on the list, not on a dead end"
+    )
     labels = [
         unpadded(button.text) for row in screen.reply_markup.inline_keyboard for button in row
     ]
@@ -1010,9 +1012,9 @@ async def test_a_stop_that_raises_lands_on_the_list_rather_than_a_dead_end() -> 
     await boundary.callback(chat.press(_button(chat.messages[anchor], "Stop and close")), None)
 
     screen = chat.messages[anchor]
-    assert screen.text.startswith("That action did not complete")
+    assert screen.text.startswith("⚠️ <b>That action did not complete</b>\n")
     assert "Open it again" not in screen.text
-    assert "<b>Sessions</b> · 1  🟢 1" in screen.text, (
+    assert "<b>Sessions</b> · 1\n\n🟢 <b>Active</b> · 1" in screen.text, (
         "it landed on the list, which still holds the session"
     )
     labels = [
@@ -1081,8 +1083,11 @@ async def test_stopping_an_inspected_session_takes_its_document_with_it(
     documents = [message for message in chat.content_messages if message.document is not None]
     assert len(documents) == 1, chat.transcript()
 
-    await boundary.callback(chat.press(_button(chat.messages[anchor], "Back")), None)
-    await boundary.callback(chat.press(_button(chat.messages[anchor], button)), None)
+    await _press(chat, boundary, anchor, "Back")
+    if button == "Force stop":
+        await _press(chat, boundary, anchor, "More")
+        assert documents[0].message_id in chat.messages, "More is still about this session"
+    await _press(chat, boundary, anchor, button)
     if confirm is not None:
         # The confirmation is about this session, so the document is still here.
         assert documents[0].message_id in chat.messages, "the confirmation has not left it yet"
@@ -1159,7 +1164,7 @@ async def test_a_confirmation_about_the_session_is_not_leaving_the_session() -> 
     await boundary.callback(chat.press(_button(chat.messages[anchor], "Back")), None)
     document = next(message for message in chat.content_messages if message.document is not None)
 
-    await boundary.callback(chat.press(_button(chat.messages[anchor], "Force stop")), None)
+    await _press(chat, boundary, anchor, "More", "Force stop")
 
     assert document.message_id in chat.messages, (
         "a dialog about the session is not a screen about something else"
@@ -1296,7 +1301,7 @@ async def test_a_command_takes_an_unanswered_question_with_it(command: str) -> N
     await boundary.start(chat.message_update("/start"), None)
     anchor = chat.content_messages[0].message_id
     await _open_a_search(chat, boundary, anchor)
-    assert chat.messages[anchor].text.startswith("Reply with a project name."), "it is open"
+    assert chat.messages[anchor].text.startswith("🔎 <b>Search projects</b>\n"), "it is open"
 
     await handlers[command](chat.message_update(command), None)
     assert _button(chat.messages[anchor], "Return to input")
@@ -1440,7 +1445,7 @@ async def test_navigating_the_live_view_leaves_the_notification_in_the_chat() ->
     chat = FakeChat()
     await boundary.sessions_command(chat.message_update("/sessions"), None)
     notification = await _notify(chat, boundary, _finished(record))
-    open_session = _button(chat.messages[notification], "Open session")
+    open_session = _button(chat.messages[notification], "Open #1")
 
     await boundary.text(chat.message_update("Projects"), None)
     await boundary.text(chat.message_update("Sessions"), None)
@@ -1469,15 +1474,15 @@ async def test_the_notification_button_opens_the_session_and_consumes_the_notifi
     chat = FakeChat()
     await boundary.sessions_command(chat.message_update("/sessions"), None)
     notification = await _notify(chat, boundary, _finished(record))
-    token = _button(chat.messages[notification], "Open session")
+    token = _button(chat.messages[notification], "Open #1")
 
     press = chat.press(token)
     await boundary.callback(press, None)
 
     assert press.callback_query.answers == [None], "the button was refused"
     anchor = boundary.view.anchor()
-    assert "<b>Demo · Claude</b> #1" in chat.messages[anchor].text
-    assert "✏️ Rename" in [
+    assert "<b>Demo</b> · Claude <b>#1</b>" in chat.messages[anchor].text
+    assert "⋯ More" in [
         unpadded(button.text)
         for row in chat.messages[anchor].reply_markup.inline_keyboard
         for button in row
@@ -1562,7 +1567,7 @@ async def test_the_menu_stays_at_the_bottom_as_one_session_keeps_reporting() -> 
         "one sentence, however many turns said it"
     )
     assert any(
-        unpadded(button.text) == "Open session"
+        unpadded(button.text) == "↗ Open #1"
         for row in notification.reply_markup.inline_keyboard
         for button in row
     ), "an amendment that drops the keyboard leaves nothing to press"
@@ -1597,7 +1602,7 @@ async def test_a_notification_button_still_resolves_after_a_re_composition(tmp_p
     chat = FakeChat()
     await before.sessions_command(chat.message_update("/sessions"), None)
     notification = await _notify(chat, before, _finished(record))
-    open_session = _button(chat.messages[notification], "Open session")
+    open_session = _button(chat.messages[notification], "Open #1")
     connection.close()
 
     reopened = open_ui_database(ui_database_path(database))
@@ -1614,7 +1619,7 @@ async def test_a_notification_button_still_resolves_after_a_re_composition(tmp_p
     assert press.callback_query.answers == [None], (
         "the restarted service refused a notification it had sent"
     )
-    assert "<b>Demo · Claude</b> #1" in chat.messages[after.view.anchor()].text
+    assert "<b>Demo</b> · Claude <b>#1</b>" in chat.messages[after.view.anchor()].text
     assert notification not in chat.messages, (
         "the restarted service resolved the button but did not consume the notification"
     )
@@ -1654,7 +1659,7 @@ async def test_a_notification_press_does_not_make_it_the_live_view(tmp_path) -> 
     assert boundary.view.anchor() is None
     notification = await _notify(chat, boundary, _finished(record))
 
-    press = chat.press(_button(chat.messages[notification], "Open session"))
+    press = chat.press(_button(chat.messages[notification], "Open #1"))
     await boundary.callback(press, None)
 
     assert press.callback_query.answers == [None], "the button was refused"
@@ -1662,7 +1667,7 @@ async def test_a_notification_press_does_not_make_it_the_live_view(tmp_path) -> 
     assert notification not in chat.messages, "the notification should have been consumed"
     # The detail was drawn into a message of its own rather than over the notification: had the
     # notification been adopted, discarding it afterwards would have deleted the live view too.
-    assert "<b>Demo · Claude</b> #1" in chat.messages[boundary.view.anchor()].text
+    assert "<b>Demo</b> · Claude <b>#1</b>" in chat.messages[boundary.view.anchor()].text
 
 
 @pytest.mark.asyncio
@@ -1855,7 +1860,7 @@ async def test_the_refusal_wording_is_unchanged_when_the_pane_has_gone() -> None
     await boundary.callback(chat.press(_button(chat.messages[anchor], "Copy attach")), None)
 
     assert chat.messages[anchor].text == (
-        "Copy Attach is unavailable: this session has no pane on this host any more."
+        "⚠️ <b>Nothing to attach to</b> · #1 Demo\nThis session has no pane on this host any more."
     )
 
 
@@ -1877,7 +1882,7 @@ async def test_a_session_ending_between_the_row_and_the_press_is_refused_in_word
     await boundary.callback(chat.press(_button(chat.messages[anchor], "Copy attach")), None)
 
     assert chat.messages[anchor].text == (
-        "Copy Attach is unavailable: this session has no pane on this host any more."
+        "⚠️ <b>Nothing to attach to</b> · #1 Demo\nThis session has no pane on this host any more."
     )
 
 
@@ -1922,11 +1927,7 @@ async def test_the_detail_screen_offers_both_answers_to_the_trust_question() -> 
     chat = FakeChat()
     anchor = await _open_detail(chat, boundary)
 
-    labels = [
-        unpadded(button.text)
-        for row in chat.messages[anchor].reply_markup.inline_keyboard
-        for button in row
-    ]
+    labels = list(named(chat.messages[anchor]))
 
     assert "Trust this project" in labels
     assert any("Don" in label and "trust" in label for label in labels)
@@ -1936,13 +1937,11 @@ async def test_the_detail_screen_offers_both_answers_to_the_trust_question() -> 
 async def test_the_trust_row_never_touches_the_stop_row() -> None:
     """The half of DEC-032 that the 2026-09-11 pairing did **not** supersede.
 
-    The owner asked for the two trust answers to share a row, and that clause of DEC-032 —
-    the one that gave each answer a row of its own so a pair would not read as a pair of
-    stops — is gone. What survives is the rule underneath it: on a surface with no separators,
-    a row *is* the grouping, and the actions that end a session must not sit in the same row
-    as the ones that answer a question about starting it. An UNTRUSTED pane is forceable, so
-    this screen draws both groups, and the two-wide trust pair is now the same shape as a
-    two-wide stop row — which is exactly why the rows themselves have to stay apart.
+    The two answers have a row each again, as the redesign draws them: a label past 22
+    characters takes a whole row. The rule underneath has held throughout: on a surface with
+    no separators, a row *is* the grouping, and the actions that end a session must not sit in
+    the same row as the ones that answer a question about starting it. An UNTRUSTED pane is
+    forceable, so the card offers both groups, the stops behind `⋯ More`.
 
     Asserted on row *indices*, not on flattened labels: every other trust assertion in this
     file flattens the keyboard and would pass just as happily on one merged row of four.
@@ -1955,19 +1954,22 @@ async def test_the_trust_row_never_touches_the_stop_row() -> None:
         [unpadded(button.text) for button in row]
         for row in chat.messages[anchor].reply_markup.inline_keyboard
     ]
-    trust_rows = [
-        index
-        for index, row in enumerate(rows)
-        if any(label == "Trust this project" or "trust" in label for label in row)
+    await _press(chat, boundary, anchor, "More")
+    behind = [
+        [unpadded(button.text) for button in row]
+        for row in chat.messages[anchor].reply_markup.inline_keyboard
     ]
-    stop_rows = [
-        index for index, row in enumerate(rows) if any("Force stop" in label for label in row)
+    trust_rows = [
+        index for index, row in enumerate(rows) if any("trust" in label.lower() for label in row)
     ]
 
-    assert len(trust_rows) == 1, rows
-    assert rows[trust_rows[0]] == ["Trust this project", "Don't trust — close it"], rows
-    assert len(stop_rows) == 1, rows
-    assert trust_rows[0] != stop_rows[0], rows
+    assert [rows[index] for index in trust_rows] == [
+        ["✅ Trust this project"],
+        ["🚫 Don't trust — close it"],
+    ], rows
+    assert not any("stop" in label.lower() for row in rows for label in row), rows
+    assert ["⛔ Force stop"] in behind, behind
+    assert not any("trust" in label.lower() for row in behind for label in row), behind
 
 
 @pytest.mark.asyncio
@@ -1998,11 +2000,7 @@ async def test_a_working_session_is_offered_no_trust_button_whatever_its_pane_sh
     chat = FakeChat()
     anchor = await _open_detail(chat, boundary)
 
-    labels = [
-        unpadded(button.text)
-        for row in chat.messages[anchor].reply_markup.inline_keyboard
-        for button in row
-    ]
+    labels = list(named(chat.messages[anchor]))
 
     assert "Trust this project" not in labels, (
         "a working session was offered a button that types into its pane, because the pane "
@@ -2080,7 +2078,7 @@ async def test_an_answer_the_pane_did_not_take_is_not_said_to_be_given(trusting:
     answer = boundary.sessions._trust_reply if trusting else boundary.sessions._decline_reply
     reply = await answer(session, token, 1)
 
-    assert reply["text"].startswith("Nothing was "), reply["text"]
+    assert reply["text"].startswith("⚠️ <b>Not answered</b> · #1 Demo\nNothing was "), reply["text"]
     assert "already" in reply["text"] and "too small to show it" in reply["text"]
 
 
@@ -2108,11 +2106,7 @@ async def test_a_session_the_lifecycle_has_not_caught_up_with_waits_for_it() -> 
     chat = FakeChat()
     anchor = await _open_detail(chat, boundary)
 
-    labels = [
-        unpadded(button.text)
-        for row in chat.messages[anchor].reply_markup.inline_keyboard
-        for button in row
-    ]
+    labels = list(named(chat.messages[anchor]))
 
     assert "Trust this project" not in labels
 
@@ -2131,11 +2125,7 @@ async def test_codex_is_offered_both_answers_now_that_it_declares_its_dialog() -
     chat = FakeChat()
     anchor = await _open_detail(chat, boundary)
 
-    labels = [
-        unpadded(button.text)
-        for row in chat.messages[anchor].reply_markup.inline_keyboard
-        for button in row
-    ]
+    labels = list(named(chat.messages[anchor]))
 
     assert "Trust this project" in labels
     assert [label for label in labels if "Don" in label and "trust" in label] == [
@@ -2157,11 +2147,7 @@ async def test_a_session_whose_agent_asks_nothing_is_only_offered_the_no() -> No
     chat = FakeChat()
     anchor = await _open_detail(chat, boundary)
 
-    labels = [
-        unpadded(button.text)
-        for row in chat.messages[anchor].reply_markup.inline_keyboard
-        for button in row
-    ]
+    labels = list(named(chat.messages[anchor]))
 
     assert "Trust this project" not in labels
     assert [label for label in labels if "Don" in label and "trust" in label] == [
@@ -2256,11 +2242,10 @@ async def test_every_curated_agent_carries_its_own_mark_on_the_sessions_buttons(
         for button in row
     ]
 
-    running = state_emoji(SessionState.RUNNING)
     for index, profile in enumerate(closed_profiles()):
         mark = glyph_of(profile.profile_id)
         assert mark, f"{profile.profile_id} declares no mark"
-        assert f"{running} {mark} #{index + 1} Demo" in labels, (
+        assert f"{mark} #{index + 1} Demo" in labels, (
             f"{profile.profile_id}'s button carries no mark of its own; keyboard: {labels}"
         )
 
@@ -2299,8 +2284,8 @@ class _OneStatePerRow(SessionUseCaseDouble):
         return None
 
 
-async def test_every_listed_state_draws_its_mark_on_the_button_including_untrusted() -> None:
-    """The mark is a property of the row, not of one state group.
+async def test_every_listed_state_has_its_button_and_its_mark_over_its_group() -> None:
+    """The button carries the agent's mark; the state's is on the heading its row stands under.
 
     The states come from `state_group` rather than a list written here, so a state added to
     the lifecycle after this is written is covered the day it can be listed -- `untrusted`
@@ -2329,9 +2314,13 @@ async def test_every_listed_state_draws_its_mark_on_the_button_including_untrust
     ]
 
     mark = glyph_of(ProfileId("codex"))
+    text = chat.messages[anchor].text
     for index, state in enumerate(listed):
-        expected = f"{state_emoji(state)} {mark} #{index + 1} Demo"
+        expected = f"{mark} #{index + 1} Demo"
         assert expected in labels, f"{state.value} drew {labels} without {expected!r}"
+        above = text[: text.index(f"<b>#{index + 1} Demo</b>")]
+        heading = above.split("\n\n")[-1]
+        assert heading.startswith(f"{state_emoji(state)} <b>"), f"{state.value}: {heading!r}"
 
 
 @pytest.mark.asyncio
@@ -3010,18 +2999,13 @@ def _limits_block_boundary(
     return boundary
 
 
-@pytest.mark.parametrize("value", list(RemoteControlDefault))
-async def test_the_limits_block_carries_the_claude_default_line_for_every_state(
-    value: RemoteControlDefault,
-) -> None:
-    """Parametrised over the enum rather than over a written-out list of three.
-
-    A hand-written list is a second table of the states, which is exactly what DEC-007 forbids:
-    a fourth member would leave it passing while the screen it describes had a hole in it.
-    """
+@pytest.mark.parametrize("records", [(), (_a_running_session(),)], ids=["empty", "one"])
+async def test_the_sessions_list_leaves_remote_control_to_its_settings_page(records) -> None:
+    """The host's reading and Claude's default left this list; neither is read to draw it."""
+    claude = _FakeClaudeDefault(RemoteControlDefault.ON)
     boundary = _limits_block_boundary(
-        _a_running_session(),
-        claude=_FakeClaudeDefault(value),
+        *records,
+        claude=claude,
         limits=_a_weekly_window,
         host=FakeHostRemoteControl(HostConnection.CONNECTED),
     )
@@ -3030,11 +3014,9 @@ async def test_the_limits_block_carries_the_claude_default_line_for_every_state(
     await boundary.sessions_command(chat.message_update("/sessions"), None)
 
     text = chat.content_messages[0].text
-    assert f"<code>{escape(remote_control_default_line(value))}</code>" in text, text
-    assert text.index(CODEX_HOST.title) < text.index(REMOTE_CONTROL_DEFAULT_TITLE), (
-        "the Claude line belongs under the Codex host reading, not above it"
-    )
-    assert text.index("<b>Limits</b>") < text.index(REMOTE_CONTROL_DEFAULT_TITLE)
+    assert "<b>Limits</b>" in text, text
+    assert REMOTE_CONTROL_DEFAULT_TITLE not in text and CODEX_HOST.title not in text, text
+    assert claude.reads == 0, "a read whose answer is not drawn"
 
 
 async def test_the_limits_block_redraws_on_the_floor_with_one_edit_a_pass() -> None:
@@ -3116,7 +3098,7 @@ async def _five_agents_at_their_widest() -> tuple[AgentLimits, ...]:
 
 
 async def test_the_limits_block_and_a_full_page_stay_inside_one_message() -> None:
-    """A page of eight two-line rows over five agents at their widest is a third of the budget."""
+    """A page of eight rows, and one line for the tightest of five agents at their widest."""
     boundary = _limits_block_boundary(
         *_many_sessions(8),
         claude=_FakeClaudeDefault(RemoteControlDefault.ON),
@@ -3128,85 +3110,10 @@ async def test_the_limits_block_and_a_full_page_stay_inside_one_message() -> Non
     await boundary.sessions_command(chat.message_update("/sessions"), None)
 
     text = chat.content_messages[0].text
-    # One `<code>` line per agent: the block no longer carries a source line or pace words.
-    assert text.count("↻ 23h ■</code>") == 5 and "<code>via " not in text, text
+    assert "<b>Limits</b> · tightest of 5\n" in text, text
+    assert text.count("↻ 23h ■</code>") == 1 and "<code>via " not in text, text
     units = len(text.encode("utf-16-le")) // 2
     assert units < MAX_TELEGRAM_TEXT_UNITS // 2, units
-
-
-async def test_the_limits_block_omits_the_claude_default_line_when_no_port_is_wired() -> None:
-    """An unwired capability draws nothing here, unlike on Settings where it says so.
-
-    The distinction is who asked. Settings is opened to be told what this machine can do, so a
-    declared absence is the answer (DEC-061). The sessions list is opened to reach a session,
-    and a permanent line about a provider this composition never wired would be noise on the
-    one screen that is the only way there -- which is why the Codex reading beside it vanishes
-    on the same condition rather than announcing itself.
-    """
-    boundary = _limits_block_boundary(
-        _a_running_session(),
-        claude=None,
-        limits=_a_weekly_window,
-        host=FakeHostRemoteControl(HostConnection.CONNECTED),
-    )
-    chat = FakeChat()
-
-    await boundary.sessions_command(chat.message_update("/sessions"), None)
-
-    text = chat.content_messages[0].text
-    assert REMOTE_CONTROL_DEFAULT_TITLE not in text, text
-    assert CODEX_HOST.title in text, "the row beside it is unaffected by this absence"
-
-
-async def test_the_limits_block_carries_the_claude_default_line_with_no_limits_and_no_host() -> (
-    None
-):
-    """The line does not depend on either neighbour having anything to say.
-
-    Both branches of the sessions reply are driven, because the empty one is where this matters
-    most: a stored default does not stop being a fact because nothing is running against it.
-    """
-    for records in ((), (_a_running_session(),)):
-        boundary = _limits_block_boundary(
-            *records,
-            claude=_FakeClaudeDefault(RemoteControlDefault.ON),
-            limits=None,
-            host=None,
-        )
-        chat = FakeChat()
-
-        await boundary.sessions_command(chat.message_update("/sessions"), None)
-
-        text = chat.content_messages[0].text
-        expected = escape(remote_control_default_line(RemoteControlDefault.ON))
-        assert f"<code>{expected}</code>" in text, text
-        assert "<b>Limits</b>" not in text
-        assert CODEX_HOST.title not in text
-
-
-async def test_a_limits_block_whose_claude_default_read_raises_still_lists_the_sessions() -> None:
-    """The block's error contract, which is `_host_remote_block`'s made for the same screen.
-
-    A port that broke its own no-raise contract -- a composition wiring something else, a read
-    cancelled under a redraw -- must cost the owner one line and not the list, because this
-    list is the only way to reach a session at all.
-    """
-    claude = _FakeClaudeDefault(fail_with=RuntimeError("the settings file moved"))
-    boundary = _limits_block_boundary(
-        _a_running_session(),
-        claude=claude,
-        limits=_a_weekly_window,
-        host=FakeHostRemoteControl(HostConnection.CONNECTED),
-    )
-    chat = FakeChat()
-
-    await boundary.sessions_command(chat.message_update("/sessions"), None)
-
-    text = chat.content_messages[0].text
-    assert claude.reads == 1, "the block asked once and swallowed what came back"
-    assert REMOTE_CONTROL_DEFAULT_TITLE not in text, text
-    assert "Demo" in text, "the session rows survived a boundary that would not answer"
-    assert "<b>Limits</b>" in text
 
 
 # --- the Send message flow, end to end (DEC-099) ----------------------------------------------
@@ -3306,7 +3213,7 @@ async def test_relay_queue_then_finished_sends(tmp_path) -> None:
 
         assert terminal.prompts == [(record.session_id, "Run the suite")] * 2
         assert relay.pending(record.session_id) is None
-        assert "Sent queued message" in chat.content_messages[-1].text
+        assert "<b>Queued message sent</b>" in chat.content_messages[-1].text
         assert "Relay" in chat.content_messages[-1].text
     finally:
         connection.close()
@@ -3397,7 +3304,7 @@ async def test_refused_menu_move_leaves_one_keyboard_and_stale_press_keeps_setti
     moved = await boundary.view.move_to_bottom(chat.bot)
     press = chat.press(token, on=old.message_id)
     await boundary.callback(press, None)
-    assert press.callback_query.answers == ["That screen has moved on."]
+    assert press.callback_query.answers == ["That button was out of date."]
     assert old.reply_markup is None
     assert [m.message_id for m in chat.content_messages if m.reply_markup] == [moved]
     assert chat.messages[moved].text == settings
@@ -3556,7 +3463,7 @@ async def test_hook_answer_uses_current_session_card_once_and_reads_binding(answ
         )
         await boundary.callback(chat.press(token), None)
         assert not sessions.answered
-        assert "no longer available" in board.text
+        assert "<b>That session has ended.</b>" in board.text
         return
     await boundary.callback(chat.press(token), None)
     assert "thread binding is unverified" in board.text
@@ -3591,6 +3498,7 @@ async def test_selected_session_replaces_on_one_press_and_says_where():
     launcher.fresh_successor = AsyncMock(side_effect=ValueError("stopped for the test"))
     chat = FakeChat()
     anchor = await _open_detail(chat, boundary)
+    await _press(chat, boundary, anchor, "More")
     token = _button(chat.messages[anchor], "Fresh session")
     await boundary.callback(chat.press(token), None)
     text = chat.messages[anchor].text
@@ -3615,12 +3523,12 @@ async def test_fresh_waits_for_the_pending_input_of_the_original():
     launcher.fresh_successor = AsyncMock()
     chat = FakeChat()
     anchor = await _open_detail(chat, boundary)
-    await boundary.callback(chat.press(_button(chat.messages[anchor], "Rename")), None)
+    await _press(chat, boundary, anchor, "More", "Rename")
     await boundary.text(chat.message_update("Sessions"), None)
     await boundary.callback(
         chat.press(_button(chat.messages[anchor], "Demo · Claude · regular · #1")), None
     )
-    await boundary.callback(chat.press(_button(chat.messages[anchor], "Fresh session")), None)
+    await _press(chat, boundary, anchor, "More", "Fresh session")
     assert "pending input for the original" in chat.messages[anchor].text
     launcher.fresh_successor.assert_not_awaited()
 
@@ -3640,7 +3548,7 @@ async def test_fresh_on_a_session_whose_folder_is_gone_names_it_and_opens_the_pr
     launcher.fresh_successor = AsyncMock(side_effect=ValueError("stopped for the test"))
     chat = FakeChat()
     anchor = await _open_detail(chat, boundary)
-    await boundary.callback(chat.press(_button(chat.messages[anchor], "Fresh session")), None)
+    await _press(chat, boundary, anchor, "More", "Fresh session")
     text = chat.messages[anchor].text
     assert f"Its folder {gone} is gone, so it opens in the project folder." in text
     assert f"session in {project} with" in text
@@ -3689,22 +3597,24 @@ async def test_fresh_reopens_the_confirmed_pair_after_interruption(tmp_path, int
         ]
         chat = FakeChat()
         anchor = await _open_detail(chat, bot)
-        # One press acts (DEC-169): the card's own button is the press that replaces.
+        # One press acts (DEC-169): the button behind More is the press that replaces.
+        await _press(chat, bot, anchor, "More")
         confirm = _button(chat.messages[anchor], "Fresh session")
         real_edit = chat.bot.edit_message_text
-        drawn = []
+        drawn, lost = [], []
 
         async def edit(**kwargs):
             drawn.append(kwargs["text"])
             if (
                 interruption == "delivery"
-                and kwargs["text"].startswith("Opening a fresh")
+                and "<b>Fresh session</b> · " in kwargs["text"]
                 and "#3" in kwargs["text"]
-                and "closed.\n" not in kwargs["text"]
+                and "<b>Original closed</b>" not in kwargs["text"]
                 and "Fresh could not finish" not in kwargs["text"]
             ):
                 raise RuntimeError("fixture delivery failure")
-            if interruption == "final-delivery" and "\nOriginal " in kwargs["text"]:
+            if interruption == "final-delivery" and "<b>Original closed</b>" in kwargs["text"]:
+                lost.append(kwargs["text"])
                 raise RuntimeError("acknowledgement lost")
             return await real_edit(**kwargs)
 
@@ -3728,6 +3638,7 @@ async def test_fresh_reopens_the_confirmed_pair_after_interruption(tmp_path, int
         await bot.callback(chat.press(confirm), None)
         rows = await service.list_sessions()
         assert len(rows) == 3
+        assert bool(lost) is (interruption == "final-delivery")
         if interruption in {"final-delivery", "console-finished"}:
             assert (
                 next(r for r in rows if r.session_id == source.session_id).state

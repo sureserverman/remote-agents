@@ -10,6 +10,7 @@ from __future__ import annotations
 from backends import backend_for
 from fake_telegram import FakeChat
 
+from remote_agents.adapters.telegram.labels import unmarked
 from remote_agents.adapters.telegram.presenters import unpadded
 from remote_agents.adapters.telegram.service import build_private_bot
 from remote_agents.application.profiles import ProfileAvailability
@@ -36,11 +37,11 @@ async def _agent_buttons(names: dict[str, str]) -> list[str]:
             button.callback_data
             for row in chat.messages[anchor].reply_markup.inline_keyboard
             for button in row
-            if unpadded(button.text) == label
+            if unmarked(unpadded(button.text)) == label
         )
         await boundary.callback(chat.press(token), None)
     return [
-        unpadded(button.text)
+        unmarked(unpadded(button.text))
         for row in chat.messages[anchor].reply_markup.inline_keyboard
         for button in row
     ]

@@ -216,7 +216,7 @@ async def test_a_steered_message_is_said_once_and_waits_nowhere(tmp_path, surfac
     reply, buttons = await host.says(TEXT)
 
     assert host.route.steered == [TEXT]
-    assert reply.startswith("Sent into the running turn")
+    assert reply.startswith("✅ Sent · #1 Demo\nSent into the running turn")
     # An agent may drop it without a word (docs/acceptance-steer.md), so the owner is told now.
     assert "interrupted before" in reply and "lost" in reply
     assert not any("queued" in label for label in buttons)
@@ -232,7 +232,7 @@ async def test_an_unconfirmed_one_may_have_arrived_and_is_not_offered_again(
 
     reply, buttons = await host.says(TEXT)
 
-    assert "not confirmed" in reply and "may have arrived" in reply
+    assert "Not confirmed" in reply and "may have arrived" in reply
     assert not any("queued" in label or "again" in label.lower() for label in buttons)
     assert host.route.steered == [TEXT]
     shown = await page(host)
@@ -243,7 +243,7 @@ async def test_an_unconfirmed_one_may_have_arrived_and_is_not_offered_again(
 async def test_the_owner_is_told_that_the_message_that_waited_is_gone(tmp_path, steered) -> None:
     host = _Host(tmp_path, _Route(PromptReason.BUSY, steered))
     held, _buttons = await host.says("/compact")
-    assert held.startswith("Queued")
+    assert held.startswith("⏳ Queued · #1 Demo\n")
 
     reply, _buttons = await host.says(TEXT)
 
@@ -254,10 +254,10 @@ async def test_the_owner_is_told_that_the_message_that_waited_is_gone(tmp_path, 
 @pytest.mark.parametrize(
     ("refusal", "steered", "text", "why"),
     [
-        (PromptReason.BUSY, None, TEXT, "the agent is working"),
-        (PromptReason.DIALOG, _SENT, TEXT, "the agent is asking a question"),
-        (PromptReason.BUSY, _refused(PromptReason.DIALOG), TEXT, "the agent is asking a question"),
-        (PromptReason.BUSY, _SENT, "/compact", "the agent is working"),
+        (PromptReason.BUSY, None, TEXT, "The agent is working"),
+        (PromptReason.DIALOG, _SENT, TEXT, "The agent is asking a question"),
+        (PromptReason.BUSY, _refused(PromptReason.DIALOG), TEXT, "The agent is asking a question"),
+        (PromptReason.BUSY, _SENT, "/compact", "The agent is working"),
     ],
     ids=["no way in", "a question", "a question that just opened", "a command"],
 )
@@ -268,7 +268,7 @@ async def test_what_cannot_go_into_the_turn_is_held_and_says_why(
 
     reply, buttons = await host.says(text)
 
-    assert reply.startswith(f"Queued — {why}.")
+    assert reply.startswith(f"⏳ Queued · #1 Demo\n{why}. It will be sent")
     assert any(label.endswith("Cancel queued message") for label in buttons)
     assert text in await _telegram(host)
 

@@ -208,7 +208,7 @@ async def test_a_host_that_wired_neither_row_is_told_rather_than_left_pressing()
     await boundary.settings_command(chat.message_update("/settings"), None)
 
     screen = chat.content_messages[0]
-    assert "Remote Control is unavailable." in screen.text
+    assert "<b>Remote Control</b>\nunavailable on this machine" in screen.text
     assert not any(
         label.startswith((REMOTE_CONTROL_DEFAULT_TITLE, CODEX_HOST.title))
         for label in _labels(screen)
@@ -285,7 +285,7 @@ async def test_the_owner_switches_auto_rollover_on_and_back_off_through_the_chat
     tmp_path,
 ) -> None:
     """Through the real config writer: the press lands in `config.toml`, not in a fake."""
-    from remote_agents.application.rollover_setting import ROLLOVER_LABELS, ROLLOVER_TITLE
+    from remote_agents.application.rollover_setting import ROLLOVER_LABELS, ROLLOVER_ROW
     from remote_agents.composition.limits_source import ConfigRolloverSetting
     from remote_agents.config import read_auto_rollover
 
@@ -298,14 +298,14 @@ async def test_the_owner_switches_auto_rollover_on_and_back_off_through_the_chat
     await boundary.settings_command(chat.message_update("/settings"), None)
     await boundary.callback(chat.press(_button(chat.content_messages[0], "Recovery")), None)
     anchor = chat.content_messages[0].message_id
-    assert f"{ROLLOVER_TITLE}: {ROLLOVER_LABELS[False]}" in _labels(chat.messages[anchor])
+    assert f"{ROLLOVER_ROW}: {ROLLOVER_LABELS[False]}" in _labels(chat.messages[anchor])
 
-    await boundary.callback(chat.press(_row(chat.messages[anchor], ROLLOVER_TITLE)), None)
+    await boundary.callback(chat.press(_row(chat.messages[anchor], ROLLOVER_ROW)), None)
     assert read_auto_rollover(config) is True
     assert "[rollover]" in config.read_text(encoding="utf-8")
-    assert f"{ROLLOVER_TITLE}: {ROLLOVER_LABELS[True]}" in _labels(chat.messages[anchor])
+    assert f"{ROLLOVER_ROW}: {ROLLOVER_LABELS[True]}" in _labels(chat.messages[anchor])
 
-    await boundary.callback(chat.press(_row(chat.messages[anchor], ROLLOVER_TITLE)), None)
+    await boundary.callback(chat.press(_row(chat.messages[anchor], ROLLOVER_ROW)), None)
     assert read_auto_rollover(config) is False
     assert len(chat.content_messages) == 1, chat.transcript()
 
@@ -393,7 +393,7 @@ async def test_two_settings_survive_recomposition_and_a_bound_button_still_works
         await bot.text(chat.message_update("Settings"), None)
         await bot.callback(chat.press(_button(anchor, "Usage limits")), None)
         await bot.callback(chat.press(_row(anchor, EARLY_RESET_TITLE)), None)
-        await bot.callback(chat.press(_button(anchor, "Back to Settings")), None)
+        await bot.callback(chat.press(_button(anchor, "Settings")), None)
         await bot.callback(chat.press(_button(anchor, "Recovery")), None)
         token = _row(anchor, RESUME_TITLE)
     first.close()

@@ -306,10 +306,14 @@ def test_no_other_grok_notification_is_told(tmp_path: Path, kind: str | None) ->
 @pytest.mark.parametrize(
     ("asks", "waits", "words"),
     (
-        ((ASK,), WAITING, ("Permission request: Command", "cp /etc/hostname made.txt")),
-        ((editing(ADDED), EDIT_ASK), WAITING, ("Permission request: File edit", "New file")),
-        ((GRANT_ASK,), WAITING, ("Permission request: Wider permissions", "until this turn ends")),
-        ((QUESTION_ASK,), WAITING_FOR_WORDS, ("Question", "1 of 2", "Which colour?")),
+        ((ASK,), WAITING, ("Permission request", "Command", "cp /etc/hostname made.txt")),
+        ((editing(ADDED), EDIT_ASK), WAITING, ("Permission request", "File edit", "New file")),
+        (
+            (GRANT_ASK,),
+            WAITING,
+            ("Permission request", "Wider permissions", "until this turn ends"),
+        ),
+        ((QUESTION_ASK,), WAITING_FOR_WORDS, ("Waiting for an answer", "1 of 2", "Which colour?")),
     ),
     ids=("command", "file edit", "permissions", "question"),
 )
@@ -324,11 +328,11 @@ async def test_the_notice_of_a_waiting_codex_session_names_the_kind(
 
         assert all(word in phone.text for word in words), phone.text
         assert "guess" not in phone.text, "it was read, not guessed"
-        assert ("Allow" in phone.buttons) is (waits is WAITING)
+        assert ("✅ Allow once" in phone.buttons) is (waits is WAITING)
 
         daemon.thread = {"type": "idle"}
         await phone.later()
-        assert "no longer waiting" in phone.text and "Allow" not in phone.buttons
+        assert "no longer waiting" in phone.text and "✅ Allow once" not in phone.buttons
 
 
 async def test_a_kind_codex_asks_that_is_not_understood_is_left_to_the_pane() -> None:

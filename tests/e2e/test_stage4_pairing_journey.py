@@ -359,7 +359,7 @@ async def test_one_status_confirm_redeem_and_revoke_journey_through_both_surface
         )
         await bot.callback(chat.press(stop), None)
         assert "disable" not in adapter.calls
-        assert "changed since this screen was drawn" in _plain(chat.messages[anchor].text)
+        assert "That button was out of date." in _plain(chat.messages[anchor].text)
         adapter.mutate(_reading(route=RemoteRouteState.CONFIGURED))
         await app.screen.refresh_contents()
         await pilot.pause()

@@ -113,11 +113,11 @@ async def test_opening_a_step_draws_it_in_the_live_view_and_sends_nothing(action
     keyboards = [m for m in chat.bot_messages if isinstance(m.reply_markup, ReplyKeyboardMarkup)]
     assert len(keyboards) == 1
     text = chat.messages[anchor].text
-    assert text.startswith("Reply with ") and "Cancel" in text, text
-    assert ("=Limits" in text) is (
-        action not in {"session.form.type", "session.queue.replace", "settings.model.edit"}
-    )
-    assert "Cancel" in _labels(chat.messages[anchor])
+    title, _, sentence = text.partition("\n")
+    assert "<b>" in title and sentence.startswith("Send "), text
+    # The words still work; the prompt no longer spends a line on them.
+    assert "Cancel" not in text and "=Limits" not in text, text
+    assert "✕ Cancel" in _labels(chat.messages[anchor])
 
 
 @pytest.mark.parametrize("quote", ["nothing", "the live view"])
@@ -158,9 +158,9 @@ async def test_a_wrong_answer_redraws_the_step_with_the_reason() -> None:
         await bot.text(chat.message_update("x" * 41), None)
 
         text = chat.messages[anchor].text
-        assert text.startswith("Use a visible name of up to 40 characters."), text
-        assert "Reply with a name for this session." in text
-        assert "Cancel" in _labels(chat.messages[anchor])
+        assert text.startswith("⚠️ <b>Use a visible name of up to 40 characters.</b>"), text
+        assert "\n\n✏️ <b>Rename</b>" in text
+        assert "✕ Cancel" in _labels(chat.messages[anchor])
         assert [m.message_id for m in chat.content_messages] == [anchor], chat.transcript()
         assert chat.owner_messages == []
     await bot.text(chat.message_update("short"), None)
@@ -177,7 +177,7 @@ async def test_a_reason_is_text_not_markup() -> None:
 
     await bot._ask_again(chat.bot, entry, chat.owner_sends("a<b"), "Not <b> here & now")
 
-    assert chat.messages[anchor].text.startswith("Not &lt;b&gt; here &amp; now")
+    assert chat.messages[anchor].text.startswith("⚠️ <b>Not &lt;b&gt; here &amp; now</b>")
 
 
 async def test_a_redraw_telegram_refuses_leaves_the_answer_and_the_step() -> None:
@@ -200,9 +200,9 @@ async def test_the_cancel_button_closes_the_step_and_draws_the_screen_it_came_fr
     bot, launcher = _bot()
     anchor = await _open(chat, bot)
 
-    await bot.callback(chat.press(_labels(chat.messages[anchor])["Cancel"]), None)
+    await bot.callback(chat.press(_labels(chat.messages[anchor])["✕ Cancel"]), None)
 
-    assert any(label.endswith("Rename") for label in _labels(chat.messages[anchor]))
+    assert any(label.endswith("More") for label in _labels(chat.messages[anchor]))
     await bot.text(chat.message_update("too late"), None)
     assert launcher.renames == [], "no step is open"
 
@@ -246,12 +246,15 @@ async def test_returning_to_a_suspended_step_draws_its_instruction_again() -> No
     await bot.text(chat.message_update("Limits"), None)
     await bot.text(chat.message_update("not an answer"), None)
     assert launcher.renames == []
+    rows = bot._message("A screen", back="token", back_label="‹ Sessions").keyboard
+    assert [unpadded(key.text) for key in rows[-2]] == ["↩️ Return to input", "✕ Cancel input"]
+    assert [unpadded(key.text) for key in rows[-1]] == ["‹ Sessions"], "Back is alone and last"
 
-    await bot.callback(chat.press(_labels(chat.messages[anchor])["Return to input"]), None)
+    await bot.callback(chat.press(_labels(chat.messages[anchor])["↩️ Return to input"]), None)
 
     drawn = _labels(chat.messages[anchor])
-    assert "Cancel" in drawn and "Return to input" not in drawn
-    assert chat.messages[anchor].text.startswith("Reply with a name for this session.")
+    assert "✕ Cancel" in drawn and "↩️ Return to input" not in drawn
+    assert chat.messages[anchor].text.startswith("✏️ <b>Rename</b>")
     assert _only_the_keyboard_and_screens(chat)
     await bot.text(chat.message_update("=Limits"), None)
     assert launcher.renames == ["Limits"]
@@ -272,8 +275,8 @@ async def test_a_return_telegram_refuses_can_be_pressed_again() -> None:
     assert bot.anchors.entry(OWNER, CHAT).suspended
     chat.bot.edit_error = None
     await bot._recover_entry(query, "entry.resume", _entry_identity(entry))
-    assert chat.messages[anchor].text.startswith("Reply with a name for this session.")
-    assert "Return to input" not in _labels(chat.messages[anchor])
+    assert chat.messages[anchor].text.startswith("✏️ <b>Rename</b>")
+    assert "↩️ Return to input" not in _labels(chat.messages[anchor])
 
 
 class TestAStepSavedBy0880:
@@ -318,7 +321,7 @@ class TestAStepSavedBy0880:
 
         assert BOX not in chat.messages
         assert bot.anchors.entry(OWNER, CHAT).input_message_id == 0
-        await bot.callback(chat.press(_labels(chat.messages[bot.view.anchor()])["Cancel"]), None)
+        await bot.callback(chat.press(_labels(chat.messages[bot.view.anchor()])["✕ Cancel"]), None)
         assert bot.anchors.entry(OWNER, CHAT) is None
 
     async def test_a_suspended_one_is_still_returned_to(self) -> None:
@@ -327,7 +330,7 @@ class TestAStepSavedBy0880:
         await bot.sessions_command(chat.message_update("/sessions"), None)
         anchor = bot.view.anchor()
 
-        await bot.callback(chat.press(_labels(chat.messages[anchor])["Return to input"]), None)
+        await bot.callback(chat.press(_labels(chat.messages[anchor])["↩️ Return to input"]), None)
         await bot.text(chat.message_update("release review"), None)
 
         assert launcher.renames == ["release review"]

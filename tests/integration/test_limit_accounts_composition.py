@@ -451,7 +451,7 @@ async def test_an_old_opencode_button_about_ollama_cloud_changes_nothing_and_say
 
     reply = await boundary.settings.reply_for("settings.opencode_limits.set", value, token, 1)
 
-    assert reply["text"].startswith(said), reply["text"]
+    assert reply["text"].split("\n")[1].startswith(said), reply["text"]
     assert "Ollama Cloud limits" in reply["text"]
     assert moved.config.read_text() == before
 

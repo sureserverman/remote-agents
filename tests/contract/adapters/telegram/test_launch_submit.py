@@ -92,12 +92,18 @@ async def test_new_session_shows_every_agent_with_permissions_and_schedule_below
         for button in row
     ]
     assert labels[:4] == [profile_names()[name] for name in names]
-    assert labels[4:] == [
-        "Claude launch permissions: Ask me",
-        "Codex launch permissions: Ask me",
-        "⏰ Schedule",
-        "Back",
-    ]
+    assert labels[4:] == ["🛡️ Permissions", "⏰ Schedule", "‹ Demo"]
+
+    new_session = chat.messages[anchor].text
+    assert "<code>Claude  Ask me</code>\n<code>Codex   Ask me</code>" in new_session
+    await boundary.callback(chat.press(_button(chat.messages[anchor], "🛡️ Permissions")), None)
+    assert [
+        unpadded(button.text)
+        for row in chat.messages[anchor].reply_markup.inline_keyboard
+        for button in row
+    ] == ["Claude: Ask me", "Codex: Ask me", "‹ New session"]
+    back = chat.messages[anchor].reply_markup.inline_keyboard[-1][0]
+    await boundary.callback(chat.press(back.callback_data), None)
 
     await boundary.callback(chat.press(_button(chat.messages[anchor], labels[3])), None)
     assert [str(command.profile_id) for command in launcher.commands] == ["opencode"]

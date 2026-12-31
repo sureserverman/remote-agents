@@ -7,15 +7,18 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from bot_goldens import keys
 from telegram.error import RetryAfter, TimedOut
 
 from remote_agents.adapters.telegram.ask_notice import (
+    ANSWER_ON_THE_PAGE,
     IN_THE_PANE,
     NO_LONGER_WAITING,
     NOT_ANSWERED,
     request_markup,
 )
 from remote_agents.adapters.telegram.callbacks import CallbackStateStore
+from remote_agents.adapters.telegram.labels import unmarked
 from remote_agents.adapters.telegram.notifications import ActivityNotifier
 from remote_agents.adapters.telegram.presenters import MAX_TELEGRAM_TEXT_UNITS
 from remote_agents.application.ask_answers import AskOutcome, AskReading
@@ -164,11 +167,13 @@ class _Chat:
         (message,) = self.view.shown.values()
         rows = message["reply_markup"].inline_keyboard if message.get("reply_markup") else ()
         return {
-            button.text.strip(" \u2800"): button.callback_data for row in rows for button in row
+            unmarked(button.text.strip(" \u2800")): button.callback_data
+            for row in rows
+            for button in row
         }
 
     def answers(self) -> list[str]:
-        return [label for label in self.buttons if label in ("Allow", "Deny")]
+        return [label for label in self.buttons if label in ("Allow once", "Deny")]
 
     async def press(self, label: str) -> str | None:
         return await self.press_token(self.buttons[label])
@@ -190,14 +195,18 @@ async def _asked(outcome: AskOutcome = AskOutcome.ANSWERED) -> _Chat:
 async def test_the_notice_shows_the_whole_request_with_allow_and_deny() -> None:
     chat = await _asked()
 
-    assert "<b>Permission request: shell</b>\n<pre>in /work\nrm -rf build</pre>" in chat.text
-    assert chat.answers() == ["Allow", "Deny"]
+    assert chat.text.startswith("🛡️ <b>Permission request</b> · ")
+    assert "\ndemo · shell\n<pre>in /work\nrm -rf build</pre>" in chat.text
+    (message,) = chat.view.shown.values()
+    drawn = keys(message["reply_markup"].inline_keyboard)
+    assert drawn == ["✅ Allow once {success} | 🚫 Deny", "↗ Open session"]
+    assert chat.answers() == ["Allow once", "Deny"]
     assert len(chat.buttons) == 3, "and the button that opens the session"
     assert chat.view.sent == 1
 
 
 @pytest.mark.parametrize(
-    ("label", "answer"), (("Allow", PermissionAnswer.ONCE), ("Deny", PermissionAnswer.REJECT))
+    ("label", "answer"), (("Allow once", PermissionAnswer.ONCE), ("Deny", PermissionAnswer.REJECT))
 )
 async def test_a_press_answers_the_ask_it_was_drawn_for_and_says_so(label, answer) -> None:
     chat = await _asked()
@@ -205,14 +214,14 @@ async def test_a_press_answers_the_ask_it_was_drawn_for_and_says_so(label, answe
     assert await chat.press(label) is None
 
     assert chat.asks.answers == [(ASK, answer)]
-    assert f"Answered: {label}." in chat.text
+    assert f"✅ Answered: {label}" in chat.text
     assert chat.answers() == []
     assert len(chat.buttons) == 1, "the session can still be opened"
 
 
 async def test_a_second_press_is_dropped_whichever_button_it_is() -> None:
     chat = await _asked()
-    allow, deny = chat.buttons["Allow"], chat.buttons["Deny"]
+    allow, deny = chat.buttons["Allow once"], chat.buttons["Deny"]
     await chat.press_token(allow)
 
     assert await chat.press_token(allow) == ""
@@ -223,19 +232,19 @@ async def test_a_second_press_is_dropped_whichever_button_it_is() -> None:
 async def test_a_look_during_the_answer_does_not_say_the_pane_answered() -> None:
     chat = await _asked()
     chat.asks.gate = asyncio.Event()
-    pressing = asyncio.create_task(chat.press("Allow"))
+    pressing = asyncio.create_task(chat.press("Allow once"))
     await asyncio.sleep(0)
     await chat.look()
     assert IN_THE_PANE not in chat.text
 
     chat.asks.gate.set()
     await pressing
-    assert "Answered: Allow." in chat.text and IN_THE_PANE not in chat.text
+    assert "✅ Answered: Allow once" in chat.text and IN_THE_PANE not in chat.text
 
 
 async def test_an_ask_answered_in_its_pane_loses_its_buttons_and_says_so() -> None:
     chat = await _asked()
-    old = chat.buttons["Allow"]
+    old = chat.buttons["Allow once"]
     await chat.look(NOTHING)
 
     assert IN_THE_PANE in chat.text
@@ -250,7 +259,7 @@ async def test_an_ask_only_out_of_sight_gets_its_buttons_back() -> None:
     await chat.look(AskReading(ASK))
 
     assert IN_THE_PANE not in chat.text
-    assert chat.answers() == ["Allow", "Deny"]
+    assert chat.answers() == ["Allow once", "Deny"]
 
 
 @pytest.mark.parametrize(
@@ -268,10 +277,10 @@ async def test_an_unreadable_moment_changes_nothing(found) -> None:
 
 async def test_a_newer_ask_is_shown_at_once_and_the_old_button_answers_neither() -> None:
     chat = await _asked()
-    old = chat.buttons["Allow"]
+    old = chat.buttons["Allow once"]
     await chat.look(AskReading(NEXT))
 
-    assert chat.answers() == ["Allow", "Deny"]
+    assert chat.answers() == ["Allow once", "Deny"]
     assert await chat.press_token(old) == NO_LONGER_WAITING
     assert chat.asks.answers == []
     await chat.press("Deny")
@@ -292,7 +301,7 @@ async def test_a_newer_ask_reaches_the_phone_once(words, looked_first) -> None:
     await chat.look()
 
     assert chat.view.sent == 2
-    assert chat.answers() == ["Allow", "Deny"]
+    assert chat.answers() == ["Allow once", "Deny"]
 
 
 async def test_an_ask_answered_before_its_report_got_here_is_no_news() -> None:
@@ -300,11 +309,11 @@ async def test_an_ask_answered_before_its_report_got_here_is_no_news() -> None:
     await chat.report(detail="a")
     reported = chat.now + timedelta(seconds=10)
     await chat.look(AskReading(NEXT))
-    await chat.press("Allow")
+    await chat.press("Allow once")
     await chat.notifier.deliver([_reported(ActivityKind.NEEDS_ANSWER, "b", reported)])
 
     assert chat.view.sent == 1
-    assert "Answered: Allow." in chat.text
+    assert "✅ Answered: Allow once" in chat.text
 
     chat.asks.reading = UNREADABLE
     await chat.report(detail="c")
@@ -318,7 +327,7 @@ async def test_a_question_not_answered_from_here_is_news_after_one_that_was(endi
     same. It must ring, and must not stand above the settled ask as if that were its text."""
     chat = await _asked()
     if ending == "from the phone":
-        await chat.press("Allow")
+        await chat.press("Allow once")
     chat.asks.reading = NOTHING
     chat.now += timedelta(seconds=20)
     reported = chat.now
@@ -350,7 +359,7 @@ async def test_a_question_that_cannot_be_read_does_not_carry_the_last_ones_words
 
 async def test_a_settled_ask_the_agent_still_waits_on_stays_settled() -> None:
     chat = await _asked(AskOutcome.NOT_SENT)
-    await chat.press("Allow")
+    await chat.press("Allow once")
     said = chat.text
     await chat.report(detail="the same one, seen in the title")
     await chat.look()
@@ -364,7 +373,7 @@ async def test_a_question_reported_before_the_press_on_another_is_still_news() -
     chat.now += timedelta(seconds=20)
     reported = chat.now
     chat.now += timedelta(seconds=5)
-    await chat.press("Allow")
+    await chat.press("Allow once")
     await chat.notifier.deliver([_reported(ActivityKind.NEEDS_ANSWER, "Which colour?", reported)])
 
     assert chat.view.sent == 2
@@ -390,17 +399,17 @@ async def test_a_question_that_comes_while_a_press_is_on_its_way_is_not_shown_as
     chat = await _asked()
     chat.now += timedelta(minutes=20)
     chat.asks.gate = asyncio.Event()
-    press = asyncio.create_task(chat.press("Allow"))
+    press = asyncio.create_task(chat.press("Allow once"))
     await asyncio.sleep(0.01)
     chat.asks.reading = found
     await chat.report(detail="Which colour?")
     assert chat.view.sent == 2 and "rm -rf build" not in chat.text
     chat.asks.gate.set()
     await press
-    assert "Answered: Allow." not in chat.text
+    assert "✅ Answered: Allow once" not in chat.text
 
     await chat.look(AskReading(NEXT), seconds=5)
-    assert chat.answers() == ["Allow", "Deny"], "an old ask's slow looks are not the new one's"
+    assert chat.answers() == ["Allow once", "Deny"], "an old ask's slow looks are not the new one's"
 
 
 async def test_the_late_report_of_an_ask_being_answered_keeps_it() -> None:
@@ -410,14 +419,14 @@ async def test_the_late_report_of_an_ask_being_answered_keeps_it() -> None:
     reported = chat.now
     await chat.look(AskReading(ASK))
     chat.asks.gate = asyncio.Event()
-    press = asyncio.create_task(chat.press("Allow"))
+    press = asyncio.create_task(chat.press("Allow once"))
     await asyncio.sleep(0.01)
     await chat.notifier.deliver([_reported(ActivityKind.NEEDS_ANSWER, "rm", reported)])
     chat.asks.gate.set()
     await press
     await chat.look()
 
-    assert "rm -rf build" in chat.text and "Answered: Allow." in chat.text
+    assert "rm -rf build" in chat.text and "✅ Answered: Allow once" in chat.text
 
 
 async def test_a_request_that_does_not_say_what_it_is_has_no_buttons() -> None:
@@ -436,7 +445,7 @@ async def test_a_slow_look_does_not_undo_a_later_one() -> None:
     await chat.look(AskReading(NEXT))
     held.set()
     await slow
-    await chat.press("Allow")
+    await chat.press("Allow once")
 
     assert chat.asks.answers == [(NEXT, PermissionAnswer.ONCE)]
 
@@ -466,13 +475,13 @@ async def test_an_answer_settled_during_a_redraw_is_still_drawn() -> None:
     await drawing
     await chat.look()
 
-    assert "Answered: Deny." in chat.text and chat.answers() == []
+    assert "✅ Answered: Deny" in chat.text and chat.answers() == []
 
 
 async def test_an_answer_that_fails_is_said_to_be_unconfirmed() -> None:
     chat = await _asked()
     chat.asks.failure = RuntimeError("rm -rf build")
-    await chat.press("Allow")
+    await chat.press("Allow once")
 
     assert NOT_ANSWERED[AskOutcome.UNCONFIRMED] in chat.text and chat.answers() == []
 
@@ -486,30 +495,30 @@ async def test_a_look_that_fails_does_not_hold_the_notice_back(caplog) -> None:
 
     chat.asks.failure = None
     await chat.look()
-    assert chat.answers() == ["Allow", "Deny"]
+    assert chat.answers() == ["Allow once", "Deny"]
 
 
 async def test_the_open_button_minted_late_does_not_cost_the_answers() -> None:
     chat = _Chat(_Asks(AskReading(ASK)))
     chat.bot.refuse = True
     await chat.report(detail="a")
-    assert chat.answers() == ["Allow", "Deny"] and len(chat.buttons) == 2
+    assert chat.answers() == ["Allow once", "Deny"] and len(chat.buttons) == 2
     chat.bot.refuse = False
     await chat.report(detail="a")
     await chat.look()
 
-    assert len(chat.buttons) == 3 and chat.answers() == ["Allow", "Deny"]
+    assert len(chat.buttons) == 3 and chat.answers() == ["Allow once", "Deny"]
 
 
 @pytest.mark.parametrize("outcome", [one for one in AskOutcome if one is not AskOutcome.ANSWERED])
 async def test_a_press_that_did_not_answer_says_what_came_of_it(outcome) -> None:
     chat = await _asked(outcome)
-    await chat.press("Allow")
+    await chat.press("Allow once")
 
     assert NOT_ANSWERED[outcome] in chat.text
     assert "Answered:" not in chat.text
     # Only an agent that was not reached can be asked again: the ask still waits, unclaimed.
-    assert chat.answers() == (["Allow", "Deny"] if outcome is AskOutcome.UNREACHABLE else [])
+    assert chat.answers() == (["Allow once", "Deny"] if outcome is AskOutcome.UNREACHABLE else [])
 
 
 async def test_an_answer_given_on_the_session_page_is_not_called_the_panes() -> None:
@@ -518,7 +527,7 @@ async def test_an_answer_given_on_the_session_page_is_not_called_the_panes() -> 
     chat.notifier.ask_told(str(SESSION), ASK, "Answered: Always allow.", True)
     await chat.look()
 
-    assert "Answered: Always allow." in chat.text and IN_THE_PANE not in chat.text
+    assert "✅ Answered: Always allow" in chat.text and IN_THE_PANE not in chat.text
 
 
 @pytest.mark.parametrize(
@@ -549,7 +558,7 @@ async def test_the_longest_request_beside_the_longest_words_fits_one_message() -
 
     assert "w" * 1500 in chat.text
     assert len(chat.text.encode("utf-16-le")) // 2 <= MAX_TELEGRAM_TEXT_UNITS
-    assert chat.answers() == ["Allow", "Deny"]
+    assert chat.answers() == ["Allow once", "Deny"]
 
 
 @pytest.mark.parametrize("asks", (None, _Asks(NOTHING)), ids=("no control", "no ask"))
@@ -572,7 +581,7 @@ async def test_other_news_is_never_read_for_an_ask() -> None:
 
 async def test_a_restarted_service_redraws_the_notice_with_buttons_that_work() -> None:
     before = await _asked()
-    stale = before.buttons["Allow"]
+    stale = before.buttons["Allow once"]
     after = _Chat(
         _Asks(AskReading(ASK)),
         standing=before.notifier._standing,  # noqa: SLF001
@@ -584,7 +593,7 @@ async def test_a_restarted_service_redraws_the_notice_with_buttons_that_work() -
 
     assert after.view.sent == 1, "a restart is not news"
     assert await after.press_token(stale) == NO_LONGER_WAITING
-    await after.press("Allow")
+    await after.press("Allow once")
     assert after.asks.answers == [(ASK, PermissionAnswer.ONCE)]
 
 
@@ -614,7 +623,7 @@ async def test_a_flood_refusal_holds_the_chat_and_the_redraw_is_still_owed(monke
 
 async def test_later_news_takes_the_ask_and_its_buttons_away() -> None:
     chat = await _asked()
-    old = chat.buttons["Allow"]
+    old = chat.buttons["Allow once"]
     chat.asks.reading = NOTHING
     await chat.report(ActivityKind.COMPLETED, "Done.")
     await chat.look()
@@ -629,8 +638,8 @@ async def test_the_answers_are_drawn_only_on_the_message_they_were_minted_for() 
     (message_id,) = chat.view.shown
     book = chat.notifier._asks  # noqa: SLF001
 
-    assert len(book.view(str(SESSION), message_id).buttons) == 2
-    assert book.view(str(SESSION), message_id + 1).buttons == ()
+    assert [len(row) for row in book.view(str(SESSION), message_id).rows] == [2]
+    assert book.view(str(SESSION), message_id + 1).rows == ()
 
 
 HELPER_ASK = replace(ASK, asker="0123456789abcdef")
@@ -643,7 +652,7 @@ async def test_a_helpers_ask_says_who_asks_and_the_wait_on_the_notice() -> None:
     await chat.report()
 
     assert HELPER_ASK_NOTE in chat.text
-    assert chat.answers() == ["Allow", "Deny"]
+    assert chat.answers() == ["Allow once", "Deny"]
 
 
 async def test_when_a_helpers_wait_ends_the_notice_loses_its_buttons_and_says_the_pane() -> None:
@@ -651,7 +660,7 @@ async def test_when_a_helpers_wait_ends_the_notice_loses_its_buttons_and_says_th
 
     chat = _Chat(_Asks(AskReading(HELPER_ASK)))
     await chat.report()
-    allowed = chat.buttons["Allow"]
+    allowed = chat.buttons["Allow once"]
     await chat.look(NOTHING)
 
     assert HELPER_IN_THE_PANE in chat.text
@@ -684,7 +693,7 @@ async def test_an_old_question_does_not_stand_under_a_new_report(after) -> None:
     await chat.look(NOTHING)
     chat.asks.reading = after
     await chat.report(detail="something else")
-    assert "<b>Question</b>" not in chat.text and "one&gt;" not in chat.text
+    assert ANSWER_ON_THE_PAGE not in chat.text and "one&gt;" not in chat.text
 
 
 async def test_a_permission_and_a_question_follow_each_other() -> None:
@@ -697,7 +706,7 @@ async def test_a_permission_and_a_question_follow_each_other() -> None:
     chat.asks.reading = AskReading(NEXT)
     await chat.report()
     assert "rm -rf build" in chat.text and "one&gt;" not in chat.text
-    assert chat.answers() == ["Allow", "Deny"]
+    assert chat.answers() == ["Allow once", "Deny"]
 
 
 async def test_a_wait_that_was_guessed_and_not_read_is_still_called_a_guess() -> None:

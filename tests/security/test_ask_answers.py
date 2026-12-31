@@ -9,7 +9,15 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from ask_phone import ANSWERED, asked_phone
+from ask_phone import (
+    ANSWERED,
+    ON_THE_CONSOLE,
+    QUESTION,
+    AskingAgent,
+    AskPhone,
+    AskSessions,
+    asked_phone,
+)
 from ask_rule import ask_rule
 from claude_ask import BASH, ClaudePane, ended, run_hook, until
 from codex_ask import (
@@ -198,7 +206,7 @@ async def _after_the_session_closed(phone, token) -> None:
 
 
 @pytest.mark.parametrize("profile", ANSWERED)
-@pytest.mark.parametrize("label", ("Allow", "Deny"))
+@pytest.mark.parametrize("label", ("✅ Allow once", "♾️ Always allow", "🚫 Deny"))
 @pytest.mark.parametrize(
     "press",
     (
@@ -218,6 +226,32 @@ async def test_a_press_that_is_not_the_owners_on_a_waiting_ask_reaches_no_agent(
     assert phone.sessions.agent.told == []
 
 
+@pytest.mark.parametrize("profile", ON_THE_CONSOLE)
+@pytest.mark.parametrize("label", ("Red", "⌨️ Type your own answer"))
+@pytest.mark.parametrize(
+    "press",
+    (
+        _another_user,
+        _another_message,
+        _after_its_ask_ended,
+        _after_a_restart,
+        _after_the_session_closed,
+    ),
+)
+async def test_a_press_that_is_not_the_owners_on_a_waiting_question_reaches_no_agent(
+    profile, label, press
+) -> None:
+    phone = AskPhone(AskSessions(profile, AskingAgent()))
+    phone.sessions.agent.pending, phone.sessions.agent.form = None, QUESTION
+    await phone.notice()
+    token = phone.buttons[label]
+    if press is _after_its_ask_ended:
+        phone.sessions.agent.form = None
+    await press(phone, token)
+
+    assert phone.sessions.agent.told == []
+
+
 @pytest.mark.parametrize("profile", ANSWERED)
 async def test_the_journal_never_holds_the_command(profile, caplog) -> None:
     """Whatever comes of the press, an agent that fails with the command in its words included."""
@@ -225,7 +259,7 @@ async def test_the_journal_never_holds_the_command(profile, caplog) -> None:
     for failure in (None, RuntimeError("could not run rm -rf build")):
         phone = await asked_phone(profile)
         phone.sessions.agent.failure = failure
-        await phone.press(phone.buttons["Allow"])
+        await phone.press(phone.buttons["✅ Allow once"])
         await phone.later()
         phone.sessions.agent.unread = failure
         await phone.later()

@@ -6,6 +6,7 @@ the headline, the subject line and the words of an old button are written once.
 
 from __future__ import annotations
 
+import re
 from html import escape
 
 from remote_agents.adapters.telegram.labels import AgentIcons
@@ -54,6 +55,17 @@ def result(
     lead = mark or ("✅" if worked else "⚠️")
     line = f"{lead} <b>{escape(verb)}</b>" + (f" · {about}" if about else "")
     return Html(line + (f"\n{escape(why)}" if why else ""))
+
+
+def refused(words: str) -> Html:
+    """A refusal that is only a sentence: `⚠️ <b>No projects found.</b> Try another name.`
+
+    `words` are plain, and the first sentence is the bold one. No words are no line."""
+    if not words:
+        return Html("")
+    first, *rest = re.split(r"(?<=[.?!]) (?=[A-Z])", words, maxsplit=1)
+    lead = f"⚠️ <b>{escape(first)}</b>"
+    return Html(f"{lead} {escape(rest[0])}" if rest else lead)
 
 
 def pending(doing: str, waits_for: str) -> Html:

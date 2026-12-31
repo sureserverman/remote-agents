@@ -89,7 +89,9 @@ async def _telegram_detail(record: SessionRecord, words: dict[str, str]) -> list
         7, 11, backend=backend_for(sessions=_Sessions(record), last_words=_reader(words))
     )
     detail = await boundary.sessions._detail_reply(str(record.session_id))
-    return [line for line in _plain(detail.text).splitlines() if "said" in line]
+    # The card gives the words a block of their own, under the facts they are not one of.
+    quoted = re.findall(r"<blockquote expandable>(.*?)</blockquote>", detail.text, re.S)
+    return [f"agent said: {html.unescape(words)}" for words in quoted]
 
 
 async def _tui_detail(record: SessionRecord, words: dict[str, str]) -> list[str]:
@@ -136,31 +138,21 @@ async def test_no_finished_turn_draws_no_line(surface: str, detail) -> None:
     assert await detail(_record(), {}) == [], surface
 
 
-async def test_the_bot_list_carries_the_line_under_the_row_in_one_read() -> None:
-    first, second = _record("first-project"), _record("second-project")
+async def test_the_bot_list_leaves_the_words_to_the_card_and_does_not_read_them() -> None:
+    record = _record()
     calls: list[tuple[str, ...]] = []
-
-    class _Two(_Sessions):
-        async def list_sessions(self):
-            return (first, second)
-
     boundary = build_private_bot(
         7,
         11,
         backend=backend_for(
-            sessions=_Two(first),
-            last_words=_reader({str(first.session_id): WORDS}, calls),
+            sessions=_Sessions(record),
+            last_words=_reader({str(record.session_id): WORDS}, calls),
         ),
     )
-    page = _plain(
-        (await boundary.sessions._sessions_reply(records=(first, second))).text
-    ).splitlines()
+    page = _plain((await boundary.sessions._sessions_reply(records=(record,))).text)
 
-    start = next(i for i, line in enumerate(page) if line.startswith("first-project"))
-    assert page[start + 2] == LINE
-    other = next(i for i, line in enumerate(page) if line.startswith("second-project"))
-    assert all("said" not in line for line in page[other : other + 3])
-    assert calls == [(str(first.session_id), str(second.session_id))]
+    assert record.display.project_slug in page and WORDS not in page
+    assert calls == []
 
 
 async def test_a_failing_read_costs_the_line_never_the_screen() -> None:
@@ -179,32 +171,18 @@ async def test_a_failing_read_costs_the_line_never_the_screen() -> None:
     assert "said" not in _plain(page.text)
 
 
-async def test_a_full_page_of_long_escaped_words_still_fits_one_message() -> None:
-    """Eight rows at the drain's 240-character bound, every character one HTML escape expands,
-    must not pass Telegram's 4096 units: the list is the only way to reach a session."""
-    from remote_agents.adapters.telegram.presenters import UNIFORM_ROW_WIDTH
-
-    records = tuple(_record(f"project-{index}") for index in range(8))
+async def test_the_card_keeps_the_longest_escaped_words_whole_in_one_message() -> None:
+    """The drain's 240-character bound, every character one HTML escape expands."""
+    record = _record()
     worst = '"<&>' * 60
-
-    class _Eight(_Sessions):
-        async def list_sessions(self):
-            return records
-
     boundary = build_private_bot(
         7,
         11,
         backend=backend_for(
-            sessions=_Eight(records[0]),
-            last_words=_reader({str(record.session_id): worst for record in records}),
+            sessions=_Sessions(record), last_words=_reader({str(record.session_id): worst})
         ),
     )
-    page = await boundary.sessions._sessions_reply(records=records)
-    lines = [line for line in _plain(page.text).splitlines() if line.startswith("agent said")]
+    detail = await boundary.sessions._detail_reply(str(record.session_id))
 
-    assert len(lines) == 8
-    assert all(len(line) <= UNIFORM_ROW_WIDTH for line in lines)
-    assert all(line.endswith("…") for line in lines)
-    # The detail keeps the whole line.
-    detail = await boundary.sessions._detail_reply(str(records[0].session_id))
-    assert f"agent said: {worst}" in _plain(detail.text)
+    assert worst in _plain(detail.text)
+    assert len(detail.text.encode("utf-16-le")) // 2 < 4096

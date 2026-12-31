@@ -23,8 +23,7 @@ import ast
 import pathlib
 import re
 
-import pytest
-from backends import backend_for
+from backends import FakeHostRemoteControl, backend_for, codex_host
 from fake_telegram import FakeChat
 
 from remote_agents.adapters.telegram.service import build_private_bot
@@ -115,11 +114,7 @@ async def test_the_boundary_drives_the_backend_it_was_given() -> None:
     assert launcher.listed == 1, "the sessions list did not reach the backend's use case"
 
 
-@pytest.mark.parametrize(
-    ("wired", "advertised"),
-    [("projects", "Add Project"), ("conversations", "resume an earlier one")],
-)
-async def test_help_advertises_only_what_the_backend_carries(wired: str, advertised: str) -> None:
+async def test_help_advertises_only_what_the_backend_carries() -> None:
     """Capability independence, pinned rather than inferred.
 
     Forty-nine boundaries in this suite carry a session use case and no project creation,
@@ -132,12 +127,16 @@ async def test_help_advertises_only_what_the_backend_carries(wired: str, adverti
     chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
     without = build_private_bot(OWNER, CHAT, backend=backend_for(sessions=_Launcher()))
     with_it = build_private_bot(
-        OWNER, CHAT, backend=backend_for(sessions=_Launcher(), **{wired: object()})
+        OWNER,
+        CHAT,
+        backend=backend_for(
+            sessions=_Launcher(), host_remote_controls=codex_host(FakeHostRemoteControl())
+        ),
     )
 
     await without.help_command(chat.message_update("/help"), None)
     await with_it.help_command(chat.message_update("/help"), None)
     quiet, spoken = (message.text for message in chat.content_messages[:2])
 
-    assert advertised not in quiet, f"{advertised} was advertised by a host without {wired}"
-    assert advertised in spoken, f"{advertised} was not advertised by a host with {wired}"
+    assert "/remote" not in quiet, "a command was advertised by a host without its switch"
+    assert "/remote — " in spoken, "a command was not advertised by a host with its switch"

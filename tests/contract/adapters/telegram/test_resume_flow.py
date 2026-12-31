@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 
 from backends import SessionUseCaseDouble, backend_for
 
-from remote_agents.adapters.agents.registry import profile_names
+from remote_agents.adapters.agents.registry import profile_glyphs, profile_names
+from remote_agents.adapters.telegram.grammar import STALE
 from remote_agents.adapters.telegram.service import build_private_bot
 from remote_agents.application.conversations import ConversationService
 from remote_agents.application.profiles import ProfileAvailability
@@ -110,12 +112,12 @@ async def test_a_history_row_is_opaque_and_is_a_single_mutating_press() -> None:
     # One press, not two: the row carries the mutation rather than opening a review.
     result = await boundary.launch_resume._resume_reply(selection_state.entity_id, selection, 1)
 
-    assert "Session resumed" in result["text"]
+    assert "<b>Resumed</b>" in result["text"]
     assert "opaque-editor" in result["text"] and project.opaque_id not in result["text"]
     assert len(launcher.commands) == 1
     assert launcher.commands[0].conversation == resolved
     replayed = await boundary.launch_resume._resume_reply(selection_state.entity_id, selection, 1)
-    assert replayed["text"] == "That action has already run."
+    assert replayed["text"].startswith(STALE)
 
 
 async def test_a_history_row_shows_a_bounded_title_without_its_source_id() -> None:
@@ -139,12 +141,14 @@ async def test_a_history_row_shows_a_bounded_title_without_its_source_id() -> No
         ),
         profiles=(ProfileAvailability("claude", True),),
         names=profile_names(),
+        glyphs=profile_glyphs(),
     )
 
     catalogue = await boundary.launch_resume._project_sessions_reply(project.opaque_id)
 
     row = catalogue.keyboard[1][0].text
-    assert row.startswith("claude · ") and "A useful title that comfortably identifies" in row
+    # The agent is the button's icon, and its age and title are the words.
+    assert re.match(r"✳️ \d+d · A useful title that comfortably identifies", row), row
     assert "provider-private-id" not in row
 
 
@@ -181,7 +185,7 @@ async def test_a_conversation_that_started_running_meanwhile_is_refused_in_words
     row = drawn.keyboard[1][0].callback_data
     reply = await boundary.launch_resume._resume_reply(str(summary.reference), row, 1)
 
-    assert "Not resumed" in reply["text"] and "Session resumed" not in reply["text"]
+    assert "Not resumed" in reply["text"] and "<b>Resumed</b>" not in reply["text"]
     assert "This conversation is attached to that session" in reply["text"]
 
 
@@ -219,5 +223,5 @@ async def test_an_existing_resume_without_a_verified_pane_reports_a_named_hold()
     reply = await boundary.launch_resume._resume_reply(str(summary.reference), token, 100)
     assert "resume is on hold" in reply["text"].casefold()
     assert "nothing new was started" in reply["text"].casefold()
-    assert "Session resumed" not in reply["text"]
+    assert "<b>Resumed</b>" not in reply["text"]
     assert len(launcher.commands) == 1

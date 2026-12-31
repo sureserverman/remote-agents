@@ -35,15 +35,23 @@ from telegram.ext import (
     filters,
 )
 
-from remote_agents.adapters.telegram.ask_notice import NOTICE_ANSWERS
+from remote_agents.adapters.telegram.ask_notice import NOTICE_ACTIONS
 from remote_agents.adapters.telegram.binding_notifications import BindingNotifier
 from remote_agents.adapters.telegram.callbacks import (
     CallbackStateStore,
     split_model_entity,
 )
 from remote_agents.adapters.telegram.flood import FloodGate
-from remote_agents.adapters.telegram.inspection import inspect_capture
-from remote_agents.adapters.telegram.labels import MARKS, AgentIcons
+from remote_agents.adapters.telegram.grammar import SESSION_ENDED, STALE, Html, refused
+from remote_agents.adapters.telegram.grammar import notice as grammar_notice
+from remote_agents.adapters.telegram.grammar import pending as pending_line
+from remote_agents.adapters.telegram.grammar import result as result_line
+from remote_agents.adapters.telegram.inspection import (
+    HEADING_UNITS,
+    inspect_capture,
+    inspection_text,
+)
+from remote_agents.adapters.telegram.labels import MARKS, AgentIcons, button, marked
 from remote_agents.adapters.telegram.labels import action_button_label as action_button_label
 from remote_agents.adapters.telegram.labels import unmarked as unmarked
 from remote_agents.adapters.telegram.launch_resume import (
@@ -55,16 +63,25 @@ from remote_agents.adapters.telegram.limit_reset_notifications import (
     LimitResetNotifier,
 )
 from remote_agents.adapters.telegram.live_view import ChatViewStore, LiveView
-from remote_agents.adapters.telegram.navigation import DESTINATIONS, destination_of
+from remote_agents.adapters.telegram.navigation import (
+    DESTINATIONS,
+    back_label,
+    destination_of,
+    notice_line,
+)
 from remote_agents.adapters.telegram.navigation import flow_of as _flow_of
 from remote_agents.adapters.telegram.notifications import (
     NOTIFIED_DETAIL_ACTION as _NOTIFIED_DETAIL,
 )
 from remote_agents.adapters.telegram.notifications import (
     ActivityNotifier,
+    RelayNotice,
     StandingNotificationStore,
+    attach_open,
+    session_subject,
 )
 from remote_agents.adapters.telegram.presenters import (
+    MAX_TELEGRAM_TEXT_UNITS,
     Button,
     RenderedMessage,
     render_message,
@@ -79,12 +96,10 @@ from remote_agents.adapters.telegram.schedules import (
 from remote_agents.adapters.telegram.screen import reply_arguments as _reply_arguments
 from remote_agents.adapters.telegram.screen_check_notifications import ScreenCheckNotifier
 from remote_agents.adapters.telegram.sessions import _RELAY_REASON_WORDS as _RELAY_REASON_WORDS
-from remote_agents.adapters.telegram.sessions import SessionListState, SessionScreens
+from remote_agents.adapters.telegram.sessions import SessionListState, SessionScreens, session_label
 from remote_agents.adapters.telegram.sessions import git_facts as git_facts
-from remote_agents.adapters.telegram.sessions import session_state_line as session_state_line
 from remote_agents.adapters.telegram.settings import (
     SettingsScreens,
-    available_sections,
 )
 from remote_agents.adapters.telegram.stops import CONFIRMED_FORCE, StopController
 from remote_agents.adapters.telegram.trust_notifications import (
@@ -103,7 +118,6 @@ from remote_agents.application.host_remote_control import (
     PairCommand,
     PairingAction,
     first_profile,
-    opencode_pairing_refusal_text,
     opencode_pairing_result_text,
     opencode_pairing_state_key,
     pair_available,
@@ -132,7 +146,6 @@ from remote_agents.application.session_views import (
     only_listed,
     project_name,
     schedule_lines,
-    session_identity,
     session_lines,
     session_row,
     session_row_parts,
@@ -149,6 +162,7 @@ from remote_agents.domain.models import (
     normalize_label,
 )
 from remote_agents.domain.projects import ProjectIdentity
+from remote_agents.ports.agent_control import PendingForm, PendingPermission
 from remote_agents.ports.callback_state import CallbackStatePort
 from remote_agents.ports.chat_view import ChatViewPort
 from remote_agents.ports.chat_view import GuidedEntry as _TextEntry
@@ -208,37 +222,38 @@ def owner_commands(backend: Backend) -> tuple[BotCommand, ...]:
 
 
 _GUIDED_TEXT_ENTRY = {
-    "projects.search": "Reply with a project name. Send Cancel or Back to leave this step.",
-    "launch.search": "Reply with a project name. Send Cancel or Back to leave this step.",
-    "resume.search": "Reply with a project name. Send Cancel or Back to leave this step.",
-    "project.name": "Reply with the new project name. Send Cancel or Back to leave this step.",
-    "session.rename": (
-        "Reply with a name for this session. Send Skip to clear it, or Cancel to leave it."
+    **dict.fromkeys(
+        ("projects.search", "launch.search", "resume.search"),
+        ("projects.search", "Search projects", "Send part of a project's name."),
     ),
+    "project.name": ("project.open", "Add project", "Send the new project's name."),
+    "session.rename": ("session.rename", "Rename", "Send the new name as a message."),
     "session.message": (
-        "Reply with the message to type into this session. Send Cancel or Back to leave it."
+        "session.message",
+        "Send message",
+        "Send the text to type into the session.",
     ),
-    "session.form.type": (
-        "Reply with your answer for this question. Send Cancel or Back to leave it unanswered."
-    ),
+    "session.form.type": ("session.form.type", "Your answer", "Send your answer as a message."),
     "session.queue.replace": (
-        "Reply with the message that should replace the queued one. Send Cancel or Back to "
-        "leave it queued."
+        "session.queue.replace",
+        "Replace the queued message",
+        "Send the new text.",
     ),
     "schedule.time": (
-        "Reply with a time: HH:MM, or YYYY-MM-DD HH:MM. Send Cancel or Back to leave this step."
-    ),
-    "settings.model.edit": (
-        "Reply with the model name for this agent. Send Cancel to leave the model unchanged."
+        "schedule",
+        "Schedule",
+        "Send a time: HH:MM, or YYYY-MM-DD HH:MM, in this host's time.",
     ),
     "schedule.message": (
-        "Reply with the message to type when the session starts. Send Cancel or Back to leave "
-        "this step."
+        "session.message",
+        "First message",
+        "Send the message to type when the session starts.",
     ),
+    "settings.model.edit": ("settings.model", "Model", "Send the model's name."),
 }
-"""What each typed step asks. Drawn in the live view: a typed step sends no message of its own,
-because Telegram keeps one reply markup per chat and any other one takes the navigation
-keyboard's place."""
+"""What each typed step asks: its mark, its title and its sentence. Drawn in the live view: a
+typed step sends no message of its own, because Telegram keeps one reply markup per chat and any
+other one takes the navigation keyboard's place."""
 #: The last two are what a search opened before 0.90.0 is stored as.
 _SEARCH_ACTIONS = frozenset({"projects.search", "launch.search", "resume.search"})
 _TEXT_ENTRY_ACTIONS = frozenset(
@@ -267,16 +282,16 @@ _TRUST_MESSAGE_ACTIONS = frozenset({"session.trust", "session.decline", "session
 _PROJECT_READS = frozenset({"projects.show", "projects.older", "projects.newer"})
 
 _PENDING_NOTICES = {
-    "graceful": "Stopping the session — waiting for the agent to exit…",
-    "cleanup": "Cleaning up the session…",
-    CONFIRMED_FORCE: "Force stopping the session…",
+    "graceful": ("Stopping", "waiting for the agent to exit"),
+    "cleanup": ("Cleaning up", "removing its pane"),
+    CONFIRMED_FORCE: ("Force stopping", "killing the agent"),
     # A decline is not a store read. It sends the agent's own negative keys and then polls the
     # pane for up to `_TRUST_DECLINE_WAIT_SECONDS` before falling through to a kill, which is
     # well past this table's admission rule. Two things follow from being absent, and both are
     # the reasons the table exists: the owner waits on a still-live button with no notice, and
     # `callback`'s `if pending is None: raise` costs them the screen on a failure whose token
     # has already been spent.
-    "session.decline": "Closing the session without trusting it…",
+    "session.decline": ("Closing without trusting", "waiting for the agent to exit"),
     # **The accept half, for every word of the reason above.** It sends the agent's own
     # affirmative keys and then sleeps `_TRUST_ANSWER_WAIT_SECONDS` before re-reading the
     # pane, so it makes the owner wait for the same *reason* as its sibling, though not for the
@@ -286,24 +301,26 @@ _PENDING_NOTICES = {
     # before the terminal call, so an escaping failure spent the one-shot and left them a
     # cleared spinner with no words. It was absent while `session.decline` was present, which
     # is the asymmetry rather than a decision; found by the second Tier-2 pass on this task.
-    "session.trust": "Answering the folder-trust question…",
-    "launch.profile": "Launching — waiting for the agent to become ready…",
-    "launch.mode": "Launching — waiting for the agent to become ready…",
-    "resume.confirm": "Resuming — waiting for the agent to become ready…",
+    "session.trust": ("Answering the trust question", "waiting for the agent to take it"),
+    "launch.profile": ("Launching", "waiting for the agent to become ready"),
+    "launch.mode": ("Launching", "waiting for the agent to become ready"),
+    "resume.confirm": ("Resuming", "waiting for the agent to become ready"),
     # The slowest action in this bot, and it had no notice. Enabling probes the daemon (10 s
     # ceiling), runs the enable (30 s, a relay round trip), then re-reads the daemon -- so the
     # confirm screen could sit unchanged with its button still drawn for the better part of a
-    # minute, and a second press answered "that action has already run" for something still in
+    # minute, and a second press answered that the button was out of date for something still in
     # flight. Also the difference between a failure the owner is told about and one that
     # leaves the screen silently unchanged: `callback`'s `if pending is None: raise` costs the
     # screen for actions absent from this table.
-    "host.remote.set": "Changing this machine's Remote Control — waiting for the daemon…",
+    "host.remote.set": ("Changing Remote Control", "waiting for the daemon"),
     # The same press from a button an older bot drew under its question (DEC-169).
-    "host.remote.confirm": "Changing this machine's Remote Control — waiting for the daemon…",
+    "host.remote.confirm": ("Changing Remote Control", "waiting for the daemon"),
     # A project's screen asks every agent for its sessions and waits up to five seconds for one.
-    **dict.fromkeys(_PROJECT_READS, "Reading the project's sessions…"),
+    **dict.fromkeys(
+        _PROJECT_READS, ("Reading the project's sessions", "waiting for each agent's list")
+    ),
 }
-"""The actions that make the owner wait, and what to show them while they do.
+"""The actions that make the owner wait: what is being done, and what it waits for.
 
 All but a project's screen reach a terminal and then poll it: a launch waits for its profile's
 readiness marker, a graceful stop waits for the pane to exit, and both are bounded by the
@@ -864,7 +881,10 @@ class PrivateBotBoundary:
             sessions = self.backend.sessions
             if sessions is None:
                 await self._finish_entry(
-                    bot, entry, message, _reply_arguments(self._message("Renaming is unavailable."))
+                    bot,
+                    entry,
+                    message,
+                    _reply_arguments(self._message("Renaming is unavailable on this machine.")),
                 )
                 return
             # "Skip" leaves the session as it is and closes the step. Clearing a name is a
@@ -906,11 +926,7 @@ class PrivateBotBoundary:
                     bot,
                     entry,
                     message,
-                    _reply_arguments(
-                        await self.sessions._sessions_reply(
-                            notice="That session is no longer available."
-                        )
-                    ),
+                    _reply_arguments(await self.sessions._sessions_reply(notice=SESSION_ENDED)),
                 )
                 return
             await self._finish_entry(
@@ -929,7 +945,9 @@ class PrivateBotBoundary:
                     bot,
                     entry,
                     message,
-                    _reply_arguments(self._message("Sending messages is unavailable.")),
+                    _reply_arguments(
+                        self._message("Sending messages is unavailable on this machine.")
+                    ),
                 )
                 return
             try:
@@ -945,11 +963,12 @@ class PrivateBotBoundary:
                     entry,
                     message,
                     _reply_arguments(
-                        self._message(
+                        await self.sessions._outcome_reply(
+                            entry.entity_id,
+                            "Not confirmed",
                             "Something failed while sending. Check the session before sending "
                             "it again.",
-                            back=self._callback("session.detail", entry.entity_id),
-                            back_label="Back to session",
+                            worked=False,
                         )
                     ),
                 )
@@ -1007,7 +1026,9 @@ class PrivateBotBoundary:
                 bot,
                 entry,
                 message,
-                _reply_arguments(self._message("Model and effort are unavailable on this host.")),
+                _reply_arguments(
+                    self._message("Model and effort are unavailable on this machine.")
+                ),
             )
             return
         try:
@@ -1033,7 +1054,11 @@ class PrivateBotBoundary:
                 bot,
                 entry,
                 message,
-                _reply_arguments(await self.settings.model_defaults_page(str(error))),
+                _reply_arguments(
+                    await self.settings.model_defaults_page(
+                        result_line("Not changed", worked=False, why=str(error))
+                    )
+                ),
             )
             return
         current = await settings.read(profile_id)
@@ -1043,7 +1068,10 @@ class PrivateBotBoundary:
             message,
             _reply_arguments(
                 await self.settings.model_defaults_page(
-                    f"{settings.model_row(profile_id)}: {settings.model_word(current.model)}"
+                    Html(
+                        f"✅ <b>{escape(settings.model_row(profile_id))}</b> is now "
+                        f"{escape(settings.model_word(current.model))}"
+                    )
                 )
             ),
         )
@@ -1100,7 +1128,7 @@ class PrivateBotBoundary:
         asked = replace(entry, input_message_id=0)
         await self.view.render(
             bot,
-            _reply_arguments(self._entry_screen(asked, notice)),
+            _reply_arguments(await self._entry_screen(asked, refused(notice))),
             screen=self._take_drawing_screen(),
         )
         await self._clear_entry(bot, entry, message)
@@ -1147,7 +1175,7 @@ class PrivateBotBoundary:
         opened = replace(entry, input_message_id=0, suspended=False)
         self._save_entry(opened)
         try:
-            await self._render(query, _reply_arguments(self._entry_screen(opened)))
+            await self._render(query, _reply_arguments(await self._entry_screen(opened)))
         except Exception:
             self._save_entry(entry)
             raise
@@ -1225,8 +1253,6 @@ class PrivateBotBoundary:
             self._callback,
             list_state=self._session_list_state,
             mark_screen=self._mark_screen,
-            _host_remote_block=self._host_remote_block,
-            _claude_default_block=self._claude_default_block,
             _inspection_result=self._inspection_result,
             _listed_records=self._listed_records,
             _record=self._record,
@@ -1300,39 +1326,17 @@ class PrivateBotBoundary:
         await self._destination_command(update, "Settings")
 
     async def help_command(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-        """Explain the actions this deployment actually offers, and leave a way on.
-
-        Help used to answer with two lines of plain text and no keyboard, which made it the
-        one screen in the bot that went nowhere, and it named two of the four destinations
-        the bot then had. What is listed here is what this composition was wired with, so a
-        bot without resume or project creation does not advertise them.
-        """
+        """One line for each command this composition publishes, then what the two stops do."""
         del context
         if not self.permits(update) or update.effective_message is None:
             return
         await self._suspend_entry(update.effective_message.get_bot())
-        lines = [
-            "<b>Remote agents</b>",
-            "",
-            "<b>Projects</b> (/projects) opens a project on its sessions. Start a new one there"
-            + (", or resume an earlier one." if self.backend.conversations is not None else "."),
+        lines = ["<b>Remote agents</b>"]
+        lines += [
+            f"/{command.command} — {escape(command.description)}"
+            for command in owner_commands(self.backend)
+            if command.command != "help"
         ]
-        lines.append(
-            "<b>Sessions</b> (/sessions) lists what is running. Open one to read its output, "
-            "copy an attach command, rename it, or stop it. Fresh session replaces a running "
-            "session in its working folder on one press. Open a blocked replacement to "
-            "answer its review, then choose Finish replacement when ready."
-        )
-        lines.append("<b>Limits</b> (/limits) lists account usage and banked reset expiries.")
-        if self.backend.projects is not None:
-            lines.append("<b>Add Project</b>, under Projects, registers a new one.")
-        opened = first_profile(self.backend.host_remote_controls)
-        if opened is not None:
-            spec = self.backend.host_remote_controls[opened].spec
-            lines.append(f"<b>{escape(spec.title)}</b> (/remote): {escape(spec.summary)}")
-        sections = [title for _, title, available in available_sections(self.backend) if available]
-        choices = ", ".join(sections) if sections else "No editable settings on this machine"
-        lines.append(f"<b>Settings</b> (/settings): {choices}.")
         lines += [
             "",
             f"<b>{ACTION_LABELS[GRACEFUL]}</b> asks the agent to exit on its own terms and "
@@ -1372,7 +1376,7 @@ class PrivateBotBoundary:
         state = self.callbacks.resolve(
             query.data or "", owner_id=owner_id, chat_id=chat_id, message_id=message_id
         )
-        if state is not None and state.action in NOTICE_ANSWERS:
+        if state is not None and state.action in NOTICE_ACTIONS:
             await self._answer_notice(query, state.entity_id, message_id)
             return
         # Trust answers appear on the menu as well as on independently sent questions.
@@ -1406,11 +1410,11 @@ class PrivateBotBoundary:
             # redraw, not an error, and it gets a toast rather than the modal alert the
             # expiry used to raise. The words say what happened without claiming a deadline
             # that no longer exists.
-            await query.answer("That screen has moved on.")
+            await query.answer("That button was out of date.")
             anchor = self.view.anchor()
             if anchor is not None and (anchor != message_id or self.view.revision):
                 return
-            await self._render(query, _reply_arguments(await self.sessions._sessions_reply()))
+            await self._render(query, _reply_arguments(await self.sessions._stale_reply()))
             return
         # Set once, before any branch below draws: inspect, a text step, the pending screen
         # and `_reply_for` all render, and a flow set inside only one of them would leave the
@@ -1488,7 +1492,11 @@ class PrivateBotBoundary:
                 # keyboard while it runs so the same button cannot be pressed twice.
                 # `retire=False`: the token being processed is bound to this very message,
                 # so a retiring render here would prune the action out from under itself.
-                await self._render(query, _reply_arguments(render_message(pending)), retire=False)
+                await self._render(
+                    query,
+                    _reply_arguments(await self._pending_screen(state.action, state.entity_id)),
+                    retire=False,
+                )
             # A screen whose whole content is a secret is drawn but never remembered, so the
             # live view cannot re-send it later on its own. `move_to_bottom` fires once per
             # activity-notification pass and re-sends whatever was last remembered -- which,
@@ -1527,7 +1535,8 @@ class PrivateBotBoundary:
                     query,
                     _reply_arguments(
                         self._message(
-                            "That project could not be read.", self.launch_resume._projects_button()
+                            result_line("That project could not be read", worked=False),
+                            self.launch_resume._projects_button(),
                         )
                     ),
                 )
@@ -1536,13 +1545,18 @@ class PrivateBotBoundary:
                 query,
                 _reply_arguments(
                     await self.sessions._sessions_reply(
-                        notice="That action did not complete, and the session was left as it is."
+                        notice=result_line(
+                            "That action did not complete",
+                            worked=False,
+                            why="The session was left as it is.",
+                        )
                     )
                 ),
             )
 
     async def _answer_notice(self, query, session_value: str, message_id: int) -> None:
-        """Allow or Deny, pressed on a notice. The chat's screen is left as it is."""
+        """An answer pressed on a notice. The chat's screen is left as it is, unless the answer has
+        more to it than one press: another question, or words to type."""
         token = query.data or ""
         # Claimed first: a claim that fails leaves the button as good as it was.
         if not self.callbacks.claim_mutation(
@@ -1557,7 +1571,39 @@ class PrivateBotBoundary:
         # The press is taken, and only its spinner is at stake here: the answer still goes.
         with suppress(TelegramError):
             await query.answer()
-        await self.notifier.answer_ask(session_value, *taken)
+        shown, choice = taken
+        if isinstance(shown, PendingPermission):
+            await self.notifier.answer_ask(session_value, shown, choice)
+        elif isinstance(choice, int) and len(shown.fields) == 1:
+            await self.notifier.answer_question(session_value, shown, choice)
+        else:
+            await self._question_on_the_screen(query, session_value, message_id, shown, choice)
+
+    async def _question_on_the_screen(
+        self, query, session_value: str, message_id: int, shown: PendingForm, choice: int | str
+    ) -> None:
+        """Go on with a question from its notice, on the chat's screen, as Open would."""
+        bot, opened = query.get_bot(), False
+        try:
+            handle = await self.sessions.form_from_notice(session_value, shown)
+            if handle is not None:
+                await self.view.ensure_keyboard(bot)
+                await self._release_attachment(bot, session_value)
+                await self._release_pairing_code(bot)
+                if isinstance(choice, int):
+                    await self._suspend_entry(bot)
+                    screen = await self.sessions._form_pick(handle, choice)
+                    await self._render(query, _reply_arguments(screen))
+                    opened = True
+                else:
+                    await self._begin_guided_text_entry(query, "session.form.type", f"{handle}:0")
+                    entry = self._awaiting_text.get(self._entry_key)
+                    opened = entry is not None and entry.entity_id == f"{handle}:0"
+        finally:
+            if opened:
+                await self.notifier.dismiss(bot, session_value, message_id)
+            else:
+                await self.notifier.offer_again(session_value)
 
     async def _render(
         self,
@@ -1607,7 +1653,7 @@ class PrivateBotBoundary:
             return await self.launch_resume.reply_for(action, entity_id, token, message_id)
         if flow == "settings":
             return await self.settings.reply_for(action, entity_id, token, message_id)
-        return _reply_arguments(self._message("That action is no longer available."))
+        return _reply_arguments(await self.sessions._stale_reply())
 
     #: The tag `LiveView` remembers for the sessions list, and the only screen a store change
     #: is allowed to redraw. A constant rather than a literal in three places because the
@@ -1958,37 +2004,47 @@ class PrivateBotBoundary:
         """
         if self._bot is None or result.outcome is RelayOutcome.QUEUED:
             return
-        name = await self._session_name(session_value)
+        record = await self._record(session_value)
+        about = "the session" if record is None else session_subject(self.icons, record)
         why = _RELAY_REASON_WORDS.get(result.reason, "") if result.reason else ""
-        mark = MARKS["session.message"].glyph
+        reason = f"{why[:1].upper()}{why[1:]}".removesuffix(".") + "." if why else ""
         late = (
             " It was already being sent when you cancelled or replaced it."
             if result.overtaken
             else ""
         )
         if result.outcome is RelayOutcome.SENT:
-            text = f"{mark} Sent queued message to {name}.{late}"
+            became, words = "sent", late.strip()
         elif result.reason is PromptReason.NOT_CONFIRMED:
-            text = (
-                f"{mark} Handed queued message to {name}, but not confirmed — {why}. "
-                f"It may have arrived; check the session before sending it again.{late}"
+            became = "not confirmed"
+            words = (
+                f"{reason} It may have arrived; check the session before sending it again.{late}"
             )
         elif result.outcome is RelayOutcome.UNCONFIRMED:
-            text = (
-                f"{mark} Typed queued message into {name}, but not confirmed — {why}. "
-                f"The text may still be in the agent's input.{late}"
-            )
+            became = "not confirmed"
+            words = f"{reason} The text may still be in the agent's input.{late}"
         elif why:
-            text = f"{mark} Dropped queued message for {name} — {why}."
+            became, words = "dropped", reason
         else:
             # The service's own report of a retry that raised after the message was gone
             # (BL-107). The retry settles a message that *may* have been typed, so "dropped"
             # would be a claim nobody can make -- and one that invites a re-send, which types
             # it twice (DEC-099).
-            text = (
-                f"{mark} Queued message for {name} failed partway through delivery, "
-                "so it may have been typed. Check the session before sending it again."
+            became = "not confirmed"
+            words = (
+                "It failed partway through delivery, so it may have been typed. "
+                "Check the session before sending it again."
             )
+        text = RelayNotice(
+            grammar_notice(
+                MARKS["session.message"].glyph,
+                f"Queued message {became}",
+                about,
+                escape(words, quote=False),
+            ),
+            session_value,
+            None if record is None else record.display.sequence,
+        )
         self.held_relay_notices.append(text)
         if len(self.held_relay_notices) > _HELD_RELAY_NOTICES:
             del self.held_relay_notices[0]
@@ -2009,11 +2065,23 @@ class PrivateBotBoundary:
             # can flush on the same loop, and a notice read in place could be sent by both.
             text = self.held_relay_notices.pop(0)
             try:
-                await self.view.send_apart(self._bot, {"text": text, "parse_mode": ParseMode.HTML})
+                message_id = await self.view.send_apart(
+                    self._bot, {"text": text, "parse_mode": ParseMode.HTML}
+                )
             except Exception:
                 _LOG.exception("sending a queued-message notice failed; it is kept for later")
                 self.held_relay_notices.insert(0, text)
                 return
+            if isinstance(text, RelayNotice) and text.number is not None:
+                await attach_open(
+                    self._bot,
+                    self.callbacks,
+                    owner_user_id=self.owner_user_id,
+                    chat_id=self.owner_chat_id,
+                    session_id=text.session_value,
+                    number=text.number,
+                    message_id=message_id,
+                )
 
     async def _send_pairing_code(
         self, query, entity_id: str, *, token: str, message_id: int
@@ -2069,8 +2137,9 @@ class PrivateBotBoundary:
             chat_id=self.owner_chat_id,
             message_id=message_id,
         ):
+            page = await self.settings.host_reply(entity_id)
             await self._render(
-                query, _reply_arguments(self._message("That action has already run."))
+                query, _reply_arguments(replace(page, text=f"{notice_line(STALE)}{page.text}"))
             )
             return
         try:
@@ -2083,9 +2152,12 @@ class PrivateBotBoundary:
                 query,
                 _reply_arguments(
                     self._message(
-                        f"No {escape(title)} pairing code reached you. If "
-                        "one was minted before the failure it expires on its own; nothing "
-                        "about this machine's setting changed."
+                        result_line(
+                            f"No {title} pairing code reached you",
+                            worked=False,
+                            why="If one was minted before the failure it expires on its own; "
+                            "nothing about this machine's setting changed.",
+                        )
                     )
                 ),
             )
@@ -2100,7 +2172,7 @@ class PrivateBotBoundary:
         # be pressed into a second copy.
         arguments = _reply_arguments(
             render_message(
-                f"<b>{escape(title)} pairing code</b>\n"
+                f"{MARKS['settings.remote'].glyph} <b>{escape(title)} pairing code</b>\n"
                 f"<code>{escape(code.code)}</code>\n\n"
                 "Anyone who types this into ChatGPT gets control of this machine: it can "
                 "read the files in every project a session is open in, and run commands "
@@ -2126,7 +2198,13 @@ class PrivateBotBoundary:
         # a new exposure: same message, same chat, same lifetime, and the owner could always
         # select the text by hand. What it buys is not fumbling a hyphenated code on a phone.
         arguments["reply_markup"] = InlineKeyboardMarkup(
-            ((InlineKeyboardButton("Copy code", copy_text=CopyTextButton(code.code)),),)
+            (
+                (
+                    InlineKeyboardButton(
+                        marked("copy", "Copy code"), copy_text=CopyTextButton(code.code)
+                    ),
+                ),
+            )
         )
         # The acknowledgement first, so the code is the last thing in the chat -- it is what
         # the owner is looking for, and a screen drawn after it would push it up.
@@ -2167,9 +2245,7 @@ class PrivateBotBoundary:
             chat_id=self.owner_chat_id,
             message_id=message_id,
         ):
-            await self._render(
-                query, _reply_arguments(self._message("That action has already run."))
-            )
+            await self._render(query, _reply_arguments(await self.settings.pairing_reply(STALE)))
             return
         chosen = PairingAction.PAIR_REMOTE if remote else PairingAction.PAIR_LOCAL
         proposal = await pairing.propose(chosen)
@@ -2178,7 +2254,7 @@ class PrivateBotBoundary:
                 query,
                 _reply_arguments(
                     await self.settings.pairing_reply(
-                        notice=opencode_pairing_refusal_text(PairingFailure.STALE_STATE),
+                        notice=STALE,
                     )
                 ),
             )
@@ -2188,7 +2264,7 @@ class PrivateBotBoundary:
                 query,
                 _reply_arguments(
                     await self.settings.pairing_reply(
-                        notice=opencode_pairing_result_text(proposal),
+                        notice=refused(opencode_pairing_result_text(proposal)),
                     )
                 ),
             )
@@ -2201,12 +2277,12 @@ class PrivateBotBoundary:
                 query,
                 _reply_arguments(
                     await self.settings.pairing_reply(
-                        notice="The shared service did not confirm the link.",
+                        notice=refused("The shared service did not confirm the link."),
                     )
                 ),
             )
             return
-        notice = opencode_pairing_result_text(outcome)
+        notice = refused(opencode_pairing_result_text(outcome))
         # The safe screen acknowledges the press first, so the link is the last thing in the
         # chat and no later redraw pushes it up.
         await self._render(
@@ -2248,7 +2324,7 @@ class PrivateBotBoundary:
             )
         arguments = _reply_arguments(
             render_message(
-                f"<b>{escape(title)}</b>\n"
+                f"{MARKS['settings.remote'].glyph} <b>{escape(title)}</b>\n"
                 f"{reach}\n\n"
                 f"{escape(notes)}\n"
                 "Do not forward it.\n"
@@ -2268,7 +2344,13 @@ class PrivateBotBoundary:
             # Telegram refuses a longer `copy_text`, which would lose the minted link; the
             # tap target and the address above still carry it.
             arguments["reply_markup"] = InlineKeyboardMarkup(
-                ((InlineKeyboardButton("Copy link", copy_text=CopyTextButton(link.url)),),)
+                (
+                    (
+                        InlineKeyboardButton(
+                            marked("copy", "Copy link"), copy_text=CopyTextButton(link.url)
+                        ),
+                    ),
+                )
             )
         self._pairing_message = await self.view.send_apart(query.get_bot(), arguments)
 
@@ -2346,14 +2428,27 @@ class PrivateBotBoundary:
     async def _send_inspection(self, query, session_value: str) -> None:
         result = await self._inspection_result(session_value)
         back = self._callback("session.detail", session_value)
+        record = await self._record(session_value)
+        up = back_label("Session" if record is None else session_label(record))
         if result is None:
             await self._render(
-                query, _reply_arguments(self._message("Inspection is unavailable.", back=back))
+                query,
+                _reply_arguments(
+                    self._message(
+                        "Inspection is unavailable on this machine.", back=back, back_label=up
+                    )
+                ),
             )
             return
         await self._render(
             query,
-            _reply_arguments(self._message(f"<pre>{escape(result.text)}</pre>", back=back)),
+            _reply_arguments(
+                self._message(
+                    inspection_text("" if record is None else session_label(record), result),
+                    back=back,
+                    back_label=up,
+                )
+            ),
         )
         if result.attachment is not None and result.filename is not None:
             # Captured panes carry whatever the agent printed — credentials, paths, whole
@@ -2437,7 +2532,9 @@ class PrivateBotBoundary:
             # an OOM kill, or a terminal crash. Reconciliation ends the record on its next
             # pass, so this only has to answer the press rather than raise into the handler.
             return None
-        return inspect_capture(captured.encode())
+        return inspect_capture(
+            captured.encode(), telegram_limit=MAX_TELEGRAM_TEXT_UNITS - HEADING_UNITS
+        )
 
     async def _begin_guided_text_entry(self, query, action: str, entity_id: str) -> None:
         """Ask for a value, in the live view and nowhere else.
@@ -2459,7 +2556,7 @@ class PrivateBotBoundary:
         await self._abandon_entry(bot)
         schedule = self._schedule_state.snapshot() if entry_action.startswith("schedule.") else None
         entry = _TextEntry(entry_action, entity_id, schedule=schedule)
-        await self._render(query, _reply_arguments(self._entry_screen(entry)))
+        await self._render(query, _reply_arguments(await self._entry_screen(entry)))
         self._save_entry(entry)
 
     def _pending_notice(self, action: str, entity_id: str = "") -> str | None:
@@ -2470,7 +2567,20 @@ class PrivateBotBoundary:
         action. That used to be a lookup of remembered confirmation state; it is now readable
         from the action alone.
         """
-        return _PENDING_NOTICES.get(as_drawn_now(action, entity_id)[0])
+        line = _PENDING_NOTICES.get(as_drawn_now(action, entity_id)[0])
+        return None if line is None else f"{line[0]} — {line[1]}…"
+
+    async def _pending_screen(self, action: str, entity_id: str) -> RenderedMessage:
+        """The same words on the screen, naming the session by its number where it is about one."""
+        doing, waits_for = _PENDING_NOTICES[as_drawn_now(action, entity_id)[0]]
+        if action not in _PROJECT_READS and _flow_of(action) == "sessions":
+            try:
+                record = await self._record(_session_scope(entity_id))
+            except Exception:
+                record = None
+            if record is not None:
+                doing = f"{doing} #{record.display.sequence}"
+        return render_message(pending_line(doing, waits_for))
 
     async def _records(self) -> tuple[SessionRecord, ...]:
         """The listable records, without the readiness pass.
@@ -2600,9 +2710,9 @@ class PrivateBotBoundary:
                 # reading names off a list in. The gap close belongs to the listing reads,
                 # which run when the owner is looking at a list of projects and waiting.
                 (named,) = with_project_names((record,), self.catalogue)
-                # The compact identity the redesign gives every two-line row, with the
-                # sequence outside it -- the notification renders both on one plain line.
-                return f"{session_identity(named)} #{named.display.sequence}"
+                # The subject every notification names a session by, carrying the number its
+                # Open button says.
+                return session_subject(self.icons, named)
         return None
 
     def _provider_name(self, profile_id: str) -> str:
@@ -2622,17 +2732,21 @@ class PrivateBotBoundary:
     ) -> RenderedMessage:
         """Keep contextual actions on their message."""
         rows = list(keyboard)
-        if back is not None:
-            rows.append((Button(back_label, back),))
         entry = self._awaiting_text.get(self._entry_key)
         if entry and entry.suspended:
             identity = _entry_identity(entry)
             rows.append(
                 (
-                    Button("Return to input", self._callback("entry.resume", identity)),
-                    Button("Cancel input", self._callback("entry.cancel", identity)),
+                    button(
+                        "entry.resume", "Return to input", self._callback("entry.resume", identity)
+                    ),
+                    button(
+                        "entry.cancel", "Cancel input", self._callback("entry.cancel", identity)
+                    ),
                 )
             )
+        if back is not None:
+            rows.append((Button(back_label, back),))
         return render_message(text, tuple(rows))
 
     def _callback(self, action: str, entity_id: str, *, mutation: bool = False) -> str:
@@ -2649,31 +2763,51 @@ class PrivateBotBoundary:
             mutation=mutation,
         )
 
-    def _entry_screen(self, entry: _TextEntry, notice: str | None = None) -> RenderedMessage:
-        """The screen of an open step: why the last answer was refused, the question, Cancel."""
-        words = _GUIDED_TEXT_ENTRY.get(
-            entry.action, "Reply with a label, or send Skip, Cancel, or Back."
+    async def _entry_screen(self, entry: _TextEntry, notice: str | None = None) -> RenderedMessage:
+        """The screen of an open step: why the last answer was refused, what to send, Cancel."""
+        mark, title, sentence = _GUIDED_TEXT_ENTRY.get(
+            entry.action, ("session.message", "Your answer", "Send it as a message.")
         )
-        if entry.action not in {
-            "session.form.type",
-            "session.queue.replace",
-            "settings.model.edit",
-        }:
-            # The literal-prefix escape belongs to the steps that read a navigation label. An
-            # answer to a question is data, and telling the owner to prefix it with `=` would
-            # invite them to alter the very sentence the agent is waiting for.
-            words += (
-                " To enter a navigation label literally, prefix it with = (for example, =Limits)."
-            )
-        text = escape(words) if notice is None else f"{escape(notice)}\n\n{escape(words)}"
-        cancel = Button("Cancel", self._callback("entry.cancel", _entry_identity(entry)))
+        about = await self._entry_subject(entry)
+        text = (
+            f"{notice_line(notice)}{MARKS[mark].glyph} <b>{title}</b>"
+            f"{f' · {escape(about)}' if about else ''}\n{escape(sentence, quote=False)}"
+        )
+        cancel = button(
+            "entry.cancel", "Cancel", self._callback("entry.cancel", _entry_identity(entry))
+        )
         if entry.action == "settings.model.edit":
-            own = Button(
+            own = button(
+                "settings.model",
                 "Use the agent's own",
                 self._callback("settings.model.clear", entry.entity_id, mutation=True),
             )
             return self._message(text, ((own, cancel),))
         return self._message(text, ((cancel,),))
+
+    async def _entry_subject(self, entry: _TextEntry) -> str:
+        """What an open step is about, in plain words; empty where that is gone or is nothing."""
+        if entry.action == "project.name":
+            return entry.entity_id
+        if entry.action in {"session.rename", "session.message"}:
+            record = await self._record(entry.entity_id)
+            return "" if record is None else session_label(record)
+        if entry.action == "session.form.type":
+            return await self.sessions.form_place(entry.entity_id)
+        if entry.action == "session.queue.replace":
+            return await self.sessions.queue_place(entry.entity_id)
+        if entry.action in {"schedule.time", "schedule.message"}:
+            draft = self._schedule_state.draft
+            if draft is None:
+                return ""
+            agent = self._provider_name(draft.profile_id)
+            return f"{agent} in {project_name(draft.project_id, self.catalogue)}"
+        if entry.action == "settings.model.edit":
+            try:
+                return self._provider_name(split_model_entity(entry.entity_id)[0])
+            except ValueError:
+                return ""
+        return ""
 
 
 def build_private_bot(
@@ -2752,6 +2886,7 @@ def build_private_bot(
                     else bot.backend.early_reset_notice.read
                 ),
                 notices=notice_store,  # type: ignore[arg-type]
+                icon_for=bot.icons.text,
             ),
         )
     if bot.backend.rollovers is not None:
@@ -2764,6 +2899,10 @@ def build_private_bot(
                 flood=bot.flood,
                 notices=notice_store,  # type: ignore[arg-type]
                 settled=rollover_settled,
+                icons=bot.icons,
+                session=bot._record,  # noqa: SLF001
+                callbacks=bot.callbacks,
+                owner_user_id=owner_user_id,
             ),
         )
     if bot.backend.sessions is not None:
@@ -2774,6 +2913,7 @@ def build_private_bot(
                 view=bot.view,
                 project_name=bot._project_name,  # noqa: SLF001 -- the cycle this factory pays
                 flood=bot.flood,
+                icons=bot.icons,
             ),
         )
     if bot.backend.sessions is not None:
@@ -2786,6 +2926,8 @@ def build_private_bot(
                 notices=notice_store,
                 project_name=bot._project_name,  # noqa: SLF001 -- the cycle this factory closes
                 flood=bot.flood,
+                callbacks=bot.callbacks,
+                owner_user_id=owner_user_id,
                 retries_failure=(
                     None
                     if bot.backend.permission_presets is None
@@ -2809,6 +2951,10 @@ def build_private_bot(
                 # The catalogue's own name for the project, the one every screen shows.
                 project_name=bot._project_name,  # noqa: SLF001 -- the cycle this factory pays
                 flood=bot.flood,
+                icons=bot.icons,
+                session=bot._record,  # noqa: SLF001
+                callbacks=bot.callbacks,
+                owner_user_id=owner_user_id,
             ),
         )
     if trust_store is not None:
@@ -2823,6 +2969,8 @@ def build_private_bot(
                 owner_user_id=owner_user_id,
                 trust_dialogs=bot.trust_dialogs,
                 redraw_sessions=bot._redraw_trust_anchor,
+                icons=bot.icons,
+                project_name=bot._project_name,  # noqa: SLF001
             ),
         )
     return bot

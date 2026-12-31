@@ -155,7 +155,7 @@ async def test_only_the_stopped_sessions_alert_retires_across_restart(tmp_path, 
                 a_alert.message_id,
                 b_alert.message_id,
             }
-            b_open = _button(b_alert, "Open session")
+            b_open = _button(b_alert, f"Open #{b.display.sequence}")
 
             # Return the precise refusal LiveView turns into False. On the old code
             # this discards the standing row while the obsolete keyboard survives.

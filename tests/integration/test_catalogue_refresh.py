@@ -17,6 +17,7 @@ from remote_agents.adapters.projects.registry_writer import RegistryProjectRecor
 from remote_agents.adapters.projects.workspace import FilesystemProjectWorkspace
 from remote_agents.adapters.sqlite.database import open_database
 from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
+from remote_agents.adapters.telegram.labels import unmarked
 from remote_agents.adapters.telegram.service import PrivateBotBoundary, build_private_bot
 from remote_agents.adapters.tmux.gateway import TmuxGateway
 from remote_agents.adapters.tmux.runtime import TmuxTerminal
@@ -346,7 +347,7 @@ async def test_ranked_catalogue_puts_the_recently_used_project_first_everywhere(
     )
     assert boundary.catalogue[0].name == "new-project"
     for screen in (listed, found):
-        assert screen.keyboard[0][0].text == "new-project", screen.text
+        assert unmarked(screen.keyboard[0][0].text) == "new-project", screen.text
 
 
 async def test_a_ranked_catalogue_is_re_read_on_the_next_refresh(
@@ -440,7 +441,7 @@ async def test_opening_launch_picks_up_a_project_created_outside_the_bot(
     _service(dev_root, registry_path).create(CreateProjectCommand("infra", "new-project"))
     projects = await boundary._reply_for("projects.open", "projects")
 
-    assert "new-project" in {text for text, _ in _buttons(projects)}
+    assert "new-project" in {unmarked(text) for text, _ in _buttons(projects)}
 
 
 async def test_paging_a_picker_does_not_re_read_the_catalogue(

@@ -165,6 +165,23 @@ AVAILABLE = tuple(
 )
 
 
+#: A mark per profile for the bot's buttons, which name an agent by its icon alone.
+GLYPHS = {name: f"[{name}]" for name in PROFILES}
+
+
+def _bot_agent(label: str) -> tuple[str, str]:
+    """The agent an icon-led button is for, and the rest of its label."""
+    glyph, rest = label.split(" ", 1)
+    return SHOWN[glyph.strip("[]")], rest
+
+
+def _bot_session_row(label: str) -> tuple[str, ...]:
+    agent, rest = _bot_agent(label)
+    number = re.match(r"#(\d+) · running · ", rest)
+    assert number is not None, label
+    return ("session", number[1], agent)
+
+
 def _session_row(text: str) -> tuple[str, ...]:
     """`#sequence` and the agent, off a row that also carries marks each surface draws its way."""
     number, agent = re.search(r"#(\d+)", text), re.search(r"demo · (\S+)", text)
@@ -173,7 +190,9 @@ def _session_row(text: str) -> tuple[str, ...]:
 
 
 async def _telegram(backend: Backend) -> Drawn:
-    bot = build_private_bot(7, 11, backend=backend, profiles=AVAILABLE, names=profile_names())
+    bot = build_private_bot(
+        7, 11, backend=backend, profiles=AVAILABLE, names=profile_names(), glyphs=GLYPHS
+    )
     chat = FakeChat(chat_id=11, owner_id=7)
     await bot.projects_command(chat.message_update("/projects"), None)
 
@@ -185,28 +204,44 @@ async def _telegram(backend: Backend) -> Drawn:
         token = next(data for text, data in buttons() if text == label)
         await bot.callback(chat.press(token, on=bot.view.anchor()), None)
 
-    await press("demo")
+    await press("📁 demo")
+    new_session = f"➕ {NEW_SESSION}"
     rows: list[tuple[str, ...]] = []
     turning = True
     while turning:
         labels = [text for text, _data in buttons()]
-        fixed = labels.index(NEW_SESSION)
+        fixed = labels.index(new_session)
         if not rows:
-            rows += [*map(_session_row, labels[:fixed]), (NEW_SESSION,)]
-        rows += [
-            ("history", *text.split(" · ", 2))
-            for text in labels[fixed + 1 :]
-            if text not in {"Newer", "Older", "Back"}
-        ]
-        turning = "Older" in labels
+            rows += [*map(_bot_session_row, labels[:fixed]), (NEW_SESSION,)]
+        for text in labels[fixed + 1 :]:
+            if text not in {"‹ Newer", "Older ›", "‹ Projects"}:
+                agent, rest = _bot_agent(text)
+                rows.append(("history", agent, *rest.split(" · ", 1)))
+        turning = "Older ›" in labels
         if turning:
-            await press("Older")
-    last_line = unescape(chat.messages[bot.view.anchor()].text).splitlines()[-1]
-    said = re.search(r"did not answer$|^No earlier sessions$", last_line)
+            await press("Older ›")
+    lines = unescape(chat.messages[bot.view.anchor()].text).splitlines()
+    said = lines[-1] if re.search(r"did not answer$|^No earlier sessions$", lines[-1]) else None
+    history = sum(row[0] == "history" for row in rows)
+    if history:
+        assert f"{history} earlier" in lines[1], lines
+    elif said is None:
+        # Sessions are open and the count line leaves the zero part out: that is how the bot
+        # says there are no earlier ones.
+        assert lines[1] == f"{len(rows) - 1} open", lines
+        said = "No earlier sessions"
 
-    await press(NEW_SESSION)
-    choice = tuple(text for text, _data in buttons() if text != "Back")
-    return Drawn(tuple(rows), last_line if said else None, _choice(choice))
+    await press(new_session)
+    agents = [_bot_agent(text)[1] for text, _data in buttons() if text.startswith("[")]
+    others = [text for text, _data in buttons() if not text.startswith(("[", "‹"))]
+    assert others == ["🛡️ Permissions", "⏰ Schedule"], others
+    await press("🛡️ Permissions")
+    picks = []
+    for text, _data in buttons():
+        if text != "‹ New session":
+            name, value = _bot_agent(text)[1].split(": ", 1)
+            picks.append(f"{name} launch permissions {value}")
+    return Drawn(tuple(rows), said, _choice((*agents, *picks, "⏰ Schedule")))
 
 
 async def _tui(backend: Backend) -> Drawn:

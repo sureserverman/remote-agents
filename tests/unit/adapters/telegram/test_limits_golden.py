@@ -164,7 +164,7 @@ async def test_the_limits_screen_is_the_golden_text(
 ) -> None:
     rendered = await _boundary(monkeypatch, rows).sessions.limits_reply()
 
-    assert _starred(rendered.text) == _golden(name).rstrip("\n")
+    assert _starred(rendered.text) == "📊 " + _golden(name).rstrip("\n")
 
 
 @pytest.mark.parametrize("stale, said", [(None, "$7.60 left"), ("3h", "$7.60 left as of 3h")])
@@ -198,7 +198,9 @@ async def test_both_limits_screens_call_the_agent_by_its_name(fails: bool) -> No
     page = (await bot.sessions.limits_reply()).text
     block = await bot.sessions._limit_block()
 
-    assert "<b>grok</b>" in page and "<code>grok" in block
+    assert "<b>grok</b>" in page
+    # The list's line is for a live reading only: a read that failed leaves it out whole.
+    assert ("<code>grok" in block) is not fails and bool(block) is not fails
     assert "cursor-agent" not in page + block
 
 
@@ -294,15 +296,15 @@ async def test_the_read_time_is_the_local_clock_time_of_the_read_before_any_page
     monkeypatch.setattr(
         sessions_module,
         "limits_pages",
-        lambda rows: limits_pages(rows, budget=300),
+        lambda rows, icons=None: limits_pages(rows, budget=300, icons=icons),
     )
     expected = instant.astimezone().strftime("%H:%M")
 
     first = await bot.sessions.limits_reply()
     second = await bot.sessions.limits_reply(2)
 
-    assert first.text.startswith(f"<b>Limits</b> · read {expected} · 1/")
-    assert second.text.startswith(f"<b>Limits</b> · read {expected} · 2/")
+    assert first.text.startswith(f"📊 <b>Limits</b> · read {expected} · page 1/")
+    assert second.text.startswith(f"📊 <b>Limits</b> · read {expected} · page 2/")
     assert "\n\n<b>claude</b>" in first.text
 
 

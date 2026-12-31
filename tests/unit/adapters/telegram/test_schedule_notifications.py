@@ -18,6 +18,10 @@ from remote_agents.ports.agent_server import ServerHold
 from remote_agents.ports.schedules import Repeat, Schedule
 
 FIRE = datetime(2026, 10, 2, 7, 0, tzinfo=UTC)
+_STARTED = "⏰ <b>Scheduled run started</b>\nremote-agents · claude"
+_SKIPPED_LIMIT = (
+    "⏰ <b>Scheduled run skipped</b>\nremote-agents · claude\nClaude is at its usage limit."
+)
 
 
 def _report(outcome: FireOutcome, **fields) -> FireReport:
@@ -55,13 +59,15 @@ def test_every_outcome_the_policy_tells_has_wording(outcome: FireOutcome) -> Non
     assert outcome in _SAMPLE, f"no sample report for {outcome}; add one and its wording"
     text = _message(_report(outcome, **_SAMPLE[outcome]))
     if schedule_told(outcome):
-        assert text.startswith("Scheduled: claude in remote-agents "), text
+        head, about = text.split("\n")[:2]
+        assert head.startswith("⏰ <b>Scheduled run ") and head.endswith("</b>"), text
+        assert about == "remote-agents · claude", text
     else:
         assert text == ""
 
 
 def test_started_reads_as_the_owner_asked() -> None:
-    assert _message(_report(FireOutcome.STARTED)) == "Scheduled: claude in remote-agents started"
+    assert _message(_report(FireOutcome.STARTED)) == _STARTED
 
 
 @pytest.mark.parametrize(
@@ -80,7 +86,7 @@ def test_started_reads_as_the_owner_asked() -> None:
 )
 def test_a_prompt_not_typed_says_why_and_that_the_session_is_open(reason, words) -> None:
     text = _message(_report(FireOutcome.NOT_TYPED, session_id="x", reason=reason))
-    assert text.startswith("Scheduled: claude in remote-agents started, but its message was not")
+    assert text.startswith(f"{_STARTED}\nIts message was not typed")
     assert words in text
     assert "the session is open" in text
 
@@ -88,16 +94,18 @@ def test_a_prompt_not_typed_says_why_and_that_the_session_is_open(reason, words)
 def test_a_skip_says_why_in_words() -> None:
     limit = _message(_report(FireOutcome.SKIPPED_LIMIT))
     previous = _message(_report(FireOutcome.SKIPPED_PREVIOUS, session_id="prev"))
-    assert limit == "Scheduled: claude in remote-agents skipped — claude is at its usage limit"
+    assert limit == _SKIPPED_LIMIT
     assert previous == (
-        "Scheduled: claude in remote-agents skipped — its previous run is still working"
+        "⏰ <b>Scheduled run skipped</b>\nremote-agents · claude\n"
+        "Its previous run is still working."
     )
 
 
 def test_a_missed_run_says_how_late() -> None:
     text = _message(_report(FireOutcome.MISSED, late_by=timedelta(minutes=47)))
     assert text == (
-        "Scheduled: claude in remote-agents missed — the service was down at its time (47m late)"
+        "⏰ <b>Scheduled run missed</b>\nremote-agents · claude\n"
+        "The service was down at its time (47m late)."
     )
 
 
@@ -113,7 +121,7 @@ def test_a_failed_launch_says_so() -> None:
 )
 def test_a_launch_that_started_no_pane_says_why(reason: str) -> None:
     text = _message(_report(FireOutcome.LAUNCH_FAILED, reason=reason))
-    assert "did not start — " in text
+    assert "<b>Scheduled run did not start</b>" in text
     assert "did not become ready" not in text
     assert "the launch failed" not in text
 
@@ -153,18 +161,15 @@ async def test_each_fire_is_one_message() -> None:
     await notifier.notify(_report(FireOutcome.SKIPPED_LIMIT))
 
     assert [sent["text"] for sent in view.sent] == [
-        "Scheduled: claude in remote-agents started",
-        "Scheduled: claude in remote-agents skipped — claude is at its usage limit",
+        _STARTED,
+        _SKIPPED_LIMIT,
     ]
     assert all(sent["parse_mode"] == "HTML" for sent in view.sent)
 
 
 def test_a_session_that_ended_before_its_message_is_not_called_open() -> None:
     text = _message(_report(FireOutcome.NOT_TYPED, session_id="x", reason="not_running"))
-    assert text == (
-        "Scheduled: claude in remote-agents started, but its session ended before its message "
-        "could be typed"
-    )
+    assert text == (f"{_STARTED}\nIts session ended before its message could be typed.")
 
 
 def test_a_launch_error_is_named_and_escaped() -> None:
@@ -172,8 +177,8 @@ def test_a_launch_error_is_named_and_escaped() -> None:
         _report(FireOutcome.LAUNCH_FAILED, reason="launch_error", detail="RuntimeError: <tmux>")
     )
     assert text == (
-        "Scheduled: claude in remote-agents did not start — the launch failed: "
-        "RuntimeError: &lt;tmux&gt;"
+        "⏰ <b>Scheduled run did not start</b>\nremote-agents · claude\n"
+        "The launch failed: RuntimeError: &lt;tmux&gt;."
     )
 
 
@@ -200,7 +205,7 @@ async def test_a_refused_message_is_sent_on_the_next_pass_and_not_twice() -> Non
     await notifier.pass_once()
     await notifier.pass_once()
 
-    assert [sent["text"] for sent in view.sent] == ["Scheduled: claude in remote-agents started"]
+    assert [sent["text"] for sent in view.sent] == [_STARTED]
 
 
 async def test_a_refused_message_is_held_for_ten_minutes_then_given_up() -> None:
@@ -215,7 +220,7 @@ async def test_a_refused_message_is_held_for_ten_minutes_then_given_up() -> None
     for minutes in range(1, 10):
         clock[0] = FIRE + timedelta(minutes=minutes)
         await notifier.pass_once()
-    assert notifier.pending == ("Scheduled: claude in remote-agents started",)
+    assert notifier.pending == (_STARTED,)
     clock[0] = FIRE + timedelta(minutes=10)
     await notifier.pass_once()
     assert notifier.pending == ()
@@ -269,6 +274,6 @@ def test_the_bot_names_the_project_from_its_catalogue_and_wires_the_notifier() -
             _report(FireOutcome.STARTED),
             project_name=with_book._project_name("p-opaque"),  # noqa: SLF001
         )
-        == "Scheduled: claude in remote-agents started"
+        == _STARTED
     )
     assert with_book._project_name("gone") == "gone"  # noqa: SLF001

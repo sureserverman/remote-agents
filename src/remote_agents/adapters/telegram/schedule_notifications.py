@@ -1,6 +1,6 @@
 """The one message a schedule's fire sends: what happened, and why in words (DEC-010).
 
-`Scheduled: claude in remote-agents started` -- and, where it did not, the reason: skipped for a
+`⏰ <b>Scheduled run started</b>`, the subject -- and, where it did not, the reason: skipped for a
 limit or a run still working, missed while the service was down, started with its message not
 typed. (The word for what is typed is `message` in this package, DEC-075.) One message per
 fire (DEC-031 as amended); whether a fire is told at all is
@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from html import escape
@@ -22,11 +22,20 @@ from html import escape
 from telegram.constants import ParseMode
 
 from remote_agents.adapters.telegram.flood import FloodGate
+from remote_agents.adapters.telegram.grammar import notice
+from remote_agents.adapters.telegram.labels import MARKS, AgentIcons
+from remote_agents.adapters.telegram.notifications import (
+    attach_open,
+    session_subject,
+    unnumbered_subject,
+)
 from remote_agents.application.notification_policy import schedule_told
 from remote_agents.application.permission_apply import PERMISSIONS_HELD
 from remote_agents.application.relative_time import span
 from remote_agents.application.schedules import STARTUP_PATIENCE, FireOutcome, FireReport
 from remote_agents.domain.cli_generation import launch_token
+from remote_agents.domain.models import SessionRecord
+from remote_agents.ports.callback_state import CallbackStatePort
 
 _LOG = logging.getLogger(__name__)
 
@@ -59,36 +68,70 @@ _NOT_STARTED = {
 }
 
 
-def schedule_message(report: FireReport, *, project_name: str) -> str:
-    """The sentence for one fire, or nothing for a fire the policy does not tell."""
+def _sentence(why: str) -> str:
+    """A reason's own words as a sentence: only its first letter and its final stop change."""
+    return f"{why[:1].upper()}{why[1:]}" + ("" if why.endswith(".") else ".")
+
+
+#: The outcomes that leave a session of this fire behind, which the notice names and opens.
+_LEFT_A_SESSION = (FireOutcome.STARTED, FireOutcome.NOT_TYPED)
+
+
+def schedule_message(
+    report: FireReport,
+    *,
+    project_name: str,
+    icons: AgentIcons = AgentIcons(),
+    record: SessionRecord | None = None,
+) -> str:
+    """The notice for one fire, or nothing for a fire the policy does not tell.
+
+    `record` is the session the fire started, while it is still one."""
     if not schedule_told(report.outcome):
         return ""
-    agent = escape(launch_token(str(report.schedule.profile_id)))
-    head = f"Scheduled: {agent} in {escape(project_name)}"
+    profile = report.schedule.profile_id
+    agent = escape(launch_token(str(profile)))
+    about = (
+        unnumbered_subject(icons, profile, project_name, agent)
+        if record is None
+        else session_subject(icons, record, project_name)
+    )
+    headline, why = _outcome_words(report, agent)
+    return notice(
+        MARKS["schedule"].glyph,
+        f"Scheduled run {headline}",
+        about,
+        _sentence(why) if why else "",
+    )
+
+
+def _outcome_words(report: FireReport, agent: str) -> tuple[str, str]:
+    """What the headline says became of the run, and why, as markup."""
     outcome = report.outcome
     if outcome is FireOutcome.STARTED:
-        return f"{head} started"
+        return "started", ""
     if outcome is FireOutcome.NOT_TYPED:
         if report.reason == "not_running":
-            return f"{head} started, but its session ended before its message could be typed"
+            return "started", "its session ended before its message could be typed"
         why = _NOT_TYPED.get(report.reason or "", "it could not be typed")
-        return f"{head} started, but its message was not typed — {why}; the session is open"
+        return "started", f"its message was not typed — {why}; the session is open"
     if outcome is FireOutcome.LAUNCH_FAILED:
         why = _NOT_STARTED.get(report.reason or "", "the launch failed")
         if report.detail:
             why = f"{why}: {escape(report.detail)}"
-        return f"{head} did not start — {why}"
+        return "did not start", why
     if outcome is FireOutcome.MISSED:
         late = span(int(report.late_by.total_seconds())) if report.late_by else "too"
-        return f"{head} missed — the service was down at its time ({late} late)"
+        return "missed", f"the service was down at its time ({late} late)"
     if outcome is FireOutcome.SKIPPED_LIMIT:
-        return f"{head} skipped — {agent} is at its usage limit"
+        return "skipped", f"{agent} is at its usage limit"
     if outcome is FireOutcome.SKIPPED_PREVIOUS:
-        return f"{head} skipped — its previous run is still working"
+        return "skipped", "its previous run is still working"
     if outcome is FireOutcome.DUPLICATE:
         return (
-            f"{head} may have started before a restart, and its message was not typed — "
-            "check its sessions"
+            "may have started",
+            "it may have started before a restart, and its message was not typed — "
+            "check its sessions",
         )
     raise AssertionError(f"no wording for {outcome!r}")
 
@@ -96,6 +139,8 @@ def schedule_message(report: FireReport, *, project_name: str) -> str:
 @dataclass
 class _Held:
     text: str
+    record: SessionRecord | None = None
+    """The session its `↗ Open #n` leads to."""
     refused_since: datetime | None = None
 
 
@@ -115,8 +160,17 @@ class ScheduleNotifier:
         project_name: Callable[[str], str],
         flood: FloodGate | None = None,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
+        icons: AgentIcons = AgentIcons(),
+        session: Callable[[str], Awaitable[SessionRecord | None]] | None = None,
+        callbacks: CallbackStatePort | None = None,
+        owner_user_id: int = 0,
     ) -> None:
         self._view = view
+        self._icons = icons
+        #: The session by id while it is still one, and what mints its Open button.
+        self._session = session
+        self._callbacks = callbacks
+        self._owner_user_id = owner_user_id
         self._project_name = project_name
         self._flood = flood if flood is not None else FloodGate()
         self._now = now
@@ -134,11 +188,15 @@ class ScheduleNotifier:
 
     async def notify(self, report: FireReport) -> None:
         """Queue the fire's message and send what is outstanding. Never raises."""
+        record = await self._started(report)
         text = schedule_message(
-            report, project_name=self._project_name(str(report.schedule.project_id))
+            report,
+            project_name=self._project_name(str(report.schedule.project_id)),
+            icons=self._icons,
+            record=record,
         )
         if text:
-            self._pending.append(_Held(text))
+            self._pending.append(_Held(text, record))
         await self.pass_once()
 
     async def pass_once(self) -> None:
@@ -151,7 +209,7 @@ class ScheduleNotifier:
                     return
                 held = self._pending[0]
                 try:
-                    await self._view.send_apart(  # type: ignore[attr-defined]
+                    message_id = await self._view.send_apart(  # type: ignore[attr-defined]
                         self._bot, {"text": held.text, "parse_mode": ParseMode.HTML}
                     )
                 except Exception:
@@ -162,3 +220,30 @@ class ScheduleNotifier:
                         self._pending.remove(held)
                     return
                 self._pending.remove(held)
+                await self._offer_open(held.record, message_id)
+
+    async def _started(self, report: FireReport) -> SessionRecord | None:
+        if (
+            report.outcome not in _LEFT_A_SESSION
+            or report.session_id is None
+            or self._session is None
+        ):
+            return None
+        try:
+            return await self._session(report.session_id)
+        except Exception:
+            _LOG.warning("a schedule notice could not name its session")
+            return None
+
+    async def _offer_open(self, record: SessionRecord | None, message_id: int) -> None:
+        if record is None or self._callbacks is None:
+            return
+        await attach_open(
+            self._bot,
+            self._callbacks,
+            owner_user_id=self._owner_user_id,
+            chat_id=self._view.chat_id,  # type: ignore[attr-defined]
+            session_id=str(record.session_id),
+            number=record.display.sequence,
+            message_id=message_id,
+        )

@@ -1,5 +1,6 @@
 """Owner journeys preserve one shared default, and the bot's optional session override."""
 
+import re
 from dataclasses import replace
 from datetime import UTC, datetime
 from html import unescape
@@ -8,11 +9,13 @@ from types import SimpleNamespace
 import pytest
 import settings_page
 from backends import SessionUseCaseDouble, backend_for
+from bot_screens import card_rows
 from fake_telegram import FakeChat
 from textual.widgets import OptionList
 from tui_feedback import announcements
 
 from remote_agents.adapters.agents.registry import provider_descriptors
+from remote_agents.adapters.telegram.grammar import STALE
 from remote_agents.adapters.telegram.presenters import unpadded
 from remote_agents.adapters.telegram.service import build_private_bot, unmarked
 from remote_agents.adapters.tui.app import RemoteAgentsTui
@@ -185,7 +188,24 @@ def button(message, prefix):
 
 async def press(bot, chat, prefix):
     message = chat.content_messages[-1]
+    if prefix.endswith(" launch permissions") and "<b>New session</b>" in message.text:
+        # New session has one button for the list of agents, where each has its row.
+        await press(bot, chat, "Permissions")
+        await press(bot, chat, prefix.removesuffix(" launch permissions") + ": ")
+        return
     await bot.callback(chat.press(button(message, prefix), on=message.message_id), None)
+
+
+async def press_history(bot, chat, description):
+    """A history row is `age · description`, its agent the button's icon."""
+    message = chat.content_messages[-1]
+    (token,) = (
+        item.callback_data
+        for row in message.reply_markup.inline_keyboard
+        for item in row
+        if unpadded(item.text).endswith(f" · {description}")
+    )
+    await bot.callback(chat.press(token, on=message.message_id), None)
 
 
 async def select(app, pilot, key):
@@ -239,7 +259,9 @@ async def test_settings_on_both_surfaces_persist_the_same_explicit_choices(
         await select(app, pilot, choice.value)
         assert await settings.read(CODEX) == choice.value
     reopened = await bot.settings._permission_question("settings", "codex")
-    assert any(item.text == f"{choice.label} ✓" for row in reopened.keyboard for item in row)
+    assert any(
+        unmarked(item.text) == f"{choice.label} ✓" for row in reopened.keyboard for item in row
+    )
 
 
 @pytest.mark.parametrize("resume", [False, True], ids=["fresh", "resume"])
@@ -261,7 +283,7 @@ async def test_only_the_bots_launch_carries_a_deliberate_override(settings, choi
     bot.callbacks.bind_pending(11, chat.content_messages[-1].message_id)
     if resume:
         anchor = chat.content_messages[-1].message_id
-        await press(bot, chat, "codex · ")
+        await press_history(bot, chat, "saved work")
         entity = f"pp1:{choice.value}:{SUMMARY.reference}"
         stored = bot.callbacks.create("resume.confirm", entity, 7, 11, anchor, mutation=True)
         await bot.callback(chat.press(stored, on=anchor), None)
@@ -485,7 +507,7 @@ async def test_open_surfaces_refresh_after_another_process_saves(settings, tmp_p
             for i in range(options.option_count)
         )
         screen = await bot.settings._permission_question("settings", "codex")
-        assert any(item.text == "Ask me ✓" for row in screen.keyboard for item in row)
+        assert any(unmarked(item.text) == "Ask me ✓" for row in screen.keyboard for item in row)
 
 
 @pytest.mark.parametrize(
@@ -561,6 +583,12 @@ def _bot_rows(message, split):
     items = [item for row in message.reply_markup.inline_keyboard for item in row]
     labels = [unmarked(unpadded(item.text)) for item in items]
     return dict(label.split(split, 1) for label in labels if "launch permissions" in label)
+
+
+def _new_session_rows(message):
+    """The permissions New session says each agent would start with, off its table."""
+    rows = re.findall(r"<code>(\S+) +(.*?)</code>", message.text)
+    return {f"{agent} launch permissions": unescape(word) for agent, word in rows}
 
 
 def _app_rows(app):
@@ -694,7 +722,7 @@ async def test_a_choice_for_one_agent_never_reaches_another(every, picked, start
     await bot.launch_command(chat.message_update("/launch"), None)
     for label in ("fixture", "New session", row, "Full access"):
         await press(bot, chat, label)
-    assert _bot_rows(chat.content_messages[-1], ": ")[row].startswith("Full access")
+    assert _new_session_rows(chat.content_messages[-1])[row].startswith("Full access")
     await press(bot, chat, AGENTS[started])
     assert [(c.profile_id, c.permissions) for c in sessions.commands] == [(started, expected)]
 
@@ -712,7 +740,7 @@ async def test_a_list_that_names_a_default_starts_it_though_it_changed_since(eve
     await bot.launch_command(chat.message_update("/launch"), None)
     for label in ("fixture", "New session"):
         await press(bot, chat, label)
-    assert row in _bot_rows(chat.content_messages[-1], ": ")
+    assert _new_session_rows(chat.content_messages[-1])[row]
     app = _every_app(every, sessions)
     async with app.run_test() as pilot:
         app.selection = LaunchSelection(project=PROJECT)
@@ -735,7 +763,7 @@ async def test_a_second_pick_keeps_the_first(every):
     picks = ("Claude launch permissions", "Ask me", "Codex launch permissions", "Full access")
     for label in ("fixture", "New session", *picks):
         await press(bot, chat, label)
-    rows = _bot_rows(chat.content_messages[-1], ": ")
+    rows = _new_session_rows(chat.content_messages[-1])
     assert (rows["Claude launch permissions"], rows["Codex launch permissions"]) == (
         "Ask me",
         "Full access",
@@ -744,9 +772,10 @@ async def test_a_second_pick_keeps_the_first(every):
     for label in ("Claude launch permissions", "Cancel", "Codex launch permissions"):
         await press(bot, chat, label)
     await press(bot, chat, "Current default")
-    assert _bot_rows(chat.content_messages[-1], ": ") == {
-        **ROWS,
+    assert _new_session_rows(chat.content_messages[-1]) == {
         "Claude launch permissions": "Ask me",
+        "Codex launch permissions": "Ask me",
+        "Grok launch permissions": "agent's own",
     }
     await press(bot, chat, "Claude")
     assert [(c.profile_id, c.permissions) for c in sessions.commands] == [
@@ -797,8 +826,7 @@ async def test_a_choice_drawn_before_it_named_its_agent_is_dropped(every):
     """`pp1:<preset>:<project>` from 0.91.0: it was Codex's, and the rows drawn say the default."""
     bot = _every_bot(every, Sessions())
     drawn = await bot.launch_resume._profiles_reply(f"pp1:full_access:{PROJECT.opaque_id}")
-    labels = [item.text for row in drawn.keyboard for item in row]
-    assert "Codex launch permissions: Ask me" in labels
+    assert _new_session_rows(drawn)["Codex launch permissions"] == "Ask me"
 
 
 @pytest.mark.parametrize("entity", ["pp1:approve_for_me:cursor-agent", "pp1:ask:opencode", "ask"])
@@ -806,7 +834,7 @@ async def test_a_default_the_agent_does_not_take_is_never_saved(every, entity):
     bot = _every_bot(every, Sessions())
     before = [await every.read(agent) for agent in AGENTS]
     result = await bot._reply_for("settings.permissions.set", entity, token="old", message_id=1)
-    assert "no longer available" in result["text"]
+    assert result["text"].startswith(STALE)
     assert [await every.read(agent) for agent in AGENTS] == before
 
 
@@ -853,14 +881,17 @@ async def test_both_surfaces_offer_opencodes_two_choices_on_a_pre_release_sessio
         profiles=profiles,
         names={"opencode": "OpenCode"},
     )
-    detail = await bot.sessions._detail_reply(str(sessions.record.session_id))
-    detail_labels = [unpadded(item.text) for row in detail.keyboard for item in row]
+    value = str(sessions.record.session_id)
+    detail = await bot.sessions._detail_reply(value)
+    detail_labels = [unpadded(item.text) for row in await card_rows(bot, value) for item in row]
     assert any(label.endswith("Permissions") for label in detail_labels)
     assert "not known until changed" in unescape(detail.text)
 
     question = await bot.sessions._live_permissions_question(str(sessions.record.session_id))
     offered = [
-        unpadded(button.text).removesuffix(" ✓") for row in question.keyboard for button in row
+        unmarked(unpadded(button.text)).removesuffix(" ✓")
+        for row in question.keyboard
+        for button in row
     ]
     assert "Ask me" in offered and "Full access" in offered
     assert "Approve for me" not in offered
@@ -909,7 +940,7 @@ async def test_both_surfaces_show_a_declaration_note_on_each_live_choice(setting
     bot = bot_for(noted, sessions)
     message = await bot.sessions._live_permissions_question(str(sessions.record.session_id))
     labels = [unpadded(item.text) for row in message.keyboard for item in row]
-    picks = [label for label in labels if label.startswith(("Approve for me", "Ask me"))]
+    picks = [label for label in labels if unmarked(label).startswith(("Approve for me", "Ask me"))]
     assert len(picks) == 2 and all(note in label for label in picks), labels
 
     app = app_for(noted, sessions)
@@ -995,7 +1026,7 @@ async def test_both_surfaces_answer_a_pick_from_the_pane_and_in_the_same_words(t
                     item
                     for row in question.keyboard
                     for item in row
-                    if unpadded(item.text).startswith("Ask me")
+                    if unmarked(unpadded(item.text)).startswith("Ask me")
                 ]
                 with patch.object(bot.sessions.callbacks, "claim_mutation", return_value=True):
                     reply = await bot.sessions._live_permissions_reply(
@@ -1018,4 +1049,5 @@ async def test_both_surfaces_answer_a_pick_from_the_pane_and_in_the_same_words(t
             rig.connection.close()
     assert "already" not in said["bot"]
     expected = "the pane is in bypass permissions" if draft else "now Ask me"
-    assert expected in said["bot"] and said["console"] in said["bot"], said
+    bot = said["bot"].lower()
+    assert expected.lower() in bot and said["console"].lower() in bot, said

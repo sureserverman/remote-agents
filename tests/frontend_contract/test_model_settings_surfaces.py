@@ -138,7 +138,7 @@ async def test_the_model_row_opens_a_typed_step_and_its_answer_is_stored() -> No
 
     await bot.callback(chat.press(_button(chat.messages[anchor], "Claude model")), None)
     assert [message.message_id for message in chat.content_messages] == [anchor]
-    assert chat.messages[anchor].text.startswith("Reply with the model name")
+    assert chat.messages[anchor].text.startswith("🧠 <b>Model</b>")
     assert "Cancel" in _labels(chat.messages[anchor])
     assert "Use the agent's own" in _labels(chat.messages[anchor])
 
@@ -162,7 +162,7 @@ async def test_a_refused_name_answers_with_the_rule_and_keeps_the_step_open() ->
 
     assert (await backend.model_defaults.read(claude)).model is None
     assert MODEL_NAME_RULE in chat.messages[anchor].text
-    assert "Reply with the model name" in chat.messages[anchor].text
+    assert "🧠 <b>Model</b>" in chat.messages[anchor].text
     await bot.text(chat.message_update("model-y"), None)
     assert (await backend.model_defaults.read(claude)).model == "model-y"
     assert "Claude model: model-y" in _labels(chat.messages[anchor])
@@ -359,7 +359,7 @@ async def test_a_stale_agents_own_clear_returns_to_the_page_with_a_back_button()
 
     assert (await settings.read(claude)).model == "model-y"
     labels = _labels(chat.messages[anchor])
-    assert "Back to Settings" in labels
+    assert "Settings" in labels
     assert "Claude model: model-y" in labels
     assert "Could not clear the model default" in chat.messages[anchor].text
 
@@ -374,7 +374,7 @@ async def test_a_no_level_effort_press_on_the_bot_writes_nothing() -> None:
 
     assert store.writes == []
     assert "declares no effort levels to choose here." in chat.messages[anchor].text
-    assert "Back to Settings" in _labels(chat.messages[anchor])
+    assert "Settings" in _labels(chat.messages[anchor])
 
 
 async def test_the_console_has_no_model_or_effort_row_for_an_agent_taking_no_default() -> None:

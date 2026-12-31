@@ -7,9 +7,11 @@ handed to the screen by a double that agreed with it in advance.
 """
 
 from datetime import UTC, datetime
+from html import unescape
 
 import pytest
 from backends import backend_for
+from bot_screens import card_rows
 from fake_tmux import FakeTerminal
 
 from remote_agents.adapters.telegram.service import build_private_bot
@@ -104,10 +106,10 @@ async def test_one_press_carries_the_direction_the_real_pane_read_implies(
     terminal.remote_control = _remote_control
     boundary = build_private_bot(7, 11, backend=backend_for(sessions=service))
 
-    detail = await boundary.sessions._detail_reply(str(record.session_id))
+    rows = await card_rows(boundary, str(record.session_id))
     token = next(
         button.callback_data
-        for row in detail.keyboard
+        for row in rows
         for button in row
         if button.text.endswith("Remote Control")
     )
@@ -118,4 +120,4 @@ async def test_one_press_carries_the_direction_the_real_pane_read_implies(
 
     assert terminal.remote_control_states == [], "the reading was consumed by the press"
     assert asked == [carried]
-    assert remote_control_result(reading, None, carried) in reply["text"]
+    assert remote_control_result(reading, None, carried) in unescape(reply["text"])

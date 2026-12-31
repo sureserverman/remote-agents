@@ -124,7 +124,7 @@ async def test_a_project_created_in_the_wizard_launches_through_the_ordinary_pat
         )
 
         areas = await boundary._reply_for("project.open", "areas")
-        assert ("infra", _callback_for(areas, "infra")) in _buttons(areas)
+        assert ("📁 infra", _callback_for(areas, "📁 infra")) in _buttons(areas)
         boundary._awaiting_text[(OWNER, CHAT)] = _TextEntry("project.name", "infra")
         entry = FakeMessage("brand-new")
         await boundary.text(FakeUpdate(entry), None)
@@ -138,18 +138,20 @@ async def test_a_project_created_in_the_wizard_launches_through_the_ordinary_pat
         created = await boundary._reply_for(
             "project.confirm",
             "infra|brand-new",
-            token=_callback_for(review, "Create"),
+            token=_callback_for(review, "✅ Create"),
             message_id=entry.message_id,
         )
 
-        assert "Project created" in str(created["text"])
+        assert "<b>Project created</b>" in str(created["text"])
         assert (dev_root / "infra" / "brand-new").is_dir()
 
         projects = await boundary._reply_for("projects.open", "projects")
         opaque = next(
             project.opaque_id for project in boundary.catalogue if project.name == "brand-new"
         )
-        assert any(data == _callback_for(projects, "brand-new") for _, data in _buttons(projects))
+        assert any(
+            data == _callback_for(projects, "📁 brand-new") for _, data in _buttons(projects)
+        )
         profiles = await boundary._reply_for("launch.agents", opaque)
         # The agent button carries the mutation now: pressing it is the launch, with no
         # review screen in between.
@@ -157,7 +159,7 @@ async def test_a_project_created_in_the_wizard_launches_through_the_ordinary_pat
             "launch.profile", f"{opaque}|claude", token=_callback_for(profiles, "Claude")
         )
 
-        assert "Session created" in str(launched["text"])
+        assert "<b>Started</b>" in str(launched["text"])
         assert "brand-new" in str(launched["text"]) and opaque not in str(launched["text"])
         records = await boundary.backend.sessions.list_sessions()
         assert [record.state for record in records] == [SessionState.RUNNING]

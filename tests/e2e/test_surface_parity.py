@@ -527,7 +527,7 @@ async def test_fresh_result_names_the_same_source_folder_and_permissions(tmp_pat
     chat = FakeChat()
     await bot.sessions_command(chat.message_update("/sessions"), None)
     anchor = bot.view.anchor()
-    for label in ("existing · Claude · regular · #1", "Fresh session"):
+    for label in ("existing · Claude · regular · #1", "More", "Fresh session"):
         await bot.callback(chat.press(_button(chat.messages[anchor], label)), None)
     for value in ("#1", str(tmp_path), "claude", "ask"):
         assert value in local.lower() and value in chat.messages[anchor].text.lower()

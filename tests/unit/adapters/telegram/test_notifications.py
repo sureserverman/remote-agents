@@ -1721,7 +1721,7 @@ def test_the_hedge_never_trails_a_quotation_of_words_the_agent_really_wrote() ->
         open_session=OPEN,
     )
     lines = message.text.split("\n")
-    hedge_at = lines.index(notifications._HEDGE)
+    hedge_at = lines.index(f"<i>{notifications._HEDGE}</i>")
     quote_at = next(i for i, line in enumerate(lines) if line.startswith("<blockquote"))
     assert hedge_at < quote_at, "the hedge must precede what it qualifies:\n" + message.text
     assert message.text.count(notifications._HEDGE) == 1, "one hedge covers the group"
@@ -1996,13 +1996,17 @@ def test_limit_window_reset_is_a_clock_a_weekday_or_a_date(
     the stop rather than from now, so an amended message never rewrites its own reset."""
     text = _stop("5h", _local(*resets_at))
 
-    assert text.splitlines()[0].startswith(f"⛽ <b>Hit the 5-hour limit</b> · {clause} · ")
+    head, about = text.splitlines()[:2]
+    assert head.startswith("⛽ <b>Hit the 5-hour limit</b> · ")
+    assert about == f"{DISPLAY} · {clause}"
 
 
 def test_limit_window_reset_is_kept_when_only_the_window_is_unknown() -> None:
     text = _stop(None, _local(9, 29, 10, 50))
 
-    assert text.startswith("⛽ <b>Hit a usage limit</b> · resets 10:50 · ")
+    head, about = text.splitlines()[:2]
+    assert head.startswith("⛽ <b>Hit a usage limit</b> · ")
+    assert about == f"{DISPLAY} · resets 10:50"
 
 
 def test_limit_window_is_named_on_a_grouped_bullet_too() -> None:

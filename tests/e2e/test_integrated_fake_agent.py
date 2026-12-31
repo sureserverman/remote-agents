@@ -167,7 +167,7 @@ async def test_stop_returns_to_list_over_real_sqlite_and_tmux(tmp_path: Path) ->
         ).record
         assert inspect_capture(await _capture(gateway, record.session_id)).text.startswith("READY")
         listed = await boundary.sessions._sessions_reply()
-        assert "<b>Sessions</b> · 1  🟢 1" in listed.text, "it is on the list before the stop"
+        assert "<b>Sessions</b> · 1\n" in listed.text, "it is on the list before the stop"
 
         token = boundary.stops.offer(
             record.session_id, record.profile_id, record.state, None, "graceful", 7, 11
@@ -178,7 +178,7 @@ async def test_stop_returns_to_list_over_real_sqlite_and_tmux(tmp_path: Path) ->
         reply = await boundary.sessions._stop_reply("graceful", token, 1)
 
         assert (await service.list_sessions())[0].state is SessionState.ENDED
-        assert reply["text"].startswith("Stopped ")
+        assert reply["text"].startswith("✅ <b>Stopped</b> · #1 ")
         assert "opaque-editor" in reply["text"]
         assert "Nothing is running." in reply["text"], "the list it lands on no longer holds it"
         labels = [button.text for row in reply["reply_markup"].inline_keyboard for button in row]
@@ -230,7 +230,7 @@ async def test_instant_launch_reaches_ready_over_real_sqlite_and_tmux(tmp_path: 
             "launch.profile", f"{project.opaque_id}|claude", token=token
         )
 
-        assert "Session created" in str(launched["text"])
+        assert "✅ <b>Started</b> · #1 " in str(launched["text"])
         records = await service.list_sessions()
         assert [record.state for record in records] == [SessionState.RUNNING]
         assert records[0].display.custom_label is None, "one press launches, it does not name"
@@ -238,7 +238,7 @@ async def test_instant_launch_reaches_ready_over_real_sqlite_and_tmux(tmp_path: 
             "READY"
         )
         listed = await boundary.sessions._sessions_reply()
-        assert "<b>Sessions</b> · 1  🟢 1" in listed.text
+        assert "<b>Sessions</b> · 1\n" in listed.text
         assert "opaque-editor" in listed.keyboard[0][0].text
     finally:
         for record in await service.list_sessions():

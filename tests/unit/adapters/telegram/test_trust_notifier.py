@@ -547,7 +547,7 @@ async def test_standing_and_menu_trust_buttons_route_by_their_message(action, se
         stale_token = boundary.callbacks.create(action, str(_SESSION), 7, 11, stale.message_id)
         update = chat.press(stale_token, on=stale.message_id)
         await boundary.callback(update, None)
-        assert update.callback_query.answers == ["That screen has moved on."]
+        assert update.callback_query.answers == ["That button was out of date."]
         assert boundary.view.anchor() == anchor
         reply.assert_awaited_once()
         current = boundary.callbacks.create(action, str(_SESSION), 7, 11, anchor)
@@ -833,7 +833,7 @@ async def test_a_question_sent_over_a_hook_review_says_so_and_offers_no_trust_ro
 
     assert len(view.sent) == 1
     assert "waits on a hook review - answer it in its pane" in view.sent[0]["text"]
-    assert "asking whether this folder can be trusted" not in view.sent[0]["text"]
+    assert "Nothing runs until you answer." not in view.sent[0]["text"]
     assert not any("trust" in label.lower() for label in _offered(view)), _offered(view)
     assert view.amended == [], "no keyboard is attached: nothing here presses on the dialog"
 
@@ -844,7 +844,7 @@ async def test_a_folder_trust_question_on_codex_still_offers_the_trust_row() -> 
 
     await _notifier(sessions, _Store(), view).pass_once()
 
-    assert "asking whether this folder can be trusted" in view.sent[0]["text"]
+    assert "Nothing runs until you answer." in view.sent[0]["text"]
     assert any("Trust this project" in label for label in _offered(view)), _offered(view)
 
 
@@ -1040,7 +1040,7 @@ async def test_legacy_trust_anchor_is_recovered_only_when_its_keyboard_still_own
     [
         (SessionState.RUNNING, ("Stop and close",)),
         (SessionState.PRESERVED, ("Clean up",)),
-        (SessionState.RUNNING, ("Force stop", "Force stop")),
+        (SessionState.RUNNING, ("More", "Force stop", "Force stop")),
         (SessionState.UNTRUSTED, ("Don't trust",)),
     ],
     ids=["graceful", "cleanup", "confirmed-force", "decline"],

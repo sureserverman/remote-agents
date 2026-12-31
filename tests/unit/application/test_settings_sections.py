@@ -135,20 +135,19 @@ def test_only_this_terminal_is_the_console_s_alone_and_it_is_always_there() -> N
     assert [(section.title, section.wired) for section in alone] == [("This terminal", True)]
 
 
-def _root(**fields: object):
+async def _root(**fields: object):
     bot = build_private_bot(OWNER, CHAT, backend=_backend(**fields))
-    screen = bot.settings.root()
+    screen = await bot.settings.root()
     drawn = []
-    for row in screen.keyboard:
-        (button,) = row
+    for button in (button for row in screen.keyboard for button in row):
         state = bot.callbacks.reread(button.callback_data, owner_id=OWNER, chat_id=CHAT)
         drawn.append((unmarked(button.text).strip(), state.action, state.entity_id))
     return screen.text, drawn
 
 
-def test_the_bot_draws_the_five_shared_sections_with_the_strings_it_minted_before() -> None:
+async def test_the_bot_draws_the_five_shared_sections_with_the_strings_it_minted_before() -> None:
     """A Settings message already on the phone answers by these strings, so none may change."""
-    _text, drawn = _root(**_WIRED)
+    _text, drawn = await _root(**_WIRED)
     assert drawn == [
         ("Remote Control", "settings.section", "remote"),
         ("Launch permissions", "settings.permissions.open", "default"),
@@ -158,11 +157,11 @@ def test_the_bot_draws_the_five_shared_sections_with_the_strings_it_minted_befor
     ]
 
 
-def test_the_bot_says_which_sections_have_nothing_wired() -> None:
-    text, drawn = _root()
+async def test_the_bot_says_which_sections_have_nothing_wired() -> None:
+    text, drawn = await _root()
     assert drawn == []
     for title in _ONE_EACH:
-        assert f"{title} is unavailable." in text
+        assert f"<b>{title}</b>\nunavailable on this machine" in text
     assert "This terminal" not in text
 
 

@@ -13,6 +13,7 @@ from html import unescape
 from backends import SessionUseCaseDouble, backend_for
 from fake_telegram import FakeChat
 
+from remote_agents.adapters.telegram.labels import unmarked
 from remote_agents.adapters.telegram.presenters import unpadded
 from remote_agents.adapters.telegram.service import build_private_bot
 from remote_agents.application.profiles import ProfileAvailability
@@ -90,7 +91,7 @@ def _boundary(sessions: _Sessions):
 
 def _labels(message) -> list[str]:
     rows = getattr(getattr(message, "reply_markup", None), "inline_keyboard", ())
-    return [unpadded(button.text) for row in rows for button in row]
+    return [unmarked(unpadded(button.text)) for row in rows for button in row]
 
 
 def _token(message, label: str) -> str:
@@ -105,6 +106,12 @@ async def _detail(chat: FakeChat, boundary) -> int:
     await boundary.sessions_command(chat.message_update("/sessions"), None)
     anchor = chat.content_messages[0].message_id
     await boundary.callback(chat.press(_token(chat.messages[anchor], "Demo")), None)
+    return anchor
+
+
+async def _more(chat: FakeChat, boundary) -> int:
+    anchor = await _detail(chat, boundary)
+    await boundary.callback(chat.press(_token(chat.messages[anchor], "More")), None)
     return anchor
 
 
@@ -171,7 +178,7 @@ async def test_a_second_press_cannot_interrupt_again_after_the_turn_ends() -> No
 
     await boundary.callback(chat.press(token), None)
     sessions.working_value = False
-    await boundary.callback(chat.press(_token(chat.messages[anchor], "Back to session")), None)
+    await boundary.callback(chat.press(_token(chat.messages[anchor], "#1 Demo")), None)
 
     assert "Interrupt" not in _labels(chat.messages[anchor])
     assert len(sessions.interrupts) == 1
@@ -226,7 +233,7 @@ async def test_interrupt_all_is_offered_when_the_family_works_even_if_the_turn_e
     sessions = await _with_family(_family_sessions(working=False, family=True))
     chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
     boundary = _boundary(sessions)
-    anchor = await _detail(chat, boundary)
+    anchor = await _more(chat, boundary)
 
     labels = _labels(chat.messages[anchor])
     assert INTERRUPT_ALL_LABEL in labels
@@ -249,7 +256,7 @@ async def test_interrupt_all_is_not_offered_without_family_work_or_a_running_rec
         await _with_family(_family_sessions(family=True, record=_record(SessionState.PRESERVED))),
     ):
         chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
-        anchor = await _detail(chat, _boundary(sessions))
+        anchor = await _more(chat, _boundary(sessions))
         assert INTERRUPT_ALL_LABEL not in _labels(chat.messages[anchor])
         assert sessions.family_calls == []
 
@@ -260,7 +267,7 @@ async def test_interrupt_all_when_nothing_is_running_says_so() -> None:
     sessions = await _with_family(_family_sessions(family=True, count=0))
     chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
     boundary = _boundary(sessions)
-    anchor = await _detail(chat, boundary)
+    anchor = await _more(chat, boundary)
 
     await boundary.callback(chat.press(_token(chat.messages[anchor], INTERRUPT_ALL_LABEL)), None)
     said = unescape(chat.messages[anchor].text)

@@ -9,6 +9,7 @@ import pytest
 from backends import backend_for
 from fake_telegram import LoneMessageBot
 
+from remote_agents.adapters.telegram.grammar import STALE
 from remote_agents.adapters.telegram.presenters import unpadded
 from remote_agents.adapters.telegram.service import (
     PrivateBotBoundary,
@@ -110,8 +111,8 @@ async def test_the_launch_list_offers_add_project_only_when_a_creator_is_configu
     without_creator = _boundary().launch_resume._projects_reply((), view_id="all")
 
     labels = lambda rendered: [b.text for row in rendered.keyboard for b in row]  # noqa: E731
-    assert "Add Project" in labels(with_creator)
-    assert "Add Project" not in labels(without_creator)
+    assert "➕ Add project" in labels(with_creator)
+    assert "➕ Add project" not in labels(without_creator)
 
 
 async def test_area_choices_come_from_the_server_not_from_typed_text() -> None:
@@ -119,7 +120,7 @@ async def test_area_choices_come_from_the_server_not_from_typed_text() -> None:
 
     rendered = await boundary._reply_for("project.open", "areas")
 
-    assert _buttons(rendered) == ["dev-area", "infra", "Cancel"]
+    assert _buttons(rendered) == ["📁 dev-area", "📁 infra", "✕ Cancel"]
 
 
 async def test_an_area_that_the_identity_rule_rejects_is_never_offered() -> None:
@@ -128,9 +129,9 @@ async def test_an_area_that_the_identity_rule_rejects_is_never_offered() -> None
     rendered = await boundary._reply_for("project.open", "areas")
 
     assert _buttons(rendered) == [
-        "infra",
-        "big-projects",
-        "Cancel",
+        "📁 infra",
+        "📁 big-projects",
+        "✕ Cancel",
     ]
 
 
@@ -171,7 +172,7 @@ async def test_a_valid_name_reaches_review_without_creating_anything() -> None:
     assert "Review new project" in str(rendered["text"])
     assert "infra" in str(rendered["text"])
     assert "new-project" in str(rendered["text"])
-    assert _buttons(rendered) == ["Create", "Back", "Cancel"]
+    assert _buttons(rendered) == ["✅ Create", "‹ Add project", "✕ Cancel"]
     assert creator.commands == []
     assert (OWNER, CHAT) not in boundary._awaiting_text
 
@@ -202,7 +203,7 @@ async def test_confirming_creates_exactly_once_even_when_the_callback_is_replaye
     replayed = await _confirm(boundary, "infra|new-project", token)
 
     assert "Project created" in str(first["text"])
-    assert "already run" in str(replayed["text"])
+    assert str(replayed["text"]).startswith(STALE)
     assert creator.commands == [CreateProjectCommand("infra", "new-project")]
 
 
@@ -263,7 +264,7 @@ async def test_a_confirmation_without_a_resolvable_selection_creates_nothing() -
 
     rendered = await _confirm(boundary, "malformed-entity", token)
 
-    assert "already run" in str(rendered["text"])
+    assert str(rendered["text"]).startswith(STALE)
     assert creator.commands == []
 
 
@@ -277,7 +278,7 @@ async def test_add_project_actions_are_inert_without_a_creator() -> None:
 
     assert "unavailable" in str(areas["text"])
     # Not "already run": nothing ran, and with no creator wired nothing ever could.
-    assert "Adding a project is unavailable." in str(confirm["text"])
+    assert "Adding a project is unavailable on this machine." in str(confirm["text"])
 
 
 async def test_name_entry_ignores_a_sender_who_is_not_the_owner() -> None:
@@ -319,7 +320,7 @@ async def test_confirming_with_a_token_this_message_never_carried_does_not_raise
 
     rendered = await _confirm(boundary, "infra|new-project", "c1_absent")
 
-    assert "already run" in str(rendered["text"])
+    assert str(rendered["text"]).startswith(STALE)
 
 
 async def _confirm(boundary: PrivateBotBoundary, entity_id: str, token: str) -> dict[str, object]:

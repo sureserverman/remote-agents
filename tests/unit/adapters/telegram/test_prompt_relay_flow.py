@@ -10,6 +10,7 @@ and its later delivery is announced. The relay itself is doubled here -- its rul
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from html import unescape
 from uuid import UUID
 
 import pytest
@@ -167,7 +168,7 @@ async def test_tapping_send_message_asks_in_the_live_view() -> None:
     await boundary.callback(chat.press(_token(chat.messages[anchor], "Send message")), None)
 
     assert _beside(chat, anchor) == [], chat.transcript()
-    assert chat.messages[anchor].text.startswith("Reply with the message to type")
+    assert chat.messages[anchor].text.startswith("✉️ <b>Send message</b> · #1 Demo\n")
 
 
 @pytest.mark.asyncio
@@ -196,7 +197,7 @@ async def test_a_command_to_a_codex_session_is_relayed_and_one_it_did_not_take_i
         codex = _boundary(relay, record=_record("codex"), relayable=frozenset({"codex"}))
         anchor = await _send(chat, codex, text)
         assert relay.submitted == [(_SESSION, text)]
-        assert said in chat.messages[anchor].text
+        assert said in unescape(chat.messages[anchor].text)
 
 
 @pytest.mark.asyncio
@@ -221,7 +222,7 @@ async def test_a_reply_from_anyone_but_the_owner_is_dropped() -> None:
         (RelayResult(RelayOutcome.SENT), "Sent"),
         (RelayResult(RelayOutcome.REFUSED, PromptReason.SHELL), "Not sent"),
         (RelayResult(RelayOutcome.REFUSED, PromptReason.NOT_RUNNING), "isn't running"),
-        (RelayResult(RelayOutcome.UNCONFIRMED, PromptReason.DRAFT_NOT_SEEN), "not confirmed"),
+        (RelayResult(RelayOutcome.UNCONFIRMED, PromptReason.DRAFT_NOT_SEEN), "Not confirmed"),
         (RelayResult(RelayOutcome.QUEUED, PromptReason.BUSY), "Queued"),
     ],
     ids=["sent", "refused", "not-running", "unconfirmed", "queued"],
@@ -231,9 +232,10 @@ async def test_each_outcome_is_said_in_its_own_words(result, words) -> None:
 
     anchor = await _send(chat, _boundary(_Relay(result)), "hello")
 
-    assert words in chat.messages[anchor].text, chat.messages[anchor].text
-    # An agent with a route of its own is not typed to.
-    assert "typed" not in chat.messages[anchor].text
+    assert words in unescape(chat.messages[anchor].text), chat.messages[anchor].text
+    # An agent with a route of its own is not typed to; only a draft that was typed may say so.
+    drafted = result.reason is PromptReason.DRAFT_NOT_SEEN
+    assert ("typed" in chat.messages[anchor].text) is drafted
 
 
 @pytest.mark.asyncio
@@ -286,7 +288,7 @@ async def test_a_delivered_waiting_message_is_announced() -> None:
     await boundary.announce_relayed(str(_SESSION), RelayResult(RelayOutcome.SENT))
 
     assert len(chat.bot_messages) == before + 1
-    assert "Sent queued message" in chat.bot_messages[-1].text
+    assert "Queued message sent" in chat.bot_messages[-1].text
 
 
 @pytest.mark.asyncio
@@ -359,8 +361,8 @@ async def test_an_unconfirmed_reply_never_opens_with_sent() -> None:
 
     anchor = await _send(chat, _boundary(relay), "hello")
 
-    text = chat.messages[anchor].text
-    assert not text.startswith("Sent") and "may still be in the agent's input" in text
+    text = unescape(chat.messages[anchor].text)
+    assert "Sent" not in text and "may still be in the agent's input" in text
 
 
 @pytest.mark.asyncio
@@ -377,7 +379,7 @@ async def test_an_unconfirmed_message_no_one_typed_is_not_said_to_be_in_the_inpu
     await boundary.announce_relayed(str(_SESSION), result)
 
     for text in (reply, chat.bot_messages[-1].text):
-        assert "not confirmed" in text and "check the session" in text.lower()
+        assert "not confirmed" in text.lower() and "check the session" in text.lower()
         assert "input" not in text and "yped" not in text
 
 
@@ -411,7 +413,7 @@ async def test_cancelling_a_message_not_yet_being_typed_says_cancelled() -> None
         chat.press(_token(chat.messages[anchor], "Cancel queued message")), None
     )
 
-    assert "Queued message cancelled." in chat.messages[anchor].text
+    assert "✅ <b>Queued message cancelled</b>" in chat.messages[anchor].text
 
 
 @pytest.mark.asyncio
@@ -480,7 +482,7 @@ async def test_a_message_dropped_for_no_stated_reason_is_announced_cleanly() -> 
     await boundary.announce_relayed(str(_SESSION), RelayResult(RelayOutcome.REFUSED))
 
     text = chat.bot_messages[-1].text
-    assert "Queued message for" in text
+    assert "<b>Queued message not confirmed</b>\n" in text
     assert "—" not in text and text.rstrip().endswith(".")
 
 
@@ -500,7 +502,7 @@ async def test_cancelling_a_message_whose_claim_was_abandoned_says_cancelled() -
         chat.press(_token(chat.messages[anchor], "Cancel queued message")), None
     )
 
-    assert "Queued message cancelled." in chat.messages[anchor].text
+    assert "✅ <b>Queued message cancelled</b>" in chat.messages[anchor].text
     assert "may still arrive" not in chat.messages[anchor].text
 
 
@@ -559,6 +561,6 @@ async def test_navigation_suspends_the_original_message_until_an_explicit_return
     assert relay.submitted == [] and relay.waiting is None
     await boundary.text(chat.message_update("unrelated"), None)
     assert relay.submitted == []
-    await boundary.callback(chat.press(_token(chat.messages[anchor], "Return to input")), None)
+    await boundary.callback(chat.press(_token(chat.messages[anchor], "↩️ Return to input")), None)
     await boundary.text(chat.message_update("=Limits"), None)
     assert relay.submitted == [(_SESSION, "Limits")]

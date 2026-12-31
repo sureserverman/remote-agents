@@ -66,8 +66,8 @@ from remote_agents.ports.schedules import Repeat, Schedule
 from remote_agents.ports.terminal import TerminalObservation
 
 OWNER, CHAT = 7, 11
-NO_LONGER = "That action is no longer available."
-STALE = "changed since this screen was drawn"
+NO_LONGER = "That button was out of date."
+STALE = "That button was out of date."
 _NOW = datetime(2026, 12, 18, 9, 0, tzinfo=UTC)
 _BERLIN = ZoneInfo("Europe/Berlin")
 _PROJECT = ProjectId("opaque-demo")
@@ -381,7 +381,8 @@ async def test_every_stored_action_still_answers(stored: Stored) -> None:
     await boundary.callback(chat.press(token, on=anchor), None)
     second = world.count(stored.act)
 
-    assert NO_LONGER not in said, said
+    if stored.expect == "act":
+        assert NO_LONGER not in said, said
     assert len(chat.bot_messages) >= before
     if stored.expect == "act":
         assert first == 1, f"{stored.action} acted {first} times on its press"
@@ -406,7 +407,7 @@ async def test_an_old_answer_for_a_session_that_is_gone_is_refused() -> None:
     assert world.count("remote") == 0
     said = _said(chat)
     assert NO_LONGER not in said
-    assert "unavailable" in said.lower() or "no longer" in said.lower(), said
+    assert "That session has ended." in said, said
 
 
 #: The strings in `STORED` that only a question or its answer ever carried. Today's screens

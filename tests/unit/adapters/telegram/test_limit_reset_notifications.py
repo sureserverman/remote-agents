@@ -1,6 +1,6 @@
 """The sentence the owner reads when a provider wiped its meters early — DEC-097.
 
-`Claude limits were reset early — 5h 91% → 2%, week 64% → 0%`, and every part of that line is
+`Claude limits were reset early — 5h 91% → 2%, wk 64% → 0%`, and every part of that line is
 somebody else's: the provider's own window labels, its own percentages, and a display name this
 module is deliberately not allowed to know.
 
@@ -32,14 +32,14 @@ def _reset(label: str, before: float, after: float) -> EarlyReset:
 def test_limit_reset_present_one_window_reads_as_the_owner_would_say_it() -> None:
     line = limit_reset_message("Claude", (_reset("5h", 91, 2),))
 
-    assert line == "Claude limits were reset early — 5h 91% → 2%"
+    assert line == "📊 <b>Limits reset early</b>\nClaude · 5h 91% → 2%"
 
 
 def test_limit_reset_present_two_windows_of_one_provider_are_one_sentence() -> None:
     """One message per provider, not per window (DEC-097): two windows moved in one event."""
     line = limit_reset_message("Claude", (_reset("5h", 91, 2), _reset("week", 64, 0)))
 
-    assert line == "Claude limits were reset early — 5h 91% → 2%, week 64% → 0%"
+    assert line == "📊 <b>Limits reset early</b>\nClaude · 5h 91% → 2%, wk 64% → 0%"
 
 
 def test_limit_reset_present_rounds_the_way_the_limits_block_already_rounds() -> None:
@@ -65,7 +65,7 @@ def test_limit_reset_present_makes_a_providers_own_label_safe() -> None:
     """
     line = limit_reset_message("Claude", (_reset("<b>5h</b>", 91, 2),))
 
-    assert "<b>" not in line
+    assert "<b>5h" not in line
     assert "&lt;b&gt;5h&lt;/b&gt;" in line
 
 

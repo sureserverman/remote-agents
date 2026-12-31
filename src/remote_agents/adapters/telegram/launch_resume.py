@@ -14,7 +14,15 @@ from remote_agents.adapters.telegram.callbacks import (
     picks_entity,
     split_permission_entity,
 )
-from remote_agents.adapters.telegram.navigation import _button_rows
+from remote_agents.adapters.telegram.grammar import STALE, result, subject
+from remote_agents.adapters.telegram.labels import button
+from remote_agents.adapters.telegram.navigation import (
+    _button_rows,
+    back_label,
+    notice_line,
+    paging_row,
+    paired_rows,
+)
 from remote_agents.adapters.telegram.presenters import Button, RenderedMessage
 from remote_agents.adapters.telegram.screen import ScreenActions
 from remote_agents.adapters.telegram.screen import reply_arguments as _reply_arguments
@@ -22,6 +30,7 @@ from remote_agents.adapters.telegram.trust_notifications import TrustNotifier, r
 from remote_agents.application.commands import LaunchCommand, ResumeCommand
 from remote_agents.application.conversations import resume_available
 from remote_agents.application.errors import ProjectCreationError
+from remote_agents.application.permission_presets import permission_word
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_admin import CreateProjectCommand
 from remote_agents.application.project_catalog import (
@@ -31,11 +40,13 @@ from remote_agents.application.project_catalog import (
 )
 from remote_agents.application.project_sessions import (
     NEW_SESSION,
+    NO_HISTORY,
     PROJECT_UNAVAILABLE,
     HistoryRow,
     ProjectUnavailable,
     project_sessions,
 )
+from remote_agents.application.relative_time import age_short
 from remote_agents.application.resume_flow import (
     RESUME_PAGE_SIZE,
     RESUME_PANE_UNAVAILABLE_MESSAGE,
@@ -48,8 +59,7 @@ from remote_agents.application.session_folders import (
 )
 from remote_agents.application.session_views import (
     selectable_area,
-    session_identity,
-    state_emoji,
+    session_generation,
     waiting_sessions,
     with_project_names,
 )
@@ -116,13 +126,14 @@ def _split_launch(value: str) -> tuple[str, str]:
 
 
 def _history_button_text(row: HistoryRow) -> str:
-    """`agent · age · description`, the description cut at a word to fit one button."""
+    """`age · description`, the description cut at a word to fit one button. The agent is the
+    button's icon."""
     words = " ".join(row.described.split())
     if len(words) > _DESCRIPTION_LENGTH:
         kept = words[:_DESCRIPTION_LENGTH]
         whole_words = kept[:-1].rpartition(" ")[0]
         words = f"{whole_words or kept[:-1]}…"
-    return row.line(words)
+    return f"{row.age} · {words}"
 
 
 def _with_remote_control(remote_control: bool) -> str:
@@ -160,7 +171,7 @@ class LaunchResumeScreens(ScreenActions):
         """Launch the chosen agent; `mode` is None for the agent press, which first asks for a
         mode when the project is contended (BL-116), else the mode that press chose."""
         if self.backend.sessions is None:
-            return _reply_arguments(self._message("Launching is unavailable."))
+            return _reply_arguments(self._message("Launching is unavailable on this machine."))
         try:
             launch_entity, permissions = split_permission_entity(entity_id)
             project_id, profile_id = _split_launch(launch_entity)
@@ -175,7 +186,7 @@ class LaunchResumeScreens(ScreenActions):
         if not any(
             profile.profile_id == profile_id and profile.available for profile in self.profiles
         ):
-            return _reply_arguments(self._message("That agent is unavailable."))
+            return _reply_arguments(self._message("That agent is unavailable on this machine."))
         if mode is None and await self.backend.sessions.worktree_offered(ProjectId(project_id)):
             # Asked, not launched: the agent press spends nothing, and each mode button is a
             # fresh one-shot for the message that carries it (DEC-011).
@@ -193,7 +204,7 @@ class LaunchResumeScreens(ScreenActions):
             chat_id=self.owner_chat_id,
             message_id=message_id,
         ):
-            return _reply_arguments(self._message("That action has already run."))
+            return _reply_arguments(await self._project_sessions_reply(project_id, notice=STALE))
         try:
             outcome = await self.backend.sessions.launch(
                 LaunchCommand(
@@ -213,11 +224,16 @@ class LaunchResumeScreens(ScreenActions):
             # project and agent.
             return _reply_arguments(
                 self._message(
-                    "Codex Remote Control is changing on this machine — launch again in a "
-                    "moment. Nothing was started.",
+                    result(
+                        "Did not start",
+                        worked=False,
+                        why="Codex Remote Control is changing on this machine — launch again "
+                        "in a moment. Nothing was started.",
+                    ),
                     (
                         (
-                            Button(
+                            button(
+                                "again",
                                 "Launch again",
                                 self._callback("launch.profile", entity_id, mutation=True)
                                 if mode is None
@@ -234,112 +250,74 @@ class LaunchResumeScreens(ScreenActions):
         if outcome is None:
             return _reply_arguments(self._message("Session launch requested."))
         (record,) = with_project_names((outcome.record,), self.get_catalogue())
-        if record.state is SessionState.FAILED and outcome.worktree_failed is not None:
-            # Refused before any pane existed, as below; git's own reason says why.
-            return _reply_arguments(
-                self._message(
-                    f"<b>Session did not start</b>\n{escape(record.display.rendered)}\n"
-                    f"Its worktree could not be made: {escape(outcome.worktree_failed)}",
-                    (
-                        (
-                            Button(
-                                "Details",
-                                self._callback("session.detail", str(record.session_id)),
-                            ),
-                        ),
-                    ),
-                )
-            )
-        if record.state is SessionState.FAILED and outcome.folder_unavailable:
-            return _reply_arguments(
-                self._message(
-                    f"<b>Session did not start</b>\n{escape(record.display.rendered)}\n"
-                    f"{FOLDER_UNAVAILABLE_SENTENCE}",
-                    (
-                        (
-                            Button(
-                                "Details", self._callback("session.detail", str(record.session_id))
-                            ),
-                        ),
-                    ),
-                )
-            )
-        if record.state is SessionState.FAILED and outcome.server_hold is not None:
-            return _reply_arguments(
-                self._message(
-                    f"<b>Session did not start</b>\n{escape(record.display.rendered)}\n"
-                    f"{escape(SERVER_HOLD_SENTENCES[outcome.server_hold])}",
-                    (
-                        (
-                            Button(
-                                "Details", self._callback("session.detail", str(record.session_id))
-                            ),
-                        ),
-                    ),
-                )
-            )
-        if record.state is SessionState.FAILED and outcome.worktree_removed:
-            # Refused before any pane existed, so "its pane may still exist" would send the
-            # owner looking for one (BL-116).
-            return _reply_arguments(
-                self._message(
-                    f"<b>Session did not start</b>\n{escape(record.display.rendered)}\n"
-                    f"{WORKTREE_REMOVED_SENTENCE}",
-                    (
-                        (
-                            Button(
-                                "Details",
-                                self._callback("session.detail", str(record.session_id)),
-                            ),
-                        ),
-                    ),
-                )
-            )
+        about = subject(self.icons, record)
         if record.state is SessionState.FAILED:
+            verb = "Did not start"
+            if outcome.worktree_failed is not None:
+                # Refused before any pane existed, as below; git's own reason says why.
+                why = f"Its worktree could not be made: {outcome.worktree_failed}"
+            elif outcome.folder_unavailable:
+                why = FOLDER_UNAVAILABLE_SENTENCE
+            elif outcome.server_hold is not None:
+                why = SERVER_HOLD_SENTENCES[outcome.server_hold]
+            elif outcome.worktree_removed:
+                # Refused before any pane existed, so "its pane may still exist" would send the
+                # owner looking for one (BL-116).
+                why = WORKTREE_REMOVED_SENTENCE
+            else:
+                verb = "Did not become ready"
+                why = "Its pane may still exist. Check this host, then open Sessions to recheck."
             return _reply_arguments(
                 self._message(
-                    f"<b>Session did not become ready</b>\n{escape(record.display.rendered)}\n"
-                    "Its pane may still exist. Check this host, then open Sessions to "
-                    "recheck.",
-                    # Details only: the keyboard carries Sessions and Projects.
-                    (
-                        (
-                            Button(
-                                "Details",
-                                self._callback("session.detail", str(record.session_id)),
-                            ),
-                        ),
-                    ),
+                    result(verb, about, worked=False, why=why),
+                    # The session only: the keyboard carries Sessions and Projects.
+                    self._open_row(record),
                 )
             )
         if record.state is SessionState.UNTRUSTED:
             return _reply_arguments(self._trust_question(record))
         return _reply_arguments(
             self._message(
-                f"<b>Session created</b>{_with_remote_control(outcome.remote_control)}\n"
-                f"{escape(record.display.rendered)}\nState: {record.state}",
-                ((Button("Inspect", self._callback("session.detail", str(record.session_id))),),),
+                result("Started", about + _with_remote_control(outcome.remote_control)),
+                self._open_row(record),
             )
+        )
+
+    def _open_row(self, record: SessionRecord) -> tuple[tuple[Button, ...], ...]:
+        """`↗ Open #7`, alone on its row."""
+        return (
+            (
+                button(
+                    "open",
+                    f"Open #{record.display.sequence}",
+                    self._callback("session.detail", str(record.session_id)),
+                ),
+            ),
         )
 
     def _launch_mode_question(self, entity_id: str) -> RenderedMessage:
         """Another session is live on this project: work beside it, or in a worktree of its
         own (BL-116). Only ever drawn on contention; a lone launch is one press."""
+        project_id = _split_launch(split_permission_entity(entity_id)[0])[0]
         return self._message(
-            "<b>Another session is working in this project</b>\n"
+            "🌿 <b>Another session is working in this project</b>\n"
             "Share its folder, or give this one its own worktree and branch?",
             (
                 (
-                    Button(
+                    button(
+                        "folder.shared",
                         "Shared folder",
                         self._callback("launch.mode", f"{entity_id}|r", mutation=True),
                     ),
-                    Button(
+                    button(
+                        "folder.worktree",
                         "Own worktree",
                         self._callback("launch.mode", f"{entity_id}|w", mutation=True),
                     ),
                 ),
             ),
+            back=self._callback("projects.show", project_id),
+            back_label=back_label(self._project_name(project_id)),
         )
 
     def _trust_question(self, record: SessionRecord) -> RenderedMessage:
@@ -375,6 +353,8 @@ class LaunchResumeScreens(ScreenActions):
                 else None
             ),
             decline=self._callback("session.decline", session_value, mutation=True),
+            icons=self.icons,
+            project=self._project_name(str(record.project_id)),
         )
         # Re-wrapped through `_message` so the bar comes back, and that is not a
         # contradiction of DEC-032 -- it is DEC-032. A notification is barless because it is a
@@ -389,7 +369,7 @@ class LaunchResumeScreens(ScreenActions):
         self, reference_value: str, token: str, message_id: int
     ) -> dict[str, object]:
         if self.backend.sessions is None or self.backend.conversations is None:
-            return _reply_arguments(self._message("Resuming is unavailable."))
+            return _reply_arguments(self._message("Resuming is unavailable on this machine."))
         # Everything re-derivable is re-derived **before** the claim, which is the ordering
         # `_launch_reply` records and the ordering this path did not have: claiming first
         # burns the one-shot on a conversation or a project that has since gone, and leaves
@@ -410,7 +390,7 @@ class LaunchResumeScreens(ScreenActions):
             resolved = await self._resolve_resume(reference_value)
             if resolved is None and view.history.note is not None:
                 # The row may be of the agent that was silent just now, so it is not called gone.
-                again = Button("Try again", self._callback("projects.show", project_id))
+                again = button("again", "Try again", self._callback("projects.show", project_id))
                 return _reply_arguments(
                     self._message(
                         f"That conversation could not be found: {view.history.note}.",
@@ -418,8 +398,11 @@ class LaunchResumeScreens(ScreenActions):
                     )
                 )
         if resolved is None or resolved.summary.project_id is None:
+            # A button of a row that has gone: the screen it was on, as it is now.
             return _reply_arguments(
-                self._message("That conversation is no longer available.", self._projects_button())
+                await self._project_sessions_reply(project_id, notice=STALE)
+                if project_id
+                else self._projects_reply(self.get_catalogue(), view_id="all", notice=STALE)
             )
         # The check the review screen used to carry. It moved to the act rather than leaving
         # with the screen -- a rendered row outlives the catalogue it was drawn from.
@@ -443,7 +426,7 @@ class LaunchResumeScreens(ScreenActions):
             profile.profile_id == str(resolved.summary.profile_id) and profile.available
             for profile in self.profiles
         ):
-            return _reply_arguments(self._message("That agent is unavailable."))
+            return _reply_arguments(self._message("That agent is unavailable on this machine."))
         settings = self.backend.permission_presets
         if permissions is not None and (
             settings is None
@@ -458,7 +441,9 @@ class LaunchResumeScreens(ScreenActions):
             chat_id=self.owner_chat_id,
             message_id=message_id,
         ):
-            return _reply_arguments(self._message("That action has already run."))
+            return _reply_arguments(
+                await self._project_sessions_reply(str(resolved.summary.project_id), notice=STALE)
+            )
         try:
             outcome = await self.backend.sessions.resume(
                 ResumeCommand(
@@ -473,33 +458,33 @@ class LaunchResumeScreens(ScreenActions):
             # Refused before anything was recorded (BL-037); the conversation is untouched.
             return _reply_arguments(
                 self._message(
-                    "Codex Remote Control is changing on this machine — resume again in a "
-                    "moment. Nothing was started."
+                    result(
+                        "Not resumed",
+                        worked=False,
+                        why="Codex Remote Control is changing on this machine — resume again "
+                        "in a moment. Nothing was started.",
+                    )
                 )
             )
         (record,) = with_project_names((outcome.record,), self.get_catalogue())
+        about = subject(self.icons, record)
+
+        def failed(verb: str, why: str) -> dict[str, object]:
+            return _reply_arguments(self._message(result(verb, about, worked=False, why=why)))
+
         if outcome.pane_unavailable:
-            return _reply_arguments(self._message(escape(RESUME_PANE_UNAVAILABLE_MESSAGE)))
+            return failed("Not resumed", RESUME_PANE_UNAVAILABLE_MESSAGE)
         if outcome.created and record.state is SessionState.FAILED and outcome.folder_unavailable:
-            return _reply_arguments(
-                self._message(f"<b>Resume did not start</b>\n{FOLDER_UNAVAILABLE_SENTENCE}")
-            )
+            return failed("Did not start", FOLDER_UNAVAILABLE_SENTENCE)
         if outcome.created and record.state is SessionState.FAILED and outcome.worktree_removed:
             # Refused before any pane existed: there is nothing to attend to locally (BL-116).
-            return _reply_arguments(
-                self._message(f"<b>Resume did not start</b>\n{WORKTREE_REMOVED_SENTENCE}")
-            )
+            return failed("Did not start", WORKTREE_REMOVED_SENTENCE)
         if (
             outcome.created
             and record.state is SessionState.FAILED
             and outcome.server_hold is not None
         ):
-            return _reply_arguments(
-                self._message(
-                    "<b>Resume did not start</b>\n"
-                    f"{escape(SERVER_HOLD_SENTENCES[outcome.server_hold])}"
-                )
-            )
+            return failed("Did not start", SERVER_HOLD_SENTENCES[outcome.server_hold])
         if outcome.created and record.state is SessionState.FAILED:
             # A resume this press really did create, whose pane did not come up. Stage 3's
             # deliberate decision (`bb23946`, repaired in `4f2cf88`) that FAILED keeps its own
@@ -512,11 +497,7 @@ class LaunchResumeScreens(ScreenActions):
             # ready" — a sentence about an attempt this press never made — and withheld the
             # attachment explanation its sibling gives. Half-fixing an over-claim is how the
             # remaining half stops looking like one.
-            return _reply_arguments(
-                self._message(
-                    "<b>Resume did not become ready</b>\nOpen Sessions after local attention."
-                )
-            )
+            return failed("Did not become ready", "Open Sessions after local attention.")
         if not outcome.created:
             # Nothing was started: the conversation was already bound and the service handed
             # back the existing record. This asks what the service **did**, where it used to
@@ -529,32 +510,24 @@ class LaunchResumeScreens(ScreenActions):
             # too, which is the whole of the repair.
             return _reply_arguments(
                 self._message(
-                    f"<b>Not resumed</b>\n{escape(record.display.rendered)}\n"
-                    f"This conversation is attached to that session, which is now "
-                    f"{state_word(record.state, record.orphan_provenance)}. It becomes "
-                    "resumable again once that session has ended — open it to see what it "
-                    "offers.",
-                    (
-                        (
-                            Button(
-                                "Details",
-                                self._callback("session.detail", str(record.session_id)),
-                            ),
-                        ),
+                    result(
+                        "Not resumed",
+                        about,
+                        worked=False,
+                        why="This conversation is attached to that session, which is now "
+                        f"{state_word(record.state, record.orphan_provenance)}. It becomes "
+                        "resumable again once that session has ended — open it to see what it "
+                        "offers.",
                     ),
+                    self._open_row(record),
                 )
             )
-        return _reply_arguments(
-            self._message(
-                f"<b>Session resumed</b>\n{escape(record.display.rendered)}\nState: {record.state}",
-                ((Button("Inspect", self._callback("session.detail", str(record.session_id))),),),
-            )
-        )
+        return _reply_arguments(self._message(result("Resumed", about), self._open_row(record)))
 
     async def _project_areas_reply(self) -> RenderedMessage:
         """Offer only the server-enumerated areas; a typed area never reaches the filesystem."""
         if self.backend.projects is None:
-            return self._message("Adding a project is unavailable.")
+            return self._message("Adding a project is unavailable on this machine.")
         areas = tuple(
             area
             for area in await asyncio.to_thread(self.backend.projects.available_areas)
@@ -563,24 +536,28 @@ class LaunchResumeScreens(ScreenActions):
         if not areas:
             return self._message("No area is available for a new project.")
         return self._message(
-            "<b>Add project</b>\nSelect the area for the new project.",
+            "➕ <b>Add project</b>\nSelect the area for the new project.",
             _button_rows(
-                tuple(Button(area, self._callback("project.area", area)) for area in areas)
+                tuple(
+                    button("projects.show", area, self._callback("project.area", area))
+                    for area in areas
+                )
             )
             # Cancel returns to the project list, which is the screen that offered Add
             # Project. It used to mint `nav.home`; Home was a defensible cancel target while
             # it was the root, and the sessions list -- which is what that action now answers
             # -- is the parent of nothing in this flow.
-            + ((Button("Cancel", self._callback("projects.open", "projects")),),),
+            + ((button("entry.cancel", "Cancel", self._callback("projects.open", "projects")),),),
         )
 
     def _project_review_reply(self, identity: ProjectIdentity) -> RenderedMessage:
         return self._message(
-            f"<b>Review new project</b>\nArea: {escape(identity.area)}\n"
+            f"➕ <b>Review new project</b>\nArea: {escape(identity.area)}\n"
             f"Name: {escape(identity.name)}",
             (
                 (
-                    Button(
+                    button(
+                        "sched.confirm",
                         "Create",
                         self._callback(
                             "project.confirm",
@@ -589,8 +566,8 @@ class LaunchResumeScreens(ScreenActions):
                         ),
                     ),
                 ),
-                (Button("Back", self._callback("project.open", "areas")),),
-                (Button("Cancel", self._callback("projects.open", "projects")),),
+                (button("back", "Add project", self._callback("project.open", "areas")),),
+                (button("entry.cancel", "Cancel", self._callback("projects.open", "projects")),),
             ),
         )
 
@@ -599,33 +576,35 @@ class LaunchResumeScreens(ScreenActions):
     ) -> dict[str, object]:
         """Create at most once per confirmation, then re-read the catalogue off the loop."""
         if self.backend.projects is None:
-            return _reply_arguments(self._message("Adding a project is unavailable."))
+            return _reply_arguments(
+                self._message("Adding a project is unavailable on this machine.")
+            )
         if not self.callbacks.claim_mutation(
             token,
             owner_id=self.owner_user_id,
             chat_id=self.owner_chat_id,
             message_id=message_id,
         ):
-            return _reply_arguments(self._message("That action has already run."))
+            return _reply_arguments(self._stale_projects())
         area, separator, name = entity_id.partition("|")
         if not separator:
-            return _reply_arguments(self._message("That action has already run."))
+            return _reply_arguments(self._stale_projects())
         try:
             created = await asyncio.to_thread(
                 self.backend.projects.create, CreateProjectCommand(area, name)
             )
         except ProjectCreationError as error:
             return _reply_arguments(
-                self._message(f"<b>Project not created</b>\n{escape(str(error))}")
+                self._message(result("Project not created", worked=False, why=str(error)))
             )
         except Exception:
             _LOG.exception("project creation failed outside the application's error contract")
-            return _reply_arguments(self._message("<b>Project not created</b>\nCheck this host."))
+            return _reply_arguments(
+                self._message(result("Project not created", worked=False, why="Check this host."))
+            )
         await self.refresh_catalogue()
         return _reply_arguments(
-            self._message(
-                f"<b>Project created</b>\n{escape(str(created.identity))}",
-            )
+            self._message(result("Project created", escape(str(created.identity))))
         )
 
     def _projects_reply(
@@ -634,42 +613,41 @@ class LaunchResumeScreens(ScreenActions):
         *,
         view_id: str,
         page: int = 1,
+        notice: str | None = None,
     ) -> RenderedMessage:
         """Render one page of the project catalogue, or of a search in it."""
         self._project_views[view_id] = projects
         try:
             rendered = paginate_catalogue(projects, page, self.project_page_size)
         except ValueError:
-            return self._message("That project list is no longer open. Open Projects again.")
+            return self._stale_projects()
         self._project_place.view_id, self._project_place.page = view_id, rendered.page
-        buttons = [
-            (
-                Button(
+        buttons = list(
+            paired_rows(
+                button(
+                    "projects.show",
                     project.name,
                     self._callback("projects.show", project.opaque_id),
-                ),
-            )
-            for project in rendered.projects
-        ]
-        navigation = []
-        if rendered.page > 1:
-            navigation.append(
-                Button(
-                    "Previous", self._callback("projects.page", f"{view_id}|{rendered.page - 1}")
                 )
+                for project in rendered.projects
             )
-        if rendered.page < rendered.page_count:
-            navigation.append(
-                Button("Next", self._callback("projects.page", f"{view_id}|{rendered.page + 1}"))
-            )
-        if navigation:
-            buttons.append(tuple(navigation))
+        )
+        buttons += paging_row(
+            self._callback("projects.page", f"{view_id}|{rendered.page - 1}")
+            if rendered.page > 1
+            else None,
+            self._callback("projects.page", f"{view_id}|{rendered.page + 1}")
+            if rendered.page < rendered.page_count
+            else None,
+        )
         # Beside Search, because they answer the same moment: the project you wanted is not
         # on this screen. Add Project used to live on Home, one level up from the only screen
         # that can tell you it is missing.
-        finders = [Button("Search", self._callback("projects.search", "search"))]
+        finders = [button("projects.search", "Search", self._callback("projects.search", "search"))]
         if self.backend.projects is not None:
-            finders.append(Button("Add Project", self._callback("project.open", "areas")))
+            finders.append(
+                button("project.open", "Add project", self._callback("project.open", "areas"))
+            )
         buttons.append(tuple(finders))
         # No `back`. This screen had exactly one parent when Home was the only way to reach
         # it; the bar reaches it in one press from anywhere, so a Back pointing at Home now
@@ -678,20 +656,29 @@ class LaunchResumeScreens(ScreenActions):
         # and a screen reachable from everywhere has none. The bar is the way out.
         read = self.backend.registry_error
         problem = registry_problem(read() if read is not None else None)
-        instruction = escape(problem) if problem and not rendered.projects else "Select a project."
+        hint = (
+            escape(problem)
+            if problem and not rendered.projects
+            else "Open one to see its sessions."
+        )
+        pages = f" · page {rendered.page}/{rendered.page_count}" if rendered.page_count > 1 else ""
         return self._message(
-            f"<b>Projects {rendered.page}/{rendered.page_count}</b>\n{instruction}",
+            f"{notice_line(notice)}📁 <b>Projects</b> · {len(projects)}{pages}\n<i>{hint}</i>",
             tuple(buttons),
         )
+
+    def _stale_projects(self) -> RenderedMessage:
+        """What a press on an old button gets where no narrower screen can be drawn again."""
+        return self._projects_reply(self.get_catalogue(), view_id="all", notice=STALE)
 
     def _project_page_reply(self, entity_id: str) -> RenderedMessage:
         view_id, separator, page_value = entity_id.partition("|")
         if not separator or view_id not in {"all", "search"}:
-            return self._message("That project list is no longer open. Open Projects again.")
+            return self._stale_projects()
         try:
             page = int(page_value)
         except ValueError:
-            return self._message("That project list is no longer open. Open Projects again.")
+            return self._stale_projects()
         projects = self._project_views.get(view_id)
         if projects is None and view_id == "all":
             # The stored view is process-local, so a restart empties it while the button that
@@ -700,16 +687,25 @@ class LaunchResumeScreens(ScreenActions):
             # kept, has to send the owner back.
             projects = self.get_catalogue()
         if projects is None:
-            return self._message(
-                "That search is no longer open. Search again.", self._projects_button()
-            )
+            return self._stale_projects()
         return self._projects_reply(projects, view_id=view_id, page=page)
 
     def _projects_button(self) -> tuple[tuple[Button, ...], ...]:
-        return ((Button("Projects", self._callback("projects.open", "projects")),),)
+        return ((button("back", "Projects", self._callback("projects.open", "projects")),),)
+
+    def _project_name(self, project_id: str) -> str:
+        return next(
+            (item.name for item in self.get_catalogue() if item.opaque_id == project_id),
+            "Project",
+        )
 
     async def _project_sessions_reply(
-        self, project_id: str, mark: str | None = None, *, older: bool = True
+        self,
+        project_id: str,
+        mark: str | None = None,
+        *,
+        older: bool = True,
+        notice: str | None = None,
     ) -> RenderedMessage:
         """A project's sessions, `New session`, then ten of its earlier ones.
 
@@ -717,62 +713,91 @@ class LaunchResumeScreens(ScreenActions):
         """
         place = self._project_place
         back = self._callback("projects.page", f"{place.view_id}|{place.page}")
+        up = back_label("Projects")
+        lead = notice_line(notice)
         try:
             view = await project_sessions(self.backend, project_id)
         except ProjectUnavailable as gone:
-            return self._message(str(gone), back=back)
+            return self._message(f"{lead}{gone}", back=back, back_label=up)
         history = view.history
         try:
             start = 0 if mark is None else history.turned(mark, older=older)
         except ValueError:
-            return self._message("That page of sessions is no longer open.", back=back)
+            return await self._project_sessions_reply(project_id, notice=STALE)
         shown = history.rows[start : start + RESUME_PAGE_SIZE]
-        buttons = []
+        rows: list[tuple[Button, ...]] = []
         waiting = await waiting_sessions(self.backend.waiting_reason, view.sessions)
         for record in view.sessions:
-            asks = str(record.session_id) in waiting
-            word = f" · {state_word(record.state, None, waiting=True)}" if asks else ""
-            glyph = self.icons.glyphs.get(str(record.profile_id), "")
-            buttons.append(
-                Button(
-                    f"{state_emoji(record.state)} {glyph + ' ' if glyph else ''}"
-                    f"#{record.display.sequence} {session_identity(record)}{word}",
-                    self._callback("session.detail", str(record.session_id)),
+            display = record.display
+            generation = session_generation(record)
+            parts = (
+                f"#{display.sequence}" + (f" ({generation})" if generation else ""),
+                display.custom_label,
+                state_word(
+                    record.state,
+                    record.orphan_provenance,
+                    waiting=str(record.session_id) in waiting,
+                ),
+                age_short(record.created_at),
+            )
+            rows.append(
+                (
+                    self.icons.button(
+                        record.profile_id,
+                        " · ".join(part for part in parts if part),
+                        self._callback("session.detail", str(record.session_id)),
+                    ),
                 )
             )
-        buttons.append(Button(NEW_SESSION, self._callback("launch.agents", project_id)))
-        buttons += [
-            # One press resumes (DEC-169); a second press of the same button is dropped (DEC-008).
-            Button(
-                _history_button_text(row),
-                self._callback(
-                    "resume.confirm", f"{row.summary.reference}|{project_id}", mutation=True
+        rows.append(
+            (button("launch.agents", NEW_SESSION, self._callback("launch.agents", project_id)),)
+        )
+        # One press resumes (DEC-169); a second press of the same button is dropped (DEC-008).
+        rows += [
+            (
+                self.icons.button(
+                    row.summary.profile_id,
+                    _history_button_text(row),
+                    self._callback(
+                        "resume.confirm", f"{row.summary.reference}|{project_id}", mutation=True
+                    ),
                 ),
             )
             for row in shown
         ]
-        rows = [(button,) for button in buttons]
         turns = []
         if start > 0:
             turns.append(
-                Button("Newer", self._callback("projects.newer", f"{project_id}|{shown[0].mark}"))
+                button(
+                    "projects.newer",
+                    "Newer",
+                    self._callback("projects.newer", f"{project_id}|{shown[0].mark}"),
+                )
             )
         if start + len(shown) < len(history.rows):
             turns.append(
-                Button("Older", self._callback("projects.older", f"{project_id}|{shown[-1].mark}"))
+                button(
+                    "projects.older",
+                    "Older",
+                    self._callback("projects.older", f"{project_id}|{shown[-1].mark}"),
+                )
             )
         if turns:
             rows.append(tuple(turns))
-        lines = [f"<b>{escape(view.project.area)}/{escape(view.project.name)}</b>"]
+        counts = " · ".join(
+            f"{count} {word}"
+            for count, word in ((len(view.sessions), "open"), (len(history.rows), "earlier"))
+            if count
+        )
+        lines = [f"📁 <b>{escape(view.project.name)}</b> · {escape(view.project.area)}"]
+        # A history an agent did not answer for is not called empty.
+        if counts or history.note is None:
+            lines.append(counts or NO_HISTORY)
         if shown:
-            lines.append("Choosing an earlier session resumes it at once.")
-        if turns:
-            lines.append(
-                f"Earlier sessions {start + 1}–{start + len(shown)} of {len(history.rows)}"
-            )
-        if history.footnote is not None:
-            lines.append(history.footnote)
-        return self._message("\n".join(lines), tuple(rows), back=back)
+            lines.append("<i>An earlier session resumes on one tap.</i>")
+        if history.note is not None:
+            lines.append(escape(history.note))
+        return self._message(lead + "\n".join(lines), tuple(rows), back=back, back_label=up)
 
     async def _resolve_resume(self, reference_value: str):
         if self.backend.conversations is None:
@@ -783,17 +808,18 @@ class LaunchResumeScreens(ScreenActions):
             return None
         return await self.backend.conversations.resolve_for_resume(reference)
 
-    async def _profiles_reply(self, entity_id: str) -> RenderedMessage:
-        """The agents of one project, each with the permissions it would start with.
-
-        The entity is the project and what was picked for this launch (`launch_picks`). A pick
-        names its agent: one made for an agent never reaches another, whose own default its row
-        shows. A pick from a message drawn before a pick named its agent is dropped, and the rows
-        drawn here say so."""
+    async def _launch_permissions(
+        self, entity_id: str
+    ) -> (
+        tuple[str, dict[str, PermissionPreset], dict[str, PermissionPreset], list[str]]
+        | RenderedMessage
+    ):
+        """The project of a launch entity, what was picked, the permissions each agent would
+        start with and what could not be read; or the screen that refuses the entity."""
         try:
             project_id, picks = launch_picks(entity_id)
         except ValueError:
-            return self._message("That permission choice is no longer available.")
+            return self._stale_projects()
         if not any(project.opaque_id == project_id for project in self.get_catalogue()):
             return self._message(PROJECT_UNAVAILABLE)
         settings = self.backend.permission_presets
@@ -816,8 +842,33 @@ class LaunchResumeScreens(ScreenActions):
                 except Exception as error:
                     # Its launch is refused with this reason; the other agents can still start.
                     unread.append(f"{settings.title(agent)} could not be read: {error}")
+        return project_id, picks, shown, unread
+
+    def _preset_agents(self) -> tuple[str, ...]:
+        """The available agents that take a permission choice."""
+        settings = self.backend.permission_presets
+        if settings is None:
+            return ()
+        return tuple(
+            item.profile_id
+            for item in self.profiles
+            if item.available and ProfileId(item.profile_id) in settings.profiles
+        )
+
+    async def _profiles_reply(self, entity_id: str) -> RenderedMessage:
+        """The agents of one project, over the permissions each would start with.
+
+        The entity is the project and what was picked for this launch (`launch_picks`). A pick
+        names its agent: one made for an agent never reaches another, whose own default its line
+        shows. A pick from a message drawn before a pick named its agent is dropped, and the lines
+        drawn here say so."""
+        read = await self._launch_permissions(entity_id)
+        if isinstance(read, RenderedMessage):
+            return read
+        project_id, _, shown, unread = read
         buttons = tuple(
-            Button(
+            self.icons.button(
+                profile.profile_id,
                 self._provider_name(profile.profile_id),
                 # The mutation is claimed here rather than on a review screen that no longer
                 # exists. DEC-008 makes the *repeat* safe — a second press of the same button
@@ -839,35 +890,80 @@ class LaunchResumeScreens(ScreenActions):
             for profile in self.profiles
             if profile.available
         )
-        schedule_row: tuple[tuple[Button, ...], ...] = ()
+        agents = self._preset_agents()
+        options = []
+        if agents:
+            options.append(
+                button(
+                    "launch.permissions",
+                    "Permissions",
+                    self._callback("launch.permissions.open", entity_id),
+                )
+            )
         if self.backend.schedules is not None:
             # Beside launching, not instead of it: the same agents, started later (DEC-114).
-            schedule_row = ((Button("⏰ Schedule", self._callback("sched.agents", project_id)),),)
-        permission_rows: tuple[tuple[Button, ...], ...] = ()
-        for item in self.profiles if settings is not None else ():
-            agent = ProfileId(item.profile_id)
-            if not item.available or agent not in settings.profiles:
-                continue
-            preset = shown.get(item.profile_id)
-            label = settings.title(agent)
+            options.append(
+                button("schedule", "Schedule", self._callback("sched.agents", project_id))
+            )
+        name = self._project_name(project_id)
+        listed = [agent for agent in agents if agent in shown]
+        width = max((len(self._provider_name(agent)) for agent in listed), default=0) + 2
+        table = [
+            f"<code>{escape(self._provider_name(agent).ljust(width))}"
+            f"{escape(permission_word(shown[agent]))}</code>"
+            for agent in listed
+        ]
+        lines = [
+            f"➕ <b>New session</b> · {escape(name)}",
+            "<i>Starts on one tap, with these permissions:</i>"
+            if table
+            else "<i>Starts on one tap.</i>",
+        ]
+        if table:
+            lines += ["", *table]
+        return self._message(
+            "\n".join((*lines, *map(escape, unread))),
+            _button_rows(buttons) + ((tuple(options),) if options else ()),
+            back=self._callback("projects.show", project_id),
+            back_label=back_label(name),
+        )
+
+    async def _launch_permissions_reply(self, entity_id: str) -> RenderedMessage:
+        """The agents whose permissions can be chosen for this launch, each with what it has."""
+        read = await self._launch_permissions(entity_id)
+        if isinstance(read, RenderedMessage):
+            return read
+        project_id, picks, shown, unread = read
+        settings = self.backend.permission_presets
+        rows = []
+        for agent in self._preset_agents():
+            label = self._provider_name(agent)
+            preset = shown.get(agent)
             if preset is not None:
-                label = f"{label}: {settings.value_label(agent, preset)}"
-            permission_rows += (
+                label = f"{label}: {settings.value_label(ProfileId(agent), preset)}"
+            rows.append(
                 (
-                    Button(
+                    self.icons.button(
+                        agent,
                         label,
                         self._callback(
-                            "launch.permissions", picks_entity(project_id, str(agent), picks)
+                            "launch.permissions", picks_entity(project_id, agent, picks)
                         ),
                     ),
-                ),
+                )
             )
+        name = self._project_name(project_id)
         return self._message(
-            "\n".join(("<b>Select an agent</b>", *map(escape, unread))),
-            _button_rows(buttons)
-            + permission_rows
-            + schedule_row
-            + ((Button("Back", self._callback("projects.show", project_id)),),),
+            "\n".join(
+                (
+                    f"🛡️ <b>Launch permissions</b> · {escape(name)}",
+                    "Choose an agent to set them for this session only.",
+                    *map(escape, unread),
+                )
+            ),
+            tuple(rows),
+            back=self._callback("launch.agents", entity_id),
+            back_label=back_label(NEW_SESSION),
         )
 
     async def reply_for(
@@ -904,6 +1000,9 @@ class LaunchResumeScreens(ScreenActions):
         if action == "launch.agents":
             return _reply_arguments(await self._profiles_reply(entity_id))
 
+        if action == "launch.permissions.open":
+            return _reply_arguments(await self._launch_permissions_reply(entity_id))
+
         if action == "launch.permissions":
             return _reply_arguments(await self.permission_question("launch", entity_id))
 
@@ -911,9 +1010,7 @@ class LaunchResumeScreens(ScreenActions):
             try:
                 split_permission_entity(entity_id)
             except ValueError:
-                return _reply_arguments(
-                    self._message("That permission choice is no longer available.")
-                )
+                return _reply_arguments(self._stale_projects())
             return _reply_arguments(await self._profiles_reply(entity_id))
 
         if action == "launch.profile":
@@ -925,4 +1022,4 @@ class LaunchResumeScreens(ScreenActions):
                 entity_id, token, message_id, mode="worktree" if mode == "w" else "regular"
             )
 
-        return _reply_arguments(self._message("That action is no longer available."))
+        return _reply_arguments(self._stale_projects())

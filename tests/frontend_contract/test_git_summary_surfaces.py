@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 
 import pytest
 from backends import SessionUseCaseDouble, backend_for
+from bot_screens import joined
 from surfaces import surface_pairs
 from textual.widgets import OptionList
 
@@ -80,7 +81,7 @@ async def _telegram_detail_git(record: SessionRecord, read: SessionGit | None) -
     detail = await boundary.sessions._detail_reply(str(record.session_id))
     return [
         line.removeprefix("git").strip()
-        for line in _plain(detail.text).splitlines()
+        for line in joined(_plain(detail.text)).splitlines()
         if line.startswith("git ")
     ]
 
@@ -140,37 +141,18 @@ async def test_no_summary_renders_no_line_and_no_error(surface: str, detail) -> 
 # -- the row token, at each surface's narrow width ---------------------------------------------
 
 
-async def _telegram_row(record: SessionRecord, read: SessionGit | None) -> tuple[str, str]:
+async def test_the_bot_list_leaves_git_to_the_card_and_does_not_read_it() -> None:
+    record = _record()
+
+    async def never(_session_id: SessionId) -> SessionGit | None:
+        raise AssertionError("a read whose answer is not drawn")
+
     boundary = build_private_bot(
-        7, 11, backend=backend_for(sessions=_Sessions(record), git_summary=_reader(read))
+        7, 11, backend=backend_for(sessions=_Sessions(record), git_summary=never)
     )
-    page = _plain((await boundary.sessions._sessions_reply(records=(record,))).text).splitlines()
-    first = next(
-        index for index, line in enumerate(page) if line.startswith(record.display.project_slug)
-    )
-    return page[first], page[first + 1]
+    page = _plain((await boundary.sessions._sessions_reply(records=(record,))).text)
 
-
-async def test_the_bot_row_carries_the_token_after_the_identity_and_state() -> None:
-    record = _record()
-    identity, state = await _telegram_row(record, READ)
-
-    assert identity.startswith("opaque-editor")
-    assert "±" not in identity
-    assert state.endswith(" · ±6")
-
-
-def test_the_bot_row_drops_the_token_whole_when_the_line_would_pass_its_width() -> None:
-    from remote_agents.adapters.telegram.presenters import UNIFORM_ROW_WIDTH
-    from remote_agents.adapters.telegram.service import session_state_line
-
-    record = _record()
-    bare = session_state_line(record, None, None, "")
-    room = UNIFORM_ROW_WIDTH - len(bare) - len(" · ")
-    fits, too_long = "±" + "9" * (room - 1), "±" + "9" * room
-
-    assert session_state_line(record, None, None, fits) == f"{bare} · {fits}"
-    assert session_state_line(record, None, None, too_long) == bare
+    assert record.display.project_slug in page and "±" not in page
 
 
 @pytest.mark.parametrize("width", [36, 44, 80])

@@ -14,13 +14,13 @@ from datetime import UTC, datetime
 
 import pytest
 from backends import SessionUseCaseDouble, backend_for
+from bot_screens import card_buttons, named
 from fake_telegram import FakeChat
 from surfaces import surface_pairs
 from textual.widgets import OptionList
 from tui_feedback import announcements
 
 from remote_agents.adapters.agents.registry import provider_descriptors
-from remote_agents.adapters.telegram.presenters import unpadded
 from remote_agents.adapters.telegram.service import build_private_bot
 from remote_agents.adapters.tui.app import RemoteAgentsTui
 from remote_agents.adapters.tui.context import TuiContext
@@ -184,14 +184,10 @@ async def _telegram(
     )
     await boundary.sessions_command(chat.message_update("/sessions"), None)
     anchor = chat.content_messages[0].message_id
-
-    def buttons() -> dict[str, str]:
-        rows = chat.messages[anchor].reply_markup.inline_keyboard
-        return {unpadded(b.text): b.callback_data for row in rows for b in row}
-
-    detail = next(data for label, data in buttons().items() if "Editor" in label)
+    listed = named(chat.messages[anchor])
+    detail = next(data for name, data in listed.items() if "Editor" in name)
     await boundary.callback(chat.press(detail), None)
-    labels = buttons()
+    labels = await card_buttons(chat, boundary, anchor, label)
     if not press:
         return list(labels), ""
     token = labels[label]
@@ -332,6 +328,6 @@ async def test_interrupt_all_is_not_offered_without_declaration_or_family_work(
             family=family,
         )
         sessions = _Sessions("opencode", "control", turn, state=state)
-        labels, _said = await drive(sessions, press=False)
+        labels, _said = await drive(sessions, press=False, label=INTERRUPT_ALL_LABEL)
         assert INTERRUPT_ALL_LABEL not in labels, (surface, declares, family, state)
         assert turn.family_asked == 0

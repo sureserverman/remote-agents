@@ -1936,6 +1936,14 @@ class ScheduleLine:
     """`claude · remote-agents · weekdays 09:00 · next Mon 09:00`, or `… · paused`."""
     preview: str
     paused: bool
+    # The facts apart, for a surface that lays them out on lines of its own (the bot).
+    profile_id: str = ""
+    project: str = ""
+    repeat: str = ""
+    next_words: str | None = None
+    """`next Mon 09:00`, or None where `facts` says `paused`."""
+    first_line: str = ""
+    """The message's first line, uncut."""
 
 
 def repeat_words(when: When) -> str:
@@ -1981,15 +1989,31 @@ def schedule_lines(
     for schedule in schedules:
         when = repeat_words(schedule.when)
         if schedule.paused or schedule.next_fire_at is None:
-            state = "paused"
+            following = None
         else:
-            state = "next " + fire_words(schedule.next_fire_at, zone, now)
+            following = "next " + fire_words(schedule.next_fire_at, zone, now)
+        state = following or "paused"
         project = project_name(str(schedule.project_id), projects)
         facts = f"{launch_token(str(schedule.profile_id))} · {project} · {when} · {state}"
         first = " ".join(schedule.prompt.split())
         if len(first) > SCHEDULE_PREVIEW_WIDTH:
             first = first[: SCHEDULE_PREVIEW_WIDTH - 1] + "…"
-        lines.append(ScheduleLine(schedule.id, facts, first, bool(schedule.paused)))
+        lines.append(
+            ScheduleLine(
+                schedule.id,
+                facts,
+                first,
+                bool(schedule.paused),
+                profile_id=str(schedule.profile_id),
+                project=project,
+                repeat=when,
+                next_words=following,
+                first_line=next(
+                    (" ".join(row.split()) for row in schedule.prompt.splitlines() if row.strip()),
+                    "",
+                ),
+            )
+        )
     return tuple(lines)
 
 

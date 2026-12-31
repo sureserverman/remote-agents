@@ -128,7 +128,7 @@ async def test_an_early_reset_message_is_deleted_an_hour_after_it_was_sent() -> 
     await notifier.pass_once()
     clock.now = START + timedelta(minutes=10)
     await notifier.pass_once()
-    assert list(view.sent.values()) == ["Codex limits were reset early — 5h 91% → 2%"]
+    assert list(view.sent.values()) == ["📊 <b>Limits reset early</b>\nCodex · 5h 91% → 2%"]
 
     clock.now = START + timedelta(minutes=69)
     await notifier.pass_once()

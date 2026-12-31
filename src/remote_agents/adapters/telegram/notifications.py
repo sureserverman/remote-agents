@@ -32,6 +32,7 @@ import re
 from collections import deque
 from collections.abc import Awaitable, Callable, Iterable
 from datetime import UTC, datetime
+from html import escape, unescape
 
 from telegram import InlineKeyboardMarkup
 from telegram.constants import ParseMode
@@ -42,8 +43,12 @@ from remote_agents.adapters.telegram.ask_notice import (
     AskBook,
     Asks,
     AskView,
+    Choice,
 )
 from remote_agents.adapters.telegram.flood import FloodGate
+from remote_agents.adapters.telegram.grammar import Html, subject
+from remote_agents.adapters.telegram.grammar import notice as grammar_notice
+from remote_agents.adapters.telegram.labels import AgentIcons, button, marked
 from remote_agents.adapters.telegram.live_view import LiveView
 from remote_agents.adapters.telegram.presenters import (
     MAX_TELEGRAM_TEXT_UNITS,
@@ -78,6 +83,8 @@ from remote_agents.application.notification_policy import (
     refused as refused_too_often,
 )
 from remote_agents.application.relative_time import age_short
+from remote_agents.application.session_views import session_generation
+from remote_agents.domain.models import SessionRecord
 from remote_agents.ports.agent_activity import (
     MAXIMUM_DETAIL_CHARACTERS,
     ActivityConfidence,
@@ -87,7 +94,7 @@ from remote_agents.ports.agent_activity import (
     LimitHit,
     ask_class,
 )
-from remote_agents.ports.agent_control import PendingPermission, PermissionAnswer
+from remote_agents.ports.agent_control import PendingForm, PendingPermission, PermissionAnswer
 from remote_agents.ports.callback_state import CallbackStatePort
 from remote_agents.ports.standing_notification import (
     StandingNotification,
@@ -96,11 +103,12 @@ from remote_agents.ports.standing_notification import (
 
 _LOG = logging.getLogger(__name__)
 
-OPEN_SESSION_LABEL = "Open session"
-"""The one thing a notification can do.
+OPEN_SESSION_LABEL = marked("open", "Open session")
+"""The one thing a notification can do, where its subject gives no number; see `open_button`.
 
 A notification is not a screen: it is sent apart from the live view and it is not the anchor,
-so it may not carry navigation. One button, and it leads to the session the message is about.
+so it may not carry navigation. One button leads to the session the message is about, under the
+answers to any ask it shows.
 """
 
 NOTIFIED_DETAIL_ACTION = "session.detail.notified"
@@ -172,7 +180,7 @@ application hands over the key, this surface words it). Appended to the retired 
 _KIND_EMOJI: dict[ActivityKind, str] = {
     ActivityKind.NEEDS_ANSWER: "\u2753",  # ❓
     ActivityKind.COMPLETED: "\u2705",  # ✅
-    ActivityKind.INTERRUPTED: "\u23f9",  # ⏹
+    ActivityKind.INTERRUPTED: "\u23f9\ufe0f",  # ⏹️
     ActivityKind.LIMIT_REACHED: "\u26fd",  # ⛽
     ActivityKind.OUTPUT_LIMIT: "\U0001f4cf",  # 📏
     ActivityKind.MODEL_CHANGED: "\U0001f500",  # 🔀
@@ -288,6 +296,94 @@ def kind_headline(
     return f"{_KIND_EMOJI[kind]} {_headline_words(kind, ask, limit)}{reset}"
 
 
+class Subject(Html):
+    """A session as a notification names it, as markup, with the number its Open button says."""
+
+    number: int
+
+    def __new__(cls, markup: str, number: int) -> Subject:
+        made = super().__new__(cls, markup)
+        made.number = number
+        return made
+
+
+def session_subject(
+    icons: AgentIcons, record: SessionRecord, project: str | None = None
+) -> Subject:
+    """`grammar.subject`, carrying the session's number, and under `project` where a sender names
+    the project itself. Composed rather than renamed on the record, whose identity refuses a
+    directory name with a space in it."""
+    if project is None:
+        return Subject(subject(icons, record), record.display.sequence)
+    generation = session_generation(record)
+    unverified = f" ({escape(generation)})" if generation else ""
+    return Subject(
+        f"{icons.text(record.profile_id)}#{record.display.sequence} {escape(project)}{unverified}",
+        record.display.sequence,
+    )
+
+
+def unnumbered_subject(icons: AgentIcons, profile_id: object, project: str, agent: str) -> Html:
+    """A subject with no session to number: the icon and project, and the agent in words where it
+    has no icon to say it. `agent` is markup, `project` plain text."""
+    icon = icons.text(profile_id)
+    return Html(f"{icon}{escape(project)}" if icon else f"{escape(project)} · {agent}")
+
+
+def open_button(number: int | None, callback: str) -> Button:
+    """`↗ Open #7`."""
+    if number is None:
+        return Button(OPEN_SESSION_LABEL, callback)
+    return button("open", f"Open #{number}", callback)
+
+
+async def attach_open(
+    bot: object,
+    callbacks: CallbackStatePort,
+    *,
+    owner_user_id: int,
+    chat_id: int,
+    session_id: str,
+    number: int,
+    message_id: int,
+) -> None:
+    """Give a notice already sent its `↗ Open #n`, minted against that message as the activity
+    notice's is. A failure costs the button and nothing else. Never raises."""
+    try:
+        token = callbacks.create(
+            NOTIFIED_DETAIL_ACTION, session_id, owner_user_id, chat_id, message_id
+        )
+        await bot.edit_message_reply_markup(  # type: ignore[attr-defined]
+            chat_id=chat_id,
+            message_id=message_id,
+            reply_markup=_markup(((open_button(number, token),),)),
+        )
+    except Exception:
+        _LOG.warning("a notification was sent without its Open session button")
+
+
+class RelayNotice(str):
+    """A queued-message notice, holding whom it is about for its Open button."""
+
+    session_value: str
+    number: int | None
+
+    def __new__(cls, text: str, session_value: str, number: int | None) -> RelayNotice:
+        made = super().__new__(cls, text)
+        made.session_value, made.number = session_value, number
+        return made
+
+
+def _name(display: str, room: int) -> str:
+    """The subject in `room` units. A `Subject` is markup already; one too long, and any plain
+    name, is escaped and cut."""
+    if isinstance(display, Html):
+        if _utf16_units(display) <= room:
+            return display
+        display = unescape(re.sub(r"<[^>]*>", "", display))
+    return _bounded_escaped(display, room)
+
+
 # The UTF-16 budget, the escape-then-fit routine and the callback shape are imported from
 # `presenters` rather than copied, private names and all: an escaper and a budget that exist
 # twice are two escapers and two budgets, and only one of them ever gets fixed.
@@ -351,8 +447,8 @@ def activity_text(group: SessionGroup, *, display: str, ask: AskView | None = No
     what makes that order available at all.
 
     **The shape, since the redesign:** a bold headline for the newest observation with its mark
-    in front and its age behind (`❓ <b>Waiting for an answer</b> · 2m`), then the session's
-    compact identity on a plain line, then what the agent said in a collapsed
+    in front and its age behind (`❓ <b>Waiting for an answer</b> · 2m`), then the subject
+    (`✳️ #7 remote-agents`, with a limit's reset clause), then what the agent said in a collapsed
     `<blockquote expandable>` the owner opens with a tap.
 
     **That attribute spelling is measured, not read.** The API documentation's own HTML section
@@ -377,10 +473,10 @@ def activity_text(group: SessionGroup, *, display: str, ask: AskView | None = No
     detail at `MAXIMUM_DETAIL_CHARACTERS`, but escaping can quintuple a character (`&` becomes
     `&amp;`), so five capped details can reach six thousand UTF-16 units against a ceiling of
     4096, and Telegram refuses the send outright. So the details share what is left after the
-    headline, the identity's reserved slot, the bullets and the trailers, and the identity is
-    fitted last into whatever remains -- a long name truncates itself rather than deleting what
-    an agent said, which is the right way round, since the name carries an owner-supplied label
-    and the observations are what the message exists to deliver.
+    headline, the subject's reserved slot and its clause, the bullets and the trailers, and the
+    subject is fitted last into whatever remains -- a long name truncates itself rather than
+    deleting what an agent said, which is the right way round, since the observations are what
+    the message exists to deliver.
 
     **One hedge covers the group.** Repeated per line it would read as emphasis -- as though
     the service were less sure this time -- when it is saying the same structural thing about
@@ -403,12 +499,12 @@ def activity_text(group: SessionGroup, *, display: str, ask: AskView | None = No
     message.
 
     **An `ask` ends the message, whole, and is paid for first**: the owner answers it from what is
-    written here, so everything else is what gets shortened.
+    written here, so everything else is what gets shortened. While it waits, or is the newest
+    thing here, **the notice is the ask**: its headline and subject clause lead, it stands for the
+    group's `needs_answer` lines, and any other news is listed between the subject and the ask.
     """
-    limit = MAX_TELEGRAM_TEXT_UNITS - (0 if ask is None else _utf16_units(ask.text) + 1)
     shown = shown_in_message(group, limit=_MAXIMUM_LINES_PER_MESSAGE)
     hidden = len(group.activities) - len(shown)
-    bulleted = len(shown) > 1
     # `[-1]`, not `[0]`. `grouped_for_delivery` orders a group oldest-first so the message
     # reads as a timeline, and `shown_in_message` returns the newest that fit as a **tail**
     # slice -- so the newest of what is shown is at the end. Taking `[0]` headlined the
@@ -418,12 +514,30 @@ def activity_text(group: SessionGroup, *, display: str, ask: AskView | None = No
     # sort makes first-appearance and newest the same element, so nothing failed.
     newest = shown[-1]
 
-    words = _headline_words(newest.kind, _ask_of(newest), newest.limit)
-    headline = (
-        f"{_KIND_EMOJI[newest.kind]} <b>{words}</b>"
-        f"{_reset_clause(newest.limit, newest.observed_at)}"
-        f" · {age_short(newest.observed_at)}"
+    # A guessed wait that the agent was not read to have stays news, with its hedge.
+    leads = ask is not None and (
+        ask.waiting
+        or (
+            newest.kind is ActivityKind.NEEDS_ANSWER
+            and newest.confidence is ActivityConfidence.REPORTED
+        )
     )
+    if ask is not None and leads:
+        questions = [one for one in shown if one.kind is ActivityKind.NEEDS_ANSWER]
+        newest = questions[-1] if questions else newest
+        shown = tuple(one for one in shown if one.kind is not ActivityKind.NEEDS_ANSWER)
+        headline = grammar_notice(ask.mark, ask.title, age=age_short(newest.observed_at))
+        suffix = f" · {ask.clause}" if ask.clause else ""
+        asked = ask.body
+    else:
+        words = _headline_words(newest.kind, _ask_of(newest), newest.limit)
+        headline = grammar_notice(
+            _KIND_EMOJI[newest.kind], words, age=age_short(newest.observed_at)
+        )
+        suffix = _reset_clause(newest.limit, newest.observed_at)
+        asked = "" if ask is None else ask.text
+    limit = MAX_TELEGRAM_TEXT_UNITS - (_utf16_units(asked) + 1 if asked else 0)
+    bulleted = leads or len(shown) > 1
     details = [_detail_of(activity) for activity in shown]
     inferred = [
         activity for activity in shown if activity.confidence is ActivityConfidence.INFERRED
@@ -439,16 +553,12 @@ def activity_text(group: SessionGroup, *, display: str, ask: AskView | None = No
     # Leading is the fix rather than per-line hedging because the hedge is deliberately one
     # statement about the group (see below): placed first it qualifies what follows, which is
     # what it always meant, and it cannot acquire a referent by adjacency.
-    if not inferred or (
-        ask is not None
-        and ask.waiting
-        and all(one.kind is ActivityKind.NEEDS_ANSWER for one in inferred)
-    ):
-        leaders = []  # what it waits on was read from the agent since, and stands below
+    if not inferred:
+        leaders = []  # a guessed wait is not listed where the agent's own ask leads instead
     elif all(activity.kind is ActivityKind.LIMIT_REACHED for activity in inferred):
-        leaders = [_SEEN_ON_SCREEN]
+        leaders = [f"<i>{_SEEN_ON_SCREEN}</i>"]
     else:
-        leaders = [_HEDGE]
+        leaders = [f"<i>{_HEDGE}</i>"]
     trailers = [f"and {hidden} earlier."] if hidden else []
     # Measured with each detail reduced to ONE unit rather than to nothing, and that unit
     # subtracted again below. Passing `None` -- which this did until 2026-09-06 -- makes
@@ -466,7 +576,7 @@ def activity_text(group: SessionGroup, *, display: str, ask: AskView | None = No
     # length here, so a change to the wrapper cannot leave this stale -- which is the failure
     # being fixed, one layer up.
     skeleton = _lines(shown, [_UNIT if detail else None for detail in details], bulleted)
-    fixed = "\n".join([headline, "", *leaders, *skeleton, *trailers])
+    fixed = "\n".join([headline, suffix, *leaders, *skeleton, *trailers])
     spent = _utf16_units(fixed) - sum(1 for detail in details if detail)
     share = (limit - _RESERVED_NAME_UNITS - spent) // max(1, sum(1 for detail in details if detail))
 
@@ -475,10 +585,9 @@ def activity_text(group: SessionGroup, *, display: str, ask: AskView | None = No
         for detail in details
     ]
     body = "\n".join(leaders + _lines(shown, bounded, bulleted) + trailers)
-    room = limit - _utf16_units(f"{headline}\n\n{body}")
-    name = _bounded_escaped(display, room)
-    asked = "" if ask is None else ask.text
-    return "\n".join(line for line in (headline, name, body, asked) if line)
+    room = limit - _utf16_units("\n".join([headline, suffix, body]))
+    named = _name(display, room) + suffix
+    return "\n".join(line for line in (headline, named, body, asked) if line)
 
 
 def _lines(
@@ -542,26 +651,32 @@ def render_activity(
     return _notification(
         activity_text(group, display=display, ask=ask),
         open_session,
-        () if ask is None else ask.buttons,
+        () if ask is None else ask.rows,
+        number=getattr(display, "number", None),
     )
 
 
 def _notification(
-    text: str, open_session: str | None, answers: tuple[Button, ...] = ()
+    text: str,
+    open_session: str | None,
+    answers: tuple[tuple[Button, ...], ...] = (),
+    *,
+    number: int | None = None,
 ) -> RenderedMessage:
     """A notification's text under its buttons: the single barless render this module makes.
 
-    One button, which opens the session, and above it the answers to an ask the text shows.
+    The answers to an ask the text shows, then `↗ Open #n` alone on its row.
 
     Shared by every message a notification can become -- the news itself, and a line retired to
     "Limit lifted" -- so the choke-point sweep counts one call however many shapes it takes.
     """
-    for button in answers:
-        _validate_callback(button.callback_data)
-    keyboard = (answers,) if answers else ()
+    for row in answers:
+        for answer in row:
+            _validate_callback(answer.callback_data)
+    keyboard = answers
     if open_session is not None:
         _validate_callback(open_session)
-        keyboard = (*keyboard, (Button(OPEN_SESSION_LABEL, open_session),))
+        keyboard = (*keyboard, (open_button(number, open_session),))
     return render_message(text, keyboard)
 
 
@@ -1173,7 +1288,7 @@ class ActivityNotifier:
 
     def take_ask(
         self, session_id: str, token: str
-    ) -> tuple[PendingPermission, PermissionAnswer] | str:
+    ) -> tuple[PendingPermission | PendingForm, Choice] | str:
         """`AskBook.take`: what a press on a notice's answer gives, or what to say instead."""
         return NO_LONGER_WAITING if self._asks is None else self._asks.take(session_id, token)
 
@@ -1183,6 +1298,20 @@ class ActivityNotifier:
         """Answer the ask a press took, and have the notice say what came of it."""
         assert self._asks is not None
         await self._asks.answer(session_id, expected, answer)
+        await self._draw_asks()
+
+    async def answer_question(self, session_id: str, shown: PendingForm, number: int) -> None:
+        """The same for the one question of `shown`, answered with its option `number`."""
+        assert self._asks is not None
+        await self._asks.answer_question(session_id, shown, number)
+        await self._draw_asks()
+
+    async def offer_again(self, session_id: str) -> None:
+        """A press on a question went nowhere: its notice gets new buttons, or what replaced it."""
+        if self._asks is None:
+            return
+        self._asks.bare(session_id)
+        await self._asks.look(session_id, standing=True)
         await self._draw_asks()
 
     def ask_told(self, session_id: str, ask: PendingPermission, said: str, answered: bool) -> None:
@@ -1532,7 +1661,10 @@ class ActivityNotifier:
                 text = f"{rendered.text}\n{noted}"
                 if _utf16_units(text) <= MAX_TELEGRAM_TEXT_UNITS:
                     rendered = _notification(
-                        text, standing.token or None, () if ask is None else ask.buttons
+                        text,
+                        standing.token or None,
+                        () if ask is None else ask.rows,
+                        number=getattr(display, "number", None),
                     )
             if await self._view.amend_apart(
                 self._bot,
@@ -1551,7 +1683,7 @@ class ActivityNotifier:
                 self.forget(session_id, standing.message_id)
             return True
         if noted is not None or not await self._view.discard(self._bot, standing.message_id):
-            name = _bounded_escaped(display or "", MAX_TELEGRAM_TEXT_UNITS - _RESERVED_NAME_UNITS)
+            name = _name(display or "", MAX_TELEGRAM_TEXT_UNITS - _RESERVED_NAME_UNITS)
             lifted = _notification(
                 "\n".join(
                     line

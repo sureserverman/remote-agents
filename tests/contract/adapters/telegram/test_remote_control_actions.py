@@ -3,7 +3,9 @@ from datetime import UTC, datetime
 
 import pytest
 from backends import SessionUseCaseDouble, backend_for
+from bot_screens import card_rows
 
+from remote_agents.adapters.telegram.grammar import STALE
 from remote_agents.adapters.telegram.service import build_private_bot
 from remote_agents.application.session_actions import remote_control_result
 from remote_agents.domain.models import (
@@ -61,11 +63,11 @@ def _record(profile: str = "claude", state: SessionState = SessionState.RUNNING)
     )
 
 
-def _toggle_token(detail) -> str | None:
+def _toggle_token(rows) -> str | None:
     """The one Remote Control button's callback, or None if the screen offers none."""
     tokens = [
         button.callback_data
-        for row in detail.keyboard
+        for row in rows
         for button in row
         if button.text.endswith("Remote Control")
     ]
@@ -75,8 +77,7 @@ def _toggle_token(detail) -> str | None:
 
 async def _press(boundary, launcher):
     """Press the toggle once; one press acts (DEC-169). Returns (the reply, the token)."""
-    detail = await boundary.sessions._detail_reply(str(launcher.record.session_id))
-    token = _toggle_token(detail)
+    token = _toggle_token(await card_rows(boundary, launcher.record.session_id))
     assert token is not None
     boundary.callbacks.bind_pending(11, 1)
     state = boundary.callbacks.resolve(token, owner_id=7, chat_id=11, message_id=1)
@@ -89,9 +90,9 @@ async def test_a_running_claude_session_carries_exactly_one_remote_control_butto
     launcher = Launcher(_record())
     boundary = build_private_bot(7, 11, backend=backend_for(sessions=launcher))
 
-    detail = await boundary.sessions._detail_reply(str(launcher.record.session_id))
+    rows = await card_rows(boundary, launcher.record.session_id)
 
-    labels = [button.text for row in detail.keyboard for button in row]
+    labels = [button.text for row in rows for button in row]
     assert [label for label in labels if "Remote Control" in label] == ["📡 Remote Control"]
     assert launcher.reads == 0, "drawing the detail must not capture the pane"
 
@@ -100,10 +101,7 @@ async def test_a_non_claude_session_carries_no_remote_control_button() -> None:
     launcher = Launcher(_record(profile="codex"))
     boundary = build_private_bot(7, 11, backend=backend_for(sessions=launcher))
 
-    assert (
-        _toggle_token(await boundary.sessions._detail_reply(str(launcher.record.session_id)))
-        is None
-    )
+    assert _toggle_token(await card_rows(boundary, launcher.record.session_id)) is None
 
 
 @pytest.mark.parametrize(
@@ -170,7 +168,7 @@ async def test_a_second_tap_on_the_same_button_flips_nothing_more() -> None:
     again = await boundary.sessions._remote_control_press(state.entity_id, token, 1)
 
     assert len(launcher.commands) == 1
-    assert "already run" in again["text"]
+    assert STALE in again["text"]
 
 
 async def test_the_toggle_token_is_opaque() -> None:

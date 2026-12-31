@@ -215,6 +215,13 @@ async def test_renaming_a_vanished_session_through_the_real_service_is_recoverab
         if unpadded(button.text).endswith(" opaque-editor")
     )
     await boundary.callback(chat.press(detail_button), None)
+    more = next(
+        button.callback_data
+        for row in chat.messages[anchor].reply_markup.inline_keyboard
+        for button in row
+        if unpadded(button.text) == "⋯ More"
+    )
+    await boundary.callback(chat.press(more), None)
     rename_button = next(
         button.callback_data
         for row in chat.messages[anchor].reply_markup.inline_keyboard
@@ -235,6 +242,6 @@ async def test_renaming_a_vanished_session_through_the_real_service_is_recoverab
 
     await boundary.text(chat.message_update("too late"), None)
 
-    assert chat.messages[anchor].text.startswith("That session is no longer available.")
+    assert chat.messages[anchor].text.startswith("⚠️ <b>That session has ended.</b>\n\n")
     assert len(chat.content_messages) == 1, "the input box left with the step"
     assert chat.owner_messages == [], "and so did the answer nobody could apply"

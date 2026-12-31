@@ -16,6 +16,7 @@ from uuid import UUID
 from backends import SessionUseCaseDouble, backend_for
 from fake_telegram import FakeChat
 
+from remote_agents.adapters.telegram.labels import unmarked
 from remote_agents.adapters.telegram.presenters import unpadded
 from remote_agents.adapters.telegram.service import build_private_bot
 from remote_agents.application.profiles import ProfileAvailability
@@ -113,7 +114,7 @@ def _boundary(sessions: _Sessions):
 
 def _labels(message) -> list[str]:
     rows = getattr(getattr(message, "reply_markup", None), "inline_keyboard", ())
-    return [unpadded(button.text) for row in rows for button in row]
+    return [unmarked(unpadded(button.text)) for row in rows for button in row]
 
 
 def _token(message, label: str) -> str:
@@ -399,7 +400,7 @@ async def test_back_on_the_review_does_not_submit() -> None:
     await boundary.callback(chat.press(_token(chat.messages[anchor], "Local machine")), None)
     await boundary.callback(chat.press(_token(chat.messages[anchor], "Safe")), None)
 
-    await boundary.callback(chat.press(_token(chat.messages[anchor], "‹ Back")), None)
+    await boundary.callback(chat.press(_token(chat.messages[anchor], "Question 2")), None)
 
     assert sessions.form_answers == []
     assert "Question 2 of 2" in unescape(chat.messages[anchor].text)
@@ -572,7 +573,7 @@ async def test_a_form_with_more_options_than_a_page_pages_to_the_last_one() -> N
 
     assert "Option 8" in _labels(chat.messages[anchor])
     assert "Option 9" not in _labels(chat.messages[anchor])
-    await boundary.callback(chat.press(_token(chat.messages[anchor], "Next page")), None)
+    await boundary.callback(chat.press(_token(chat.messages[anchor], "Next")), None)
     assert "Option 9" in _labels(chat.messages[anchor])
 
     await boundary.callback(chat.press(_token(chat.messages[anchor], "Option 9")), None)

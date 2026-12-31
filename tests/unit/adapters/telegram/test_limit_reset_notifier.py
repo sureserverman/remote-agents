@@ -43,7 +43,7 @@ class _View:
 
     async def send_apart(self, bot: object, arguments: dict[str, object]) -> int:
         text = str(arguments["text"])
-        if self._refuse_naming is not None and text.startswith(self._refuse_naming):
+        if self._refuse_naming is not None and f"\n{self._refuse_naming} · " in text:
             raise _Refused("this one is not deliverable")
         if self._refuse:
             self._refuse -= 1
@@ -116,7 +116,7 @@ async def test_the_notifier_sends_one_message_per_provider_that_reset_early() ->
     await notifier.pass_once()
     await notifier.pass_once()
 
-    assert view.sent == ["Claude limits were reset early — 5h 91% → 2%, week 64% → 0%"], (
+    assert view.sent == ["📊 <b>Limits reset early</b>\nClaude · 5h 91% → 2%, wk 64% → 0%"], (
         "codex did not reset, so it must not be spoken about"
     )
 
@@ -213,7 +213,7 @@ async def test_the_notifier_abandons_a_message_after_three_refusals_with_one_jou
     assert "claude" in given_up[0].getMessage()
     # The provider whose sends worked is untouched by the other's abandonment — `_abandoned` is
     # per provider, and a wipe of Codex's must still be reportable afterwards.
-    assert len([t for t in view.sent if t.startswith("Codex")]) == len(readings) - 1
+    assert len([t for t in view.sent if "\nCodex · " in t]) == len(readings) - 1
 
 
 async def test_the_notifier_holds_its_send_while_the_chat_is_flood_banned() -> None:
@@ -312,7 +312,7 @@ async def test_a_fresh_detection_does_not_inherit_the_previous_events_refusals(c
         for _ in range(4):
             await notifier.pass_once()
 
-    assert [t for t in view.sent if t.startswith("Codex")], "codex never delivered"
+    assert [t for t in view.sent if "\nCodex · " in t], "codex never delivered"
     assert not [r for r in caplog.records if "giving up" in r.getMessage()], (
         "the second wipe inherited the first event's refusals and was abandoned early"
     )
@@ -394,4 +394,4 @@ async def test_the_bot_is_told_an_ollama_cloud_reset_under_the_accounts_own_name
     await bot.limit_reset_notifier.pass_once()
     await bot.limit_reset_notifier.pass_once()
 
-    assert view.sent == ["Ollama Cloud limits were reset early — 5h 91% → 2%"]
+    assert view.sent == ["📊 <b>Limits reset early</b>\nOllama Cloud · 5h 91% → 2%"]

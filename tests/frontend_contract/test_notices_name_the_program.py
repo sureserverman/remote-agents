@@ -10,11 +10,14 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import UTC, datetime, time
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+from remote_agents.adapters.agents.registry import profile_names, provider_descriptors
+from remote_agents.adapters.telegram.labels import AgentIcons
 from remote_agents.adapters.telegram.restart_notifications import restart_message
 from remote_agents.adapters.telegram.rollover_notifications import rollover_message
 from remote_agents.adapters.telegram.schedule_notifications import schedule_message
@@ -40,6 +43,8 @@ from remote_agents.ports.schedules import Repeat, Schedule
 
 NOW = datetime(2026, 12, 21, 12, 0, tzinfo=UTC)
 ID = "cursor-agent"
+#: A subject names its agent by icon alone, and Grok's is the one the stored key is drawn with.
+ICONS = AgentIcons(glyphs={ID: "🔶"})
 
 
 def _record() -> SessionRecord:
@@ -85,17 +90,27 @@ def _rollover(predecessor: SessionRecord | None) -> str:
         requested_at=NOW,
         updated_at=NOW,
     )
-    return rollover_message(RolloverReport(row, predecessor, None), project_name="demo")
+    report = RolloverReport(row, predecessor, None)
+    return rollover_message(report, project_name="demo", icons=ICONS)
 
 
 def _restart() -> str:
     report = SimpleNamespace(record=_record(), outcome="skipped:not_ready")
-    return restart_message((report,), unchecked=0, project_name=lambda _id: "demo")  # type: ignore[arg-type]
+    return restart_message(
+        (report,),  # type: ignore[arg-type]
+        unchecked=0,
+        project_name=lambda _id: "demo",
+        icons=ICONS,
+    )
 
 
 def _heading() -> str:
     draft = SimpleNamespace(profile_id=ID, project_id="p")
-    return ScheduleScreens._schedule_heading(SimpleNamespace(catalogue=()), draft)  # type: ignore[arg-type]
+    screens = SimpleNamespace(
+        catalogue=(), icons=AgentIcons(), _provider_name=profile_names(provider_descriptors()).get
+    )
+    screens._schedule_subject = partial(ScheduleScreens._schedule_subject, screens)
+    return ScheduleScreens._schedule_heading(screens, draft)  # type: ignore[arg-type]
 
 
 def _fresh() -> str:
@@ -122,7 +137,14 @@ SENTENCES = {
 def test_an_owner_facing_sentence_names_the_program_not_the_stored_id(sentence: str) -> None:
     text = SENTENCES[sentence]()
 
-    assert "grok" in text, text
+    drawn = {
+        "rollover": "🔶 #3",
+        "restart": "🔶 #3",
+        "rollover of a session no longer stored": "🔶 demo",
+        "schedule heading": "Grok in p",
+    }
+    named = drawn.get(sentence, "grok")
+    assert named in text, text
     assert ID not in text, text
 
 

@@ -26,7 +26,15 @@ from html import escape
 from telegram.constants import ParseMode
 from telegram.error import BadRequest, TelegramError
 
-from remote_agents.adapters.telegram.notifications import _markup
+from remote_agents.adapters.telegram.grammar import notice
+from remote_agents.adapters.telegram.labels import AgentIcons, button
+from remote_agents.adapters.telegram.notifications import (
+    NOTIFIED_DETAIL_ACTION,
+    _markup,
+    attach_open,
+    open_button,
+    session_subject,
+)
 from remote_agents.adapters.telegram.presenters import (
     Button,
     RenderedMessage,
@@ -34,12 +42,9 @@ from remote_agents.adapters.telegram.presenters import (
     render_message,
 )
 from remote_agents.application.notification_policy import REFUSALS_BEFORE_ABANDONING
+from remote_agents.application.relative_time import age_short
 from remote_agents.application.session_actions import notifiable, state_word
-from remote_agents.application.session_views import (
-    listed_in_sessions,
-    owner_dialog,
-    rendered_with_generation,
-)
+from remote_agents.application.session_views import listed_in_sessions, owner_dialog
 from remote_agents.domain.models import SessionId, SessionRecord, SessionState
 from remote_agents.domain.trust import answerable
 from remote_agents.ports.trust_notifications import (
@@ -47,11 +52,11 @@ from remote_agents.ports.trust_notifications import (
     TrustNotificationStore,
 )
 
-TRUST_LABEL = "✅ Trust this project"
-DECLINE_LABEL = "⛔ Don't trust — close it"
-OPEN_LABEL = "Open session"
+TRUST_LABEL = "Trust this project"
+DECLINE_LABEL = "Don't trust — close it"
 
-_HEADLINE = "🔒 <b>Waiting to be trusted</b>"
+_MARK = "\U0001f512"  # 🔒
+_HEADLINE = "Waiting to be trusted"
 
 _LOG = logging.getLogger(__name__)
 
@@ -66,6 +71,10 @@ def render_trust_question(
     answerable: bool,
     trust: str | None = None,
     decline: str,
+    icons: AgentIcons = AgentIcons(),
+    project: str | None = None,
+    age: str | None = None,
+    open_session: str | None = None,
 ) -> RenderedMessage:
     """The question, with the answers this project can actually give for that agent.
 
@@ -74,45 +83,35 @@ def render_trust_question(
     dialog this project reads, while saying *no* ends a session that never started and is
     available for all of them.
 
-    **Both answers on one row, which supersedes DEC-032's one-answer-per-row clause** at the
-    owner's request of 2026-09-11. That clause reasoned from the stop row: DEC-032 gives the
-    two-wide shape to the stops, because on a surface with no separators the row is the only
-    grouping there is and "the actions that end a session should not look like the ones that
-    read it" — so a pair of answers drawn two-wide was held to read as a pair of stops. The
-    owner overruled it on the evidence of the message itself: these two buttons are not two
-    actions, they are the two halves of one question, and stacking them made the answer taller
-    than the question and read as a list of things to do rather than as a choice. Nothing else
-    in DEC-032 moves — the stop row keeps its own two-wide row, the navigation bar is still
-    appended at one choke point, and no stop is ever drawn on *this* message, so the collision
-    the old clause guarded against cannot arise here at all. Where both can (the session detail
-    screen) the trust row stays a row of its own, which `service._detail_reply` keeps and
-    `test_the_trust_row_never_touches_the_stop_row` pins.
-
-    A lone answer is still one row, one wide: there is nothing for it to share a row with, and
-    padding it out to two would draw a dead half.
+    **One answer to a row**, as the redesign draws it: the owner overruled DEC-083's one row on
+    2026-12-31. `age`, and `open_session` for its `↗ Open #n`, are the standing notice's; the
+    launch reply that is itself the question gives neither.
     """
     if answerable and trust is None:
         raise ValueError("an answerable trust question needs a trust callback")
-    answers: list[Button] = []
+    subject = session_subject(icons, record, project)
+    rows: list[tuple[Button, ...]] = []
     if answerable and trust is not None:
         _validate_callback(trust)
-        answers.append(Button(TRUST_LABEL, trust))
+        rows.append((button("session.trust", TRUST_LABEL, trust),))
     _validate_callback(decline)
-    answers.append(Button(DECLINE_LABEL, decline))
-    rows: list[tuple[Button, ...]] = [tuple(answers)]
+    rows.append((button("session.decline", DECLINE_LABEL, decline),))
+    if open_session is not None:
+        _validate_callback(open_session)
+        rows.append((open_button(subject.number, open_session),))
     return render_message(
-        # Escaped, because a session label is the owner's own words and this message is sent
-        # with `parse_mode=HTML`. Every caller of `_message` escapes; moving the wording into
-        # a shared renderer moved that responsibility here and it was briefly dropped -- a
-        # label containing a tag makes Telegram refuse the send outright.
-        f"{_HEADLINE}\n{escape(rendered_with_generation(record))}\n"
-        "The agent is asking whether this folder can be trusted. "
-        "Nothing runs until you answer.",
+        notice(_MARK, _HEADLINE, subject, "Nothing runs until you answer.", age=age),
         tuple(rows),
     )
 
 
-def render_trust_settled(record: SessionRecord, *, open_session: str) -> RenderedMessage:
+def render_trust_settled(
+    record: SessionRecord,
+    *,
+    open_session: str,
+    icons: AgentIcons = AgentIcons(),
+    project: str | None = None,
+) -> RenderedMessage:
     """What the standing question becomes once it has an answer.
 
     **An amendment carries its keyboard** (DEC-034), so a trusted session's message keeps a way
@@ -126,14 +125,13 @@ def render_trust_settled(record: SessionRecord, *, open_session: str) -> Rendere
     # it inline is the exact shape `test_no_frontend_decides_for_itself_which_sessions_are_
     # listed` exists to catch — it caught this. The question here is that question: is there
     # still a session to open, or did answering *no* take it away.
+    subject = session_subject(icons, record, project)
     if not listed_in_sessions(record):
-        return render_message(
-            f"⛔ <b>Closed without trusting.</b>\n{escape(rendered_with_generation(record))}"
-        )
+        return render_message(f"\U0001f6ab <b>Closed without trusting</b>\n{subject}")
     _validate_callback(open_session)
     return render_message(
-        f"{_settled_headline(record)}\n{escape(rendered_with_generation(record))}",
-        ((Button(OPEN_LABEL, open_session),),),
+        f"{_settled_headline(record)}\n{subject}",
+        ((open_button(subject.number, open_session),),),
     )
 
 
@@ -178,8 +176,13 @@ class TrustNotifier:
         owner_user_id: int,
         trust_dialogs: Mapping[str, object] | None = None,
         redraw_sessions: Callable[[object, int, int], Awaitable[bool]] | None = None,
+        icons: AgentIcons = AgentIcons(),
+        project_name: Callable[[str], str] | None = None,
     ) -> None:
         self._lock = asyncio.Lock()
+        self._icons = icons
+        #: The catalogue's name for a project: a stored record's slug is its opaque id.
+        self._project_name = project_name
         self._redraw_sessions = redraw_sessions
         self._sessions = sessions
         self._store = store
@@ -240,6 +243,13 @@ class TrustNotifier:
         #: so it carries no answers (BL-146). Kept so a half-delivered one is finished without
         #: its keyboard, rather than given the folder answers on the retry.
         self._unanswerable: set[str] = set()
+
+    def _project(self, record: SessionRecord) -> str | None:
+        """The catalogue's name for the record's project, or None to keep the record's own."""
+        if self._project_name is None:
+            return None
+        name = self._project_name(str(record.project_id))
+        return None if name == str(record.project_id) else name
 
     def note_asked_on_screen(self, session_id: object) -> None:
         """The bot rendered the question itself, so this pass must not send it again."""
@@ -447,7 +457,12 @@ class TrustNotifier:
             try:
                 message_id = await self._view.send_apart(
                     self._bot,
-                    {"text": _question_text(record, waits), "parse_mode": ParseMode.HTML},
+                    {
+                        "text": _question_text(
+                            record, waits, icons=self._icons, project=self._project(record)
+                        ),
+                        "parse_mode": ParseMode.HTML,
+                    },
                 )
             except (BadRequest, TelegramError):
                 return _REFUSED
@@ -464,6 +479,15 @@ class TrustNotifier:
                 record.session_id, chat_id=self._view.chat_id, message_id=message_id
             )
             if key in self._unanswerable:
+                await attach_open(
+                    self._bot,
+                    self._callbacks,
+                    owner_user_id=self._owner_user_id,
+                    chat_id=self._view.chat_id,
+                    session_id=str(record.session_id),
+                    number=record.display.sequence,
+                    message_id=message_id,
+                )
                 self._incomplete.pop(key, None)
                 return _DELIVERED
             await self._attach_answers(
@@ -521,6 +545,16 @@ class TrustNotifier:
                 message_id,
                 mutation=True,
             ),
+            open_session=self._callbacks.create(
+                NOTIFIED_DETAIL_ACTION,
+                session_value,
+                self._owner_user_id,
+                self._view.chat_id,
+                message_id,
+            ),
+            icons=self._icons,
+            project=self._project(record),
+            age=age_short(record.created_at),
         )
         await self._view.amend_apart(
             self._bot,
@@ -571,6 +605,8 @@ class TrustNotifier:
         )
         rendered = render_trust_settled(
             record,
+            icons=self._icons,
+            project=self._project(record),
             open_session=self._callbacks.create(
                 "session.detail",
                 str(record.session_id),
@@ -607,19 +643,34 @@ def _settled_headline(record: SessionRecord) -> str:
     non-running endings borrow it rather than growing a second vocabulary here.
     """
     if record.state is SessionState.RUNNING:
-        return "✅ <b>Trusted. The agent is running.</b>"
+        return "✅ <b>Trusted</b>"
     return (
-        "🔓 <b>No longer waiting to be trusted.</b> "
+        "🔓 <b>No longer waiting to be trusted</b> "
         f"<code>{escape(state_word(record.state, record.orphan_provenance))}</code>"
     )
 
 
-def _question_text(record: SessionRecord, waits: str | None = None) -> str:
+def _question_text(
+    record: SessionRecord,
+    waits: str | None = None,
+    *,
+    icons: AgentIcons = AgentIcons(),
+    project: str | None = None,
+) -> str:
     """The question's words alone, for the send that precedes the keyboard.
 
     With `waits` (a dialog only the owner may answer is up, BL-146) the agent is not asking
     about the folder, so the message says what it waits on instead, and carries no answers.
     """
+    age = age_short(record.created_at)
     if waits is not None:
-        return f"{_HEADLINE}\n{escape(rendered_with_generation(record))}\n{escape(waits)}"
-    return render_trust_question(record, answerable=False, decline="c1_" + "0" * 20).text
+        subject = session_subject(icons, record, project)
+        return notice(_MARK, _HEADLINE, subject, escape(waits), age=age)
+    return render_trust_question(
+        record,
+        answerable=False,
+        decline="c1_" + "0" * 20,
+        icons=icons,
+        project=project,
+        age=age,
+    ).text

@@ -38,6 +38,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from html import escape
 
+from remote_agents.adapters.telegram.labels import AgentIcons
 from remote_agents.application.session_views import (
     SUMMARY_MONTH_LABEL,
     BankedView,
@@ -167,6 +168,20 @@ def limits_block(rows: Sequence[LimitRow]) -> str:
     return "\n".join(lines)
 
 
+def limits_line(rows: Sequence[LimitRow]) -> str:
+    """The sessions list's two lines: how many accounts there are, and the line of the one whose
+    live reading is fullest, the earlier row winning a tie. Nothing with no live reading."""
+    live = [
+        (window.percent, -index)
+        for index, row in enumerate(rows)
+        if row.stale_for is None and (window := summary_window(row)) is not None
+    ]
+    if not live:
+        return ""
+    line = _summary_lines(rows)[-max(live)[1]]
+    return f"<b>{TITLE}</b> · tightest of {len(rows)}\n<code>{escape(line)}</code>"
+
+
 # --- /limits: one section per account ------------------------------------------------------
 #: One line of a section: the markup before the text, the text (escaped when drawn, so it may
 #: be clipped by characters), and the markup after it.
@@ -274,7 +289,9 @@ def _drawn(entry: _Entry, room: int) -> str:
     return f"{before}{''.join(encoded)}{after}"
 
 
-def limits_pages(rows: Sequence[LimitRow], *, budget: int = 3950) -> tuple[str, ...]:
+def limits_pages(
+    rows: Sequence[LimitRow], *, budget: int = 3950, icons: AgentIcons | None = None
+) -> tuple[str, ...]:
     """Each account's section, a blank line between; a page break inside one repeats its name.
 
     Leaves space for the screen title and page number. Every line is kept intact: one that
@@ -283,8 +300,10 @@ def limits_pages(rows: Sequence[LimitRow], *, budget: int = 3950) -> tuple[str, 
     pages: list[str] = []
     lines: list[str] = []
     for row in rows:
-        repeat = f"<b>{escape(row.shown)}</b>"
-        section = _section(row)
+        icon = "" if icons is None else icons.text(row.account)
+        repeat = f"{icon}<b>{escape(row.shown)}</b>"
+        (name, *notes), *entries = _section(row)
+        section = [(icon + name, *notes), *entries]
         drawn = []
         for position, entry in enumerate(section):
             # Bound the HTML itself, including entities and astral characters.

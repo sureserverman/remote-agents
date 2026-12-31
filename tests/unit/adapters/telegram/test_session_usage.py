@@ -101,8 +101,8 @@ async def test_the_detail_screen_shows_what_the_session_has_spent() -> None:
         )
     )
 
-    # The redesign's fact line: a padded label, then the gauge first and the counts after it.
-    assert "<code>context  █░░░░░░░ 9% · 24.3k / 258k</code>" in text
+    # The gauge first; the counts wrap under it, because one line holds 34 cells on a phone.
+    assert "<code>context  █░░░░░░░ 9%</code>\n<code>         24.3k / 258k</code>" in text
 
 
 @pytest.mark.asyncio
@@ -148,7 +148,7 @@ async def test_a_reader_that_raises_costs_the_line_and_not_the_screen() -> None:
 
     text = await _detail_text(exploding)
 
-    assert "<code>🟢 running" in text
+    assert "🟢 running" in text
     assert "context" not in text
 
 
@@ -184,7 +184,7 @@ def _limits_reader(*entries: AgentLimits):
 
 
 @pytest.mark.asyncio
-async def test_the_sessions_screen_carries_a_group_of_lines_per_agent() -> None:
+async def test_the_sessions_screen_carries_the_tightest_account_and_how_many_there_are() -> None:
     """Where a whole-agent fact belongs: on the screen about every session, not inside one."""
     rendered = await _account_boundary(
         _limits_reader(
@@ -197,12 +197,9 @@ async def test_the_sessions_screen_carries_a_group_of_lines_per_agent() -> None:
         "codex",
     ).sessions._sessions_reply()
 
-    # The `Limits` block: one `<code>` line per agent, its fullest window (R3). The per-window
-    # detail and the borrowed source live on `/limits`.
+    # One line, for the account nearest its end. Every account's own lines live on `/limits`.
     assert rendered.text.endswith(
-        "\n\n<b>Limits</b>\n"
-        "<code>claude  5h █░░░░░░░  2%</code>\n"
-        "<code>codex   wk █████░░░ 61%</code>"
+        "\n\n<b>Limits</b> · tightest of 2\n<code>codex   wk █████░░░ 61%</code>"
     )
 
 
@@ -235,12 +232,8 @@ async def test_a_host_that_wired_no_limits_reader_renders_no_block() -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_limits_reader_that_raises_marks_every_agent_unreadable() -> None:
-    """The screen's real content is the list of sessions and the way into each one.
-
-    And the block stays: one that vanished on a failed read said "no limits to report", which
-    is a different answer from "the read failed".
-    """
+async def test_a_limits_reader_that_raises_costs_the_line_never_the_list() -> None:
+    """The screen's real content is the list of sessions and the way into each one."""
 
     async def exploding() -> tuple[AgentLimits, ...]:
         raise RuntimeError("the provider changed its layout under an upgrade")
@@ -262,28 +255,26 @@ async def test_a_limits_reader_that_raises_marks_every_agent_unreadable() -> Non
 
     assert "Sessions" in rendered.text
     assert rendered.keyboard
-    assert rendered.text.endswith(
-        "\n\n<b>Limits</b>\n<code>claude  unreadable</code>\n<code>codex   unreadable</code>"
-    )
+    # The list draws one line, for the tightest live reading. The Limits screen names each account.
+    assert "Limits" not in rendered.text
     # Without it, a guard that swallowed the exception and then rendered the exception's own
     # words in its place passed here -- proven by mutation.
     assert "provider changed" not in rendered.text and "RuntimeError" not in rendered.text
 
 
 @pytest.mark.asyncio
-async def test_an_agent_that_answered_nothing_keeps_its_row_and_names_its_silence() -> None:
-    """The row set is the accounts', as it is on the terminal (DEC-061, DEC-200).
+async def test_an_agent_that_answered_nothing_is_named_on_the_limits_screen_only() -> None:
+    """The Limits screen's row set is the accounts', as it is on the terminal (DEC-061, DEC-200).
 
     Reached whenever an agent answers with no windows -- Claude's borrowed cache past its
     thirty-minute fence -- and when its reader was never heard from at all.
     """
-    text = (
-        await _account_boundary(
-            _limits_reader(AgentLimits(ProfileId("claude"), ())), "claude"
-        ).sessions._sessions_reply()
-    ).text
+    screens = _account_boundary(
+        _limits_reader(AgentLimits(ProfileId("claude"), ())), "claude"
+    ).sessions
 
-    assert text.endswith("\n\n<b>Limits</b>\n<code>claude  no reading yet</code>")
+    assert "Limits" not in (await screens._sessions_reply()).text
+    assert "no reading yet" in (await screens.limits_reply(1)).text
 
 
 @pytest.mark.asyncio

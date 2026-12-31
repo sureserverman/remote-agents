@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 import pathlib
+import re
 from dataclasses import replace
 from datetime import UTC, datetime
 from uuid import UUID
@@ -14,6 +15,7 @@ from bot_goldens import golden_keys, keys
 from fake_telegram import FakeChat
 
 from remote_agents.adapters.agents.registry import profile_names
+from remote_agents.adapters.telegram.grammar import SESSION_ENDED, STALE
 from remote_agents.adapters.telegram.notifications import render_activity
 from remote_agents.adapters.telegram.presenters import unpadded
 from remote_agents.adapters.telegram.service import PrivateBotBoundary, build_private_bot
@@ -164,10 +166,13 @@ def _button(message, label: str) -> str:
     for button in buttons:
         if unpadded(button.text).removeprefix("• ") == label:
             return button.callback_data
+    # Back is the last row alone, and its words are where it goes.
+    if label == "Back" and unpadded(buttons[-1].text).startswith("‹ "):
+        return buttons[-1].callback_data
     for button in buttons:
         if unpadded(button.text).removeprefix("• ").startswith(label):
             return button.callback_data
-    # A session picker reads `🟢 #7 Demo` and an action button `📄 Inspect` since the redesign:
+    # A session picker reads `✳️ #7 Demo` and an action button `📄 Inspect` since the redesign:
     # the label a test names is the *last* token, behind a mark it did not write.
     for button in buttons:
         if unpadded(button.text).endswith(f" {label}"):
@@ -211,6 +216,7 @@ async def _every_screen(
 
     # Back to the detail first: the capture screen offers no session actions of its own.
     await boundary.callback(chat.press(_button(chat.messages[anchor], "Back")), None)
+    await boundary.callback(chat.press(_button(chat.messages[anchor], "More")), None)
     await boundary.callback(chat.press(_button(chat.messages[anchor], "Force stop")), None)
     snapshot(anchor)
 
@@ -218,7 +224,7 @@ async def _every_screen(
     snapshot(anchor)
 
     if boundary.backend.projects is not None:
-        await boundary.callback(chat.press(_button(chat.messages[anchor], "Add Project")), None)
+        await boundary.callback(chat.press(_button(chat.messages[anchor], "Add project")), None)
         snapshot(anchor)
 
     await boundary.projects_command(chat.message_update("/projects"), None)
@@ -246,7 +252,7 @@ async def test_the_navigation_bar_keeps_back_on_its_own_row_above_it() -> None:
     await boundary.callback(chat.press(_button(chat.messages[anchor], "Demo")), None)
 
     rows = _rows(chat.messages[anchor])
-    assert rows[-1] == ["‹ Back to sessions"]
+    assert rows[-1] == ["‹ Sessions"]
 
 
 @pytest.mark.asyncio
@@ -324,7 +330,7 @@ def test_an_activity_notification_stays_barless_and_carries_only_its_one_button(
     )
 
     keyboard = [[button.text for button in row] for row in rendered.keyboard]
-    assert keyboard == [["Open session"]]
+    assert keyboard == [["↗ Open session"]]
 
 
 class _Creator:
@@ -371,8 +377,12 @@ async def test_the_sessions_counts_lead_the_list_that_owns_them() -> None:
 
     rendered = await boundary.sessions._sessions_reply()
 
-    # The emoji legend is the count: two active, one preserved, and no bucket in between.
-    assert "<b>Sessions</b> · 3  🟢 2 · ⚪ 1" in rendered.text
+    # The total leads, each group's heading counts its own, and an empty group has no heading.
+    assert rendered.text.startswith("🗂️ <b>Sessions</b> · 3\n")
+    assert re.findall(r"^\S+ <b>\w[\w ]*</b> · \d+", rendered.text, re.M)[1:] == [
+        "🟢 <b>Active</b> · 2",
+        "⚪ <b>Preserved</b> · 1",
+    ]
 
 
 @pytest.mark.asyncio
@@ -385,7 +395,7 @@ async def test_the_sessions_counts_are_still_rendered_when_nothing_is_running() 
 
     rendered = await boundary.sessions._sessions_reply()
 
-    assert rendered.text.startswith("<b>Sessions</b> · 0\n")
+    assert rendered.text.startswith("🗂️ <b>Sessions</b> · 0\n")
     assert "Nothing is running." in rendered.text
 
 
@@ -410,9 +420,10 @@ async def test_the_sessions_counts_reconcile_with_the_rows_they_sit_above() -> N
 
     rendered = await boundary.sessions._sessions_reply()
 
-    assert "<b>Sessions</b> · 4  🟡 2 · 🔴 2" in rendered.text
-    assert "🟢" not in rendered.text.split("\n")[0], "an empty bucket is not in the legend"
-    assert "<b>IN TRANSITION</b>" in rendered.text and "<b>NEEDS ATTENTION</b>" in rendered.text
+    assert rendered.text.startswith("🗂️ <b>Sessions</b> · 4\n")
+    assert "🔴 <b>Needs attention</b> · 2\n" in rendered.text
+    assert "🟡 <b>In transition</b> · 2\n" in rendered.text
+    assert "🟢" not in rendered.text, "an empty bucket has no heading"
     assert sum(len(row) for row in rendered.keyboard) == 4, "one picker per session"
 
 
@@ -426,8 +437,9 @@ async def test_the_sessions_counts_come_from_the_records_the_list_pages() -> Non
     second_page = await boundary.sessions._sessions_reply(2)
 
     # Counts are of the whole list, not of the page — the page shows 5 of them.
-    assert "<b>Sessions 2/3</b> · 12  🟢 12" in second_page.text
-    assert second_page.text.count("<code>running") == 5
+    assert second_page.text.startswith("🗂️ <b>Sessions</b> · 12 · page 2/3\n")
+    assert "🟢 <b>Active</b> · 12\n" in second_page.text
+    assert second_page.text.count("\n<b>#") == 5
 
 
 def _picker_boundary(*, creator: object | None) -> PrivateBotBoundary:
@@ -453,7 +465,7 @@ def test_add_project_on_launch_sits_beside_search_where_the_project_is_missing()
     rendered = boundary.launch_resume._projects_reply(boundary.catalogue, view_id="all")
 
     rows = [[button.text for button in row] for row in rendered.keyboard]
-    assert ["Search", "Add Project"] in rows
+    assert ["🔎 Search", "➕ Add project"] in rows
 
 
 def test_add_project_on_launch_is_absent_when_no_creator_is_wired() -> None:
@@ -462,7 +474,7 @@ def test_add_project_on_launch_is_absent_when_no_creator_is_wired() -> None:
     rendered = boundary.launch_resume._projects_reply(boundary.catalogue, view_id="all")
 
     labels = {label for row in rendered.keyboard for label in [b.text for b in row]}
-    assert "Add Project" not in labels
+    assert not any("add project" in label.lower() for label in labels)
 
 
 @pytest.mark.asyncio
@@ -477,7 +489,7 @@ async def test_start_lands_on_sessions_whatever_is_running() -> None:
         await boundary.start(chat.message_update("/start"), None)
 
         shown = chat.messages[boundary.view.anchor()]
-        assert shown.text.startswith("<b>Sessions</b> · "), shown.text
+        assert shown.text.startswith("🗂️ <b>Sessions</b> · "), shown.text
         assert all("• Sessions" not in row for row in _rows(shown))
 
 
@@ -497,7 +509,7 @@ async def test_start_lands_on_sessions_for_a_token_minted_before_the_upgrade() -
     await boundary.callback(chat.press(legacy, on=anchor), None)
 
     assert "Sessions" in chat.messages[anchor].text
-    assert "no longer available" not in chat.messages[anchor].text
+    assert STALE not in chat.messages[anchor].text
 
 
 class _OutcomeLauncher(_Launcher):
@@ -627,8 +639,8 @@ async def test_every_way_to_a_project_opens_projects(command: str, with_resume: 
     await getattr(boundary, f"{command}_command")(chat.message_update(f"/{command}"), None)
 
     shown = chat.messages[boundary.view.anchor()]
-    assert shown.text == "<b>Projects 1/1</b>\nSelect a project."
-    assert _rows(shown)[0] == ["Demo"]
+    assert shown.text == "📁 <b>Projects</b> · 1\n<i>Open one to see its sessions.</i>"
+    assert _rows(shown)[0] == ["📁 Demo"]
 
 
 @pytest.mark.parametrize("label", ["Launch", "Resume"])
@@ -724,7 +736,7 @@ async def test_resume_without_review_makes_the_conversation_choice_the_act() -> 
     await boundary.callback(chat.press(_button(chat.messages[anchor], conversation)), None)
 
     assert len(launcher.commands) == 1, "choosing the conversation is the act"
-    assert "Session resumed" in chat.messages[anchor].text
+    assert "<b>Resumed</b>" in chat.messages[anchor].text
     assert "Review resume" not in chat.messages[anchor].text
 
 
@@ -784,11 +796,12 @@ async def test_the_bar_never_sits_directly_under_an_irreversible_button() -> Non
     await boundary.sessions_command(chat.message_update("/sessions"), None)
     anchor = boundary.view.anchor()
     await boundary.callback(chat.press(_button(chat.messages[anchor], "Demo")), None)
+    await boundary.callback(chat.press(_button(chat.messages[anchor], "More")), None)
     await boundary.callback(chat.press(_button(chat.messages[anchor], "Force stop")), None)
 
     rows = _rows(chat.messages[anchor])
-    assert "Force stop" in rows[-2], f"expected the confirm screen, got {rows}"
-    assert rows[-1] == ["Cancel"], "nothing harmless separates the kill button from the bar"
+    assert "⛔ Force stop" in rows[-2], f"expected the confirm screen, got {rows}"
+    assert rows[-1] == ["‹ #1 Demo"], "nothing harmless separates the kill button from the bar"
 
 
 class _BoundLauncher(_Launcher):
@@ -875,7 +888,7 @@ async def test_resume_without_review_answers_every_state_it_can_return(
     result = await boundary.launch_resume._resume_reply("c-0123456789abcdef", token, 1)
 
     assert expected in str(result["text"])
-    assert "Session resumed" not in str(result["text"])
+    assert "<b>Resumed</b>" not in str(result["text"])
 
 
 @pytest.mark.asyncio
@@ -934,7 +947,7 @@ async def test_resume_without_review_says_when_nothing_was_started() -> None:
     result = await boundary.launch_resume._resume_reply("c-0123456789abcdef", token, 1)
 
     assert "Not resumed" in str(result["text"])
-    assert "Session resumed" not in str(result["text"])
+    assert "<b>Resumed</b>" not in str(result["text"])
 
 
 @pytest.mark.asyncio
@@ -967,9 +980,9 @@ async def test_a_created_resume_that_failed_to_come_up_keeps_its_own_message() -
 
     text = str((await boundary.launch_resume._resume_reply("c-0123456789abcdef", token, 1))["text"])
 
-    assert "Resume did not become ready" in text
+    assert "<b>Did not become ready</b>" in text
     assert "Not resumed" not in text, "a session this press created is not 'attached elsewhere'"
-    assert "Session resumed" not in text
+    assert "<b>Resumed</b>" not in text
 
 
 @pytest.mark.asyncio
@@ -1111,13 +1124,13 @@ async def test_the_force_confirmation_survives_a_notification_arriving_while_it_
     # which is the one change it exists to catch.
     rendered = await boundary.sessions._force_confirm_reply(token, anchor)
 
-    assert "no longer available" not in rendered.text, (
+    assert STALE not in rendered.text and SESSION_ENDED not in rendered.text, (
         "the force confirmation refused a force stop that is still perfectly legal, because a "
         "notification rebound its token between the dispatcher's resolve and this screen"
     )
     assert "Force stop" in rendered.text
     labels = [button.text for row in rendered.keyboard for button in row]
-    assert "Force stop" in labels and "Cancel" in labels
+    assert labels == ["⛔ Force stop", "‹ #1 Demo"]
 
 
 class _RemovedWorktreeLauncher(_Launcher):
@@ -1160,7 +1173,7 @@ async def test_a_launch_refused_for_a_removed_worktree_says_so() -> None:
 
     text = str((await boundary.launch_resume._launch_reply(launch_id, token, 1))["text"])
 
-    assert WORKTREE_REMOVED_SENTENCE in text
+    assert WORKTREE_REMOVED_SENTENCE in html.unescape(text)
     assert "pane may still exist" not in text
 
 
@@ -1172,7 +1185,7 @@ async def test_a_resume_refused_for_a_removed_worktree_says_so() -> None:
 
     text = str((await boundary.launch_resume._resume_reply("c-0123456789abcdef", token, 1))["text"])
 
-    assert WORKTREE_REMOVED_SENTENCE in text
+    assert WORKTREE_REMOVED_SENTENCE in html.unescape(text)
     assert "after local attention" not in text
 
 
@@ -1270,8 +1283,8 @@ async def test_keyboard_recovery_preserves_the_board_and_retires_only_the_old_ca
     await bot.text(chat.message_update("Limits"), None)
     board = store.anchor(CHAT)
     first = store.carrier(CHAT)
-    assert chat.messages[board].text.startswith("<b>Limits")
-    assert unpadded(chat.messages[board].reply_markup.inline_keyboard[0][0].text) == "Refresh"
+    assert chat.messages[board].text.startswith("📊 <b>Limits")
+    assert unpadded(chat.messages[board].reply_markup.inline_keyboard[0][0].text) == "↻ Refresh"
 
     notice = await chat.bot.send_message(chat_id=CHAT, text="Existing notice")
     restarted = build_private_bot(OWNER, CHAT, anchors=store)

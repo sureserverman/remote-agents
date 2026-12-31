@@ -179,7 +179,7 @@ async def test_a_failed_rollover_sends_exactly_one_message_across_passes(tmp_pat
     assert row.state is RolloverState.FAILED
     (message,) = chat.content_messages
     assert "remote-agents" in message.text and "#1" in message.text
-    assert "predecessor preserved" in message.text
+    assert "Predecessor preserved." in message.text
     assert "not typed" in message.text
     assert host.sessions[host.predecessor].state is SessionState.RUNNING
 
@@ -195,7 +195,7 @@ async def test_a_stop_that_failed_sends_exactly_one_message_naming_force_stop(
     (row,) = store._select("1 = 1", ())
     assert row.state is RolloverState.STOP_FAILED
     (message,) = chat.content_messages
-    assert "predecessor preserved" in message.text and "force stop" in message.text
+    assert "Predecessor preserved." in message.text and "force stop" in message.text
 
 
 async def test_a_refused_notice_is_held_and_sent_by_the_next_retry(tmp_path: Path) -> None:

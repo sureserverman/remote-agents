@@ -344,7 +344,7 @@ async def test_a_killed_server_resumes_each_session_once_and_nudges_the_mid_turn
     assert all(report.outcome.startswith("resumed:") for report in reports), reports
     assert "; not nudged:" not in "".join(report.outcome for report in reports)
     notice = restart_message(reports, unchecked=unchecked, project_name=str)
-    assert notice.startswith("Resumed 2 sessions after restart"), notice
+    assert notice.startswith("♻️ <b>Resumed 2 sessions after restart</b>"), notice
     outcomes = await rig.outcomes.outcomes()
     assert set(outcomes.values()) == {
         f"resumed:{resumed['conv-idle'].session_id}",

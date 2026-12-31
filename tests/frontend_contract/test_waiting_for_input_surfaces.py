@@ -90,7 +90,10 @@ async def _telegram(record: SessionRecord, pane: _Pane) -> tuple[str, str]:
         backend=backend_for(sessions=_Sessions(record), waiting_reason=pane.waiting_reason),
     )
     page = _plain((await boundary.sessions._sessions_reply()).text).splitlines()
-    row = next(page[at + 1] for at, line in enumerate(page) if line.startswith("editor"))
+    at = next(at for at, line in enumerate(page) if line.startswith("#1 editor"))
+    # A row of the list says its state in the heading over its group.
+    heading = next(line for line in reversed(page[:at]) if not line.startswith("#") and line)
+    row = f"{heading} {page[at]}"
     return row, _plain((await boundary.sessions._detail_reply(str(record.session_id))).text)
 
 
@@ -135,8 +138,11 @@ async def test_a_session_that_asks_reads_waiting_for_input(surface: str, draw) -
 async def test_an_answered_session_reads_running_again(surface: str, draw) -> None:
     row, detail = await draw(_record(), _Pane(None))
 
-    assert "running" in row and WAITS not in row, surface
-    assert "The agent is running." in detail and WAITS not in detail, surface
+    assert ("Active" if surface == "telegram" else "running") in row, surface
+    assert WAITS not in row, surface
+    # The bot's card says it in the state itself; a sentence repeating it left with the redesign.
+    says = "🟢 running" if surface == "telegram" else "The agent is running."
+    assert says in detail and WAITS not in detail, surface
 
 
 @pytest.mark.parametrize("surface,draw", SURFACES)
@@ -145,7 +151,7 @@ async def test_only_a_running_session_s_pane_is_read(surface: str, draw) -> None
 
     row, _detail = await draw(_record(SessionState.PRESERVED), pane)
 
-    assert "preserved" in row and pane.reads == 0, surface
+    assert "preserved" in row.lower() and pane.reads == 0, surface
 
 
 async def test_a_read_that_fails_or_hangs_costs_the_word_and_never_the_list(monkeypatch) -> None:
@@ -257,6 +263,6 @@ async def test_the_bot_s_project_page_says_which_session_waits() -> None:
         page = await boundary.launch_resume._project_sessions_reply("editor")
         return [button.text for row in page.keyboard for button in row]
 
-    assert any("#1" in label and label.endswith(WAITS) for label in await labels())
+    assert any("#1" in label and WAITS in label for label in await labels())
     pane.question = None
     assert not any(WAITS in label for label in await labels())

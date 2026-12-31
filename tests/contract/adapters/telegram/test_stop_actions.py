@@ -14,6 +14,7 @@ from stop_results import (
 )
 
 from remote_agents.adapters.telegram.callbacks import CallbackStateStore
+from remote_agents.adapters.telegram.grammar import STALE
 from remote_agents.adapters.telegram.presenters import unpadded
 from remote_agents.adapters.telegram.service import PrivateBotBoundary, build_private_bot
 from remote_agents.adapters.telegram.stops import StopController
@@ -231,9 +232,8 @@ async def test_a_clean_stop_lands_on_list_naming_what_ended() -> None:
 
     rendered = await boundary.sessions._stop_outcome_landing("graceful", record)
 
-    assert rendered.text.startswith("Stopped Demo · Claude · regular · #1\n")
-    assert "The session has ended." in rendered.text
-    empty_list = "<b>Sessions</b> · 0\nNothing is running."
+    assert rendered.text.startswith("✅ <b>Stopped</b> · #1 Demo\n\n")
+    empty_list = "🗂️ <b>Sessions</b> · 0\n\nNothing is running."
     assert empty_list in rendered.text
     assert "Back" not in _labels(rendered), "the list is the destination, not a stop on the way"
 
@@ -254,10 +254,10 @@ async def test_a_graceful_timeout_lands_on_list_with_its_words_unchanged() -> No
 
     rendered = await boundary.sessions._stop_outcome_landing("graceful", record, failure)
 
-    assert rendered.text.startswith("Demo · Claude · regular · #1 is still running\n")
+    assert rendered.text.startswith("⚠️ <b>Not stopped</b> · #1 Demo\n")
     assert escape(failure.summary) in rendered.text
     assert escape(failure.remedy) in rendered.text
-    assert "<b>Sessions</b> · 1  🟢 1" in rendered.text, (
+    assert "<b>Sessions</b> · 1\n\n🟢 <b>Active</b> · 1\n<b>#1 Demo</b>" in rendered.text, (
         "it did not take, so the session is still on the list"
     )
     assert "Back" not in _labels(rendered)
@@ -277,10 +277,10 @@ async def test_a_stop_that_failed_for_a_departed_session_lands_on_list_with_its_
 
     rendered = await boundary.sessions._stop_outcome_landing("graceful", record, failure)
 
-    assert rendered.text.startswith("Demo · Claude · regular · #1 is no longer listed\n")
+    assert rendered.text.startswith("⚠️ <b>No longer listed</b> · #1 Demo\n")
     assert escape(failure.summary) in rendered.text
     assert escape(failure.remedy) in rendered.text
-    assert "Stopped" not in rendered.text, "nothing observed says this session was stopped"
+    assert "<b>Stopped</b>" not in rendered.text, "nothing observed says this session was stopped"
     assert "Back" not in _labels(rendered)
 
 
@@ -306,9 +306,9 @@ async def test_a_stop_outcome_lands_on_list_with_the_session_name_escaped() -> N
 @pytest.mark.parametrize(
     ("action", "lead"),
     [
-        ("graceful", "Stopped Demo · Claude · regular · #1"),
-        ("cleanup", "Cleaned up Demo · Claude · regular · #1"),
-        ("force", "Force stopped Demo · Claude · regular · #1"),
+        ("graceful", "✅ <b>Stopped</b> · #1 Demo"),
+        ("cleanup", "✅ <b>Cleaned up</b> · #1 Demo"),
+        ("force", "✅ <b>Force stopped</b> · #1 Demo"),
     ],
 )
 async def test_every_stop_action_lands_on_list_with_its_own_lead_line(action, lead) -> None:
@@ -330,7 +330,7 @@ async def test_every_stop_action_lands_on_list_with_its_own_lead_line(action, le
     assert ended_alone.text.startswith(f"{lead}\n")
     assert "Nothing is running." in ended_alone.text
     assert with_survivor.text.startswith(f"{lead}\n")
-    assert "<b>Sessions</b> · 1  🟢 1" in with_survivor.text
+    assert "<b>Sessions</b> · 1\n\n🟢 <b>Active</b> · 1\n<b>#2 Demo</b>" in with_survivor.text
     assert "Back" not in _labels(ended_alone)
     assert "Back" not in _labels(with_survivor)
 
@@ -382,9 +382,11 @@ async def test_a_stop_refused_because_the_session_moved_on_lands_on_list() -> No
     reply = await boundary.sessions._stop_reply("graceful", token, 1)
 
     assert launcher.stopped == [], "a refused stop dispatches nothing"
-    assert reply["text"].startswith("That session moved on before this could run")
+    assert reply["text"].startswith(
+        "⚠️ <b>Nothing was done</b>\nThat session moved on before this could run."
+    )
     assert "Open the list again" not in reply["text"]
-    assert "<b>Sessions</b> · 1  ⚪ 1" in reply["text"]
+    assert "<b>Sessions</b> · 1\n\n⚪ <b>Preserved</b> · 1" in reply["text"]
     labels = [
         unpadded(button.text) for row in reply["reply_markup"].inline_keyboard for button in row
     ]
@@ -415,8 +417,7 @@ async def test_force_confirms_before_anything_lands_on_list() -> None:
     rows = [
         [unpadded(button.text) for button in row] for row in reply["reply_markup"].inline_keyboard
     ]
-    assert rows[0] == ["Force stop"]
-    assert rows[1] == ["Cancel"]
+    assert rows == [["⛔ Force stop"], ["‹ #1 Demo"]]
 
 
 @pytest.mark.asyncio
@@ -446,8 +447,8 @@ async def test_a_repeated_stop_press_lands_on_list_rather_than_a_home_only_scree
     second = await boundary.sessions._stop_reply("graceful", token, 1)
 
     assert launcher.stopped == ["graceful"], "the repeat was dropped, not serviced twice"
-    assert first["text"].startswith("Stopped ")
-    assert second["text"].startswith("That action has already run.")
+    assert first["text"].startswith("✅ <b>Stopped</b> · #1 Demo\n")
+    assert second["text"].startswith(f"{STALE}\n\n")
     labels = [
         unpadded(button.text) for row in second["reply_markup"].inline_keyboard for button in row
     ]
