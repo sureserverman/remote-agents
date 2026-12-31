@@ -1113,6 +1113,17 @@ def profiles_waking_unseen(
     )
 
 
+def profiles_telling_steps(
+    descriptors: tuple[ProviderDescriptor, ...] | None = None,
+) -> frozenset[str]:
+    """The curated profiles whose sessions can say what they are doing now (`step_source`)."""
+    return frozenset(
+        name
+        for name, descriptor in _profile_descriptors(descriptors).items()
+        if descriptor.step_source
+    )
+
+
 def standing_cards(
     descriptors: tuple[ProviderDescriptor, ...] | None = None,
 ) -> Mapping[str, Callable[[str], str | None]]:

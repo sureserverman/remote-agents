@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Protocol
 
 from remote_agents.adapters.accounts.entered_keys import EnteredKeyFile
 from remote_agents.adapters.agents.catalogue import ProfileConversationCatalogue
+from remote_agents.adapters.agents.current_steps import FileCurrentSteps
 from remote_agents.adapters.agents.hook_identity import FileHookRoster
 from remote_agents.adapters.agents.mode_changes import FileModeChanges
 from remote_agents.adapters.agents.registry import (
@@ -33,6 +34,7 @@ from remote_agents.adapters.agents.registry import (
     profiles_marked_unreported,
     profiles_named_by_payload,
     profiles_read_off_the_screen,
+    profiles_telling_steps,
     profiles_that_roll_over,
     profiles_that_roll_over_with_a_note,
     program_table,
@@ -126,6 +128,7 @@ from remote_agents.ports.agent_activity import AgentActivity, BackgroundWork
 from remote_agents.ports.agent_server import AgentServers
 from remote_agents.ports.agent_usage import AgentLimits, AgentUsage, ContextWindow, UsageQuery
 from remote_agents.ports.ask_answer import AskAnswerContext
+from remote_agents.ports.current_step import CurrentSteps, CurrentWork
 from remote_agents.ports.folder_bindings import FolderBindings
 from remote_agents.ports.git_checkout import GitCheckout, GitError, GitSummary
 from remote_agents.ports.live_permissions import LivePermissionsContext
@@ -443,15 +446,43 @@ def paused_turns_reader(
     return read
 
 
+def current_work_reader(
+    store: SQLiteSessionStore,
+    steps: CurrentSteps,
+    turn_ended: Callable[[str], Awaitable[datetime | None]],
+    telling: frozenset[str],
+) -> Callable[[SessionId], Awaitable[CurrentWork | None]]:
+    """What a running session's agent is doing now, for the agents that tell it.
+
+    A file older than the session's last turn end is of a turn that is over: whoever ended that
+    turn could not remove it, or a late writer put it back."""
+
+    async def read(session_id: SessionId) -> CurrentWork | None:
+        record = await store.get(session_id)
+        if (
+            record is None
+            or record.state is not SessionState.RUNNING
+            or str(record.profile_id) not in telling
+        ):
+            return None
+        work = await asyncio.to_thread(steps.read, str(session_id))
+        if work is None:
+            return None
+        ended = await turn_ended(str(session_id))
+        return None if ended is not None and work.written_at <= ended else work
+
+    return read
+
+
 def _usage_record_sweep(
-    store: SQLiteSessionStore, readers: ProfileUsageReaders
+    store: SQLiteSessionStore, readers: ProfileUsageReaders, steps: FileCurrentSteps
 ) -> Callable[[], Awaitable[None]]:
     """Keep the per-session usage records of every session that has not ENDED; drop the rest.
 
     Only ENDED, as `forget_marks` forgets conversation marks: an UNTRUSTED, STARTING or FAILED
     session is still listed and may still be read. A record whose session the store does not
     know is dropped too -- nothing will ever read it. The removal is a directory sweep, so it
-    runs off the event loop.
+    runs off the event loop. What an ended session was doing is dropped by the same rule.
     """
 
     async def sweep() -> None:
@@ -461,6 +492,7 @@ def _usage_record_sweep(
             if record.state is not SessionState.ENDED
         )
         await asyncio.to_thread(readers.forget_except, kept)
+        await asyncio.to_thread(steps.forget_except, kept)
 
     return sweep
 
@@ -1103,11 +1135,19 @@ def compose_backend(
             entered_keys,
         ),
         close_usage_readers=provider_usage.aclose,
-        forget_usage_records=_usage_record_sweep(backend_store, provider_usage),
+        forget_usage_records=_usage_record_sweep(
+            backend_store, provider_usage, FileCurrentSteps(paths.activity_directory)
+        ),
         # The feed's own store, on the same connection: one query answers a whole listing.
         last_words=SQLiteActivityStore(connection).last_words,
         paused_turns=paused_turns_reader(
             SQLiteActivityStore(connection), FileTurnMarkers(paths.activity_directory)
+        ),
+        current_work=current_work_reader(
+            backend_store,
+            FileCurrentSteps(paths.activity_directory),
+            SQLiteActivityStore(connection).newest_turn_end,
+            profiles_telling_steps(descriptors),
         ),
         mark_at=MappingProxyType(dict(config.mark_at)),
         activity_unreported=_unreported_reader(paths.home, descriptors),

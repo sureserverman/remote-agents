@@ -76,6 +76,7 @@ if TYPE_CHECKING:
     from remote_agents.application.schedule_book import ScheduleBook
     from remote_agents.application.services import SessionService
     from remote_agents.application.thread_binding import UnboundWatch
+    from remote_agents.ports.current_step import CurrentWork
     from remote_agents.ports.early_reset_setting import EarlyResetSettingPort
     from remote_agents.ports.limit_account import AccountId, AccountLimits
     from remote_agents.ports.restart_resume_setting import RestartResumeSettingPort
@@ -270,6 +271,11 @@ class Backend:
 
     One read for a whole listing; a session that is not paused is absent. Both surfaces draw it
     through `session_views.paused_lines`. `None` draws no session as paused.
+    """
+
+    current_work: Callable[[SessionId], Awaitable[CurrentWork | None]] | None = None
+    """What a running session's agent is doing now, and how far its plan is, from the agent's own
+    events. None for a session that says nothing. Shown on its page and kept nowhere.
     """
 
     mark_at: Mapping[str, int] = field(default_factory=dict)

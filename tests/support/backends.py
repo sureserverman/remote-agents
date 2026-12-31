@@ -176,6 +176,7 @@ def backend_for(
     forget_usage_records: Callable[[], Awaitable[None]] | None = _UNSET,  # type: ignore[assignment]
     last_words: object | None = _UNSET,
     paused_turns: object | None = _UNSET,
+    current_work: object | None = _UNSET,
     mark_at: object | None = _UNSET,
     activity_unreported: Callable[[ProfileId], bool] | None = _UNSET,  # type: ignore[assignment]
     schedules: object | None = _UNSET,
@@ -228,6 +229,7 @@ def backend_for(
         "forget_usage_records": forget_usage_records,
         "last_words": last_words,
         "paused_turns": paused_turns,
+        "current_work": current_work,
         "mark_at": mark_at,
         "activity_unreported": activity_unreported,
         "schedules": schedules,

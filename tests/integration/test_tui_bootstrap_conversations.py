@@ -397,6 +397,8 @@ def test_no_further_capability_leaked_into_the_context() -> None:
         "last_words",
         # The sessions whose turn is over while their own work still runs: both surfaces say it.
         "paused_turns",
+        # What a session's agent is doing now: both surfaces' session pages say it.
+        "current_work",
         # `[rollover] mark_at`, as configured: both surfaces mark the same rows (BL-119).
         "mark_at",
         "max_label_length",

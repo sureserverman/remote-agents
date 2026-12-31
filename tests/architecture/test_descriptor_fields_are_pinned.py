@@ -187,7 +187,9 @@ _FLAG_FIELDS = ("note_rollover", "marks_unreported")
 #: answer: an agent that publishes no account limits has no row to lay out (DEC-200).
 #: `message_inbox` is a folder's name, and empty for an agent that takes no message from a file
 #: (2026-12-30, message-routes Sub-plan 3 Task 2.1).
-_DEFAULTED_FIELDS = ("limits_layout", "message_inbox")
+#: `step_source` is what names an agent's steps, in words, and empty for an agent that tells none
+#: (2026-12-31, agent-state Sub-plan 2 Task 2.1).
+_DEFAULTED_FIELDS = ("limits_layout", "message_inbox", "step_source")
 
 
 def _descriptor_fields() -> tuple[str, ...]:

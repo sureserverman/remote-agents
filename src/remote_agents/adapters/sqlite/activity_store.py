@@ -278,6 +278,27 @@ class SQLiteActivityStore:
         """
         return next(iter(self._turn_ends(session_id, quiet_before)), None)
 
+    async def newest_turn_end(self, session_id: str) -> datetime | None:
+        """When the session's last turn was over, however it ended, or None with none known.
+
+        What a session was doing before that is not what it does now. A pause counts at once: its
+        turn is over, whatever still runs."""
+        over = (
+            *_TURN_ENDS,
+            ActivityKind.INTERRUPTED.value,
+            ActivityKind.LIMIT_REACHED.value,
+            ActivityKind.OUTPUT_LIMIT.value,
+        )
+        row = self._connection.execute(
+            "SELECT observed_at FROM agent_activity WHERE session_id = ?"
+            f" AND kind IN ({','.join('?' * len(over))}) ORDER BY activity_id DESC LIMIT 1",
+            (session_id, *over),
+        ).fetchone()
+        try:
+            return None if row is None else _instant(row[0])
+        except (TypeError, ValueError):
+            return None
+
     def _turn_ends(
         self, session_id: str, quiet_before: datetime | None, also: str = ""
     ) -> list[datetime]:

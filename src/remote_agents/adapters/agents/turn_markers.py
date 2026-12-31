@@ -56,6 +56,7 @@ STARTED_DIRECTORY = "started"
 FINISHED_DIRECTORY = "finished"
 EVENTS_DIRECTORY = "events"
 CONVERSATION_OWNERS_DIRECTORY = "owners"
+STEPS_DIRECTORY = "steps"
 
 #: Non-blocking, both: a read-only open of a FIFO planted at a marker's name waits for a writer,
 #: and a hook waiting there hangs the owner's live session. On a regular file it changes nothing.
@@ -74,6 +75,7 @@ class FileTurnMarkers:
 
     def __init__(self, activity_directory: Path) -> None:
         self._directory = activity_directory / TURNS_DIRECTORY
+        self._steps = activity_directory / STEPS_DIRECTORY
 
     def start(
         self, session_id: str, owner: str | None = None, *, terminal: int | None = None
@@ -129,7 +131,15 @@ class FileTurnMarkers:
 
     def end(self, session_id: str) -> None:
         name = safe_session_id(session_id)
-        if name is None or not self._is_real_directory():
+        if name is None:
+            return
+        # What the turn was doing goes with it (`current_steps`), marker or none.
+        if _is_real_directory(self._steps):
+            try:
+                os.unlink(self._steps / name)
+            except OSError:
+                pass
+        if not self._is_real_directory():
             return
         try:
             # `unlink` removes a link rather than what it points at, so a planted one is only

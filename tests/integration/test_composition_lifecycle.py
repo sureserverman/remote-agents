@@ -2088,6 +2088,7 @@ async def test_the_backend_sweep_keeps_every_session_that_has_not_ended(tmp_path
     import json
 
     from remote_agents.adapters.agents.claude.usage import ClaudeUsageReader
+    from remote_agents.adapters.agents.current_steps import FileCurrentSteps
     from remote_agents.adapters.agents.registry import ProfileUsageReaders
     from remote_agents.composition.backend import _usage_record_sweep
     from remote_agents.domain.models import SessionState
@@ -2111,7 +2112,7 @@ async def test_the_backend_sweep_keeps_every_session_that_has_not_ended(tmp_path
         (directory / f"{session}.json").write_text(json.dumps({}), encoding="utf-8")
     readers = ProfileUsageReaders([ClaudeUsageReader(context_directory=directory)])
 
-    await _usage_record_sweep(_Store(), readers)()  # type: ignore[arg-type]
+    await _usage_record_sweep(_Store(), readers, FileCurrentSteps(tmp_path))()  # type: ignore[arg-type]
 
     assert sorted(path.name for path in directory.iterdir()) == [
         "failed-one.json",

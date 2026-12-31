@@ -1181,6 +1181,11 @@ class ProviderDescriptor:
     Empty for an agent that takes no message from a file. How its messages travel is
     `message_route`'s to say, so this is no capability of its own."""
 
+    step_source: str = ""
+    """What names a step of this agent's as it works, in words ("its daemon"), and so whether its
+    session's page can say what it is doing now (`ports.current_step`). Empty for an agent that
+    tells no step: its file is never read. How a step is heard is the vertical's own."""
+
     @property
     def interrupts(self) -> bool:
         """Whether a running turn can be ended with its session kept, either way."""
