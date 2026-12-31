@@ -69,6 +69,12 @@ _UNLICENSED_NAMES = (
     "setModel",
     ".compact",
     "exec(",
+    "edits",
+    "newText",
+    "oldText",
+    "result",
+    "isError",
+    "durationMs",
 )
 
 
@@ -170,6 +176,8 @@ def test_it_listens_to_no_event_whose_handler_decides_something() -> None:
         "agent_end",
         "agent_settled",
         "turn_end",
+        "tool_execution_start",
+        "tool_execution_end",
         "session_compact",
         "session_tree",
         "model_select",
@@ -200,7 +208,55 @@ def test_it_asks_pi_for_two_things_and_reads_six() -> None:
 
 def test_its_code_names_nothing_it_may_not_read() -> None:
     assert "stopReason" in CODE, "the comments were stripped with the code"
-    assert [name for name in _UNLICENSED_NAMES if name in CODE] == []
+    named = CODE.replace("event.toolCallId", "")  # a tool's id, and not a part of a message
+    assert [name for name in _UNLICENSED_NAMES if name in named] == []
+
+
+#: What is read of a tool Pi runs, and of its arguments (docs/acceptance-pi-live-steps.md).
+_TOOL_FIELDS = {"toolCallId", "toolName", "args"}
+_ARGUMENTS = {"command", "path"}
+
+
+def _tool_reads(code: str) -> tuple[set[str], set[str], list[str]]:
+    """The fields read of a tool and of its arguments, and every other use of either word."""
+    steps = code[code.index("function doing(") : code.index("function outcome(")]
+    steps += code[code.index('on("tool_execution_start"') : code.index('on("agent_end"')]
+    whole = [
+        line.strip()
+        for line in steps.splitlines()
+        if re.search(r"\b(event|given|args)\b(?!\.\w)", line)
+    ]
+    return (
+        set(re.findall(r"\bevent\.(\w+)", steps)),
+        set(re.findall(r"\bgiven\.(\w+)", steps)),
+        whole,
+    )
+
+
+def test_of_a_tools_arguments_only_the_command_and_the_path_are_read() -> None:
+    fields, arguments, whole = _tool_reads(CODE)
+
+    assert fields == _TOOL_FIELDS
+    assert arguments == _ARGUMENTS
+    assert whole == [
+        "function doing(tool, given) {",
+        'on("tool_execution_start", (event) => {',
+        "const said = doing(event.toolName, event.args ?? {});",
+        'on("tool_execution_end", (event) => {',
+    ]
+
+
+@pytest.mark.parametrize(
+    ("said", "instead"),
+    [
+        ("given.command", "given.content"),
+        ("given.path", "given[key]"),
+        ("event.args ?? {}", "event"),
+    ],
+)
+def test_the_check_above_sees_another_argument_read(said: str, instead: str) -> None:
+    assert said in CODE
+    assert _tool_reads(CODE.replace(said, instead, 1)) != _tool_reads(CODE)
 
 
 def test_the_session_is_read_from_the_environment_and_never_written_into_the_file() -> None:
@@ -219,7 +275,11 @@ def test_the_command_is_run_as_words_and_through_no_shell() -> None:
 
     assert json.loads(line) == hostile
     assert "shell" not in CODE
-    assert re.findall(r'from "(.+?)"', CODE) == ["node:child_process", "node:fs"]
+    assert re.findall(r'from "(.+?)"', CODE) == [
+        "node:child_process",
+        "node:fs",
+        "node:path",
+    ]
 
 
 async def test_the_real_extension_takes_a_message_and_no_word_of_it_stays(

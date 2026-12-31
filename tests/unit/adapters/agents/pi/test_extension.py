@@ -6,13 +6,15 @@ import json
 import os
 import signal
 import sys
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from pi_extension import SECRET, Run, run_extension, saved
+from pi_extension import SECRET, SESSION, Run, run_extension, saved
 from process_state import reaped
 
 from remote_agents.adapters.agents.activity_spool import MAXIMUM_PAYLOAD_BYTES
+from remote_agents.adapters.agents.current_steps import FileCurrentSteps
 from remote_agents.adapters.agents.pi import extension
 from remote_agents.adapters.agents.pi.extension import (
     EXTENSION_MARKER,
@@ -34,7 +36,7 @@ def test_it_begins_with_the_line_that_says_whose_it_is() -> None:
     assert extension_source(["python"]).startswith(EXTENSION_MARKER)
 
 
-def test_it_listens_to_ten_events_and_no_other(tmp_path: Path) -> None:
+def test_it_listens_to_twelve_events_and_no_other(tmp_path: Path) -> None:
     assert run_extension(tmp_path, []).subscribed == [
         "agent_end",
         "agent_settled",
@@ -45,6 +47,8 @@ def test_it_listens_to_ten_events_and_no_other(tmp_path: Path) -> None:
         "session_shutdown",
         "session_start",
         "session_tree",
+        "tool_execution_end",
+        "tool_execution_start",
         "turn_end",
     ]
 
@@ -528,3 +532,161 @@ def test_its_version_changes_with_all_that_the_two_sides_agree_on(
     monkeypatch.setattr(extension, name, changed)
 
     assert extension.extension_version() != EXTENSION_VERSION
+
+
+# --- what the session does now (docs/acceptance-pi-live-steps.md) -------------------------------
+
+DOING = {"doing": True}
+PRIVATE = {"content": "secret-text", "edits": [{"newText": "secret-text"}], "code": "secret-text"}
+
+
+def _call(tool: str, call: str = "call_0", **args: object) -> dict:
+    """A tool as it starts, in its measured shape; `args` is the model's own and unchecked."""
+    event = {"type": "tool_execution_start", "toolCallId": call, "toolName": tool}
+    return STARTED | {"event": event | {"args": PRIVATE | args}}
+
+
+def _over(call: str = "call_0", *, error: bool = False) -> dict:
+    event = {"type": "tool_execution_end", "toolCallId": call, "toolName": "bash"}
+    said = {"result": {"content": [{"type": "text", "text": "secret-text"}]}, "isError": error}
+    return STARTED | {"event": event | said}
+
+
+def _doing(tmp_path: Path, *steps: dict, **options: object) -> list[tuple[str, str, str] | None]:
+    """What a page reads at each look: the step's kind, its text and its call."""
+    inbox = tmp_path / "activity" / "pi-inbox" / SESSION
+    inbox.mkdir(parents=True, mode=0o700, exist_ok=True)
+    ran = run_extension(tmp_path, [STARTED, *steps], inbox=inbox, **options)
+    assert set(ran.returned) == {"nothing"}
+    assert "secret-text" not in json.dumps([ran.reports, ran.steps, ran.looks])
+    read: list[tuple[str, str, str] | None] = []
+    for number, found in enumerate(ran.steps):
+        folder = tmp_path / f"look-{number}" / "steps"
+        folder.mkdir(parents=True)
+        assert found.keys() <= {SESSION}, "something else was left in the folder"
+        for name, (mode, text) in found.items():
+            assert mode == 0o600 and len(text) < 2048
+            (folder / name).write_text(text, encoding="utf-8")
+            (folder / name).chmod(0o600)
+        work = FileCurrentSteps(folder.parent).read(SESSION)
+        step = None if work is None else work.step
+        if step is not None:
+            assert abs(datetime.now(UTC) - step.began_at) < timedelta(minutes=2)
+        read.append(None if step is None else (step.kind.value, step.text, step.call))
+    return read
+
+
+@pytest.mark.parametrize(
+    ("tool", "args", "kind", "text"),
+    [
+        ("bash", {"command": "make test"}, "command", "make test"),
+        ("bash", {"command": "cat <<E\n\x1b[31mred\nE"}, "command", "cat <<E red E"),
+        ("bash", {"command": "x" * 300_000}, "command", "x" * 159 + "…"),
+        ("bash", {"command": "\x01" * 159 + "y"}, "command", "y"),
+        ("bash", {"cmd": "secret-text"}, "command", ""),
+        ("bash", {"command": ["secret-text"]}, "command", ""),
+        ("edit", {"path": "/work/src/service.py"}, "file", "service.py"),
+        ("write", {"path": "notes.txt"}, "file", "notes.txt"),
+        ("write", {"path": "/long" * 60 + "/notes.txt"}, "file", "notes.txt"),
+        ("write", {"path": ["secret-text"]}, "file", ""),
+        ("write", {"file_path": "secret-text"}, "file", ""),
+        ("read", {"path": "/work/secret-text"}, "tool", "read"),
+        ("codemode", {}, "tool", "codemode"),
+    ],
+)
+def test_a_tool_is_the_sessions_step_until_it_ends(
+    tmp_path: Path, tool: str, args: dict, kind: str, text: str
+) -> None:
+    seen = _doing(tmp_path, _call(tool, **args), DOING, _over(), DOING)
+
+    assert seen == [(kind, text, "call_0"), None]
+
+
+def test_a_tools_end_takes_its_own_step_and_no_newer_one(tmp_path: Path) -> None:
+    one, two = _call("bash", "a", command="one"), _call("bash", "b", command="two")
+
+    seen = _doing(tmp_path, one, two, DOING, _over("a"), DOING, _over("b", error=True), DOING)
+    other = _doing(tmp_path / "other", one, two, _over("b"), DOING, _over("a"), DOING)
+
+    assert seen == [("command", "two", "b"), ("command", "two", "b"), None]
+    assert other == [("command", "one", "a"), None]
+
+
+@pytest.mark.parametrize("ends", ["agent_settled", "agent_start", "session_shutdown"])
+def test_no_step_outlives_its_turn_or_its_session(tmp_path: Path, ends: str) -> None:
+    end = _shutdown() if ends == "session_shutdown" else saved(ends)
+    late = _over("another")
+
+    assert _doing(tmp_path, _call("bash", command="sleep 9"), end, DOING, late, DOING) == [
+        None,
+        None,
+    ]
+
+
+def test_a_session_begins_without_what_a_killed_pi_left(tmp_path: Path) -> None:
+    left = tmp_path / "activity" / "steps"
+    left.mkdir(parents=True, mode=0o700)
+    (left / SESSION).write_text('{"step": 1}', encoding="utf-8")
+
+    assert _doing(tmp_path, DOING) == [None]
+    assert not (left / SESSION).exists()
+
+
+def test_a_pi_that_has_no_inbox_writes_no_step(tmp_path: Path) -> None:
+    """One the owner or the model started inside the session has the session's variables too."""
+    inbox = tmp_path / "activity" / "pi-inbox" / SESSION
+    inbox.mkdir(parents=True, mode=0o700)
+    another = json.dumps({"pid": os.getpid(), "version": "x"})
+    (inbox / "ready").write_text(another, encoding="utf-8")
+
+    assert _doing(tmp_path, _call("bash", command="ls"), DOING, _over(), DOING) == [None, None]
+
+
+@pytest.mark.parametrize("stands", ["link", "file"])
+def test_a_folder_of_steps_that_is_none_of_ours_costs_the_step_alone(
+    tmp_path: Path, stands: str
+) -> None:
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / SESSION).write_text("the owner's", encoding="utf-8")
+    (tmp_path / "activity").mkdir(mode=0o700)
+    folder = tmp_path / "activity" / "steps"
+    if stands == "link":
+        folder.symlink_to(elsewhere)
+    else:
+        folder.write_text("a file", encoding="utf-8")
+
+    _doing(tmp_path, _call("bash", command="ls"), _over(), saved("agent_settled"))
+
+    assert [each.name for each in elsewhere.iterdir()] == [SESSION]
+    assert (elsewhere / SESSION).read_text(encoding="utf-8") == "the owner's"
+
+
+@pytest.mark.parametrize(
+    "event",
+    [
+        {"type": "tool_execution_start"},
+        {"type": "tool_execution_start", "toolCallId": 7, "toolName": "bash", "args": None},
+        {"type": "tool_execution_start", "toolCallId": "c", "toolName": ["bash"], "args": "x"},
+        {"type": "tool_execution_end"},
+    ],
+)
+def test_a_tool_it_cannot_read_raises_nothing_and_costs_no_report(
+    tmp_path: Path, event: dict
+) -> None:
+    ran = run_extension(tmp_path, [STARTED, STARTED | {"event": event}, saved("agent_settled")])
+
+    assert set(ran.returned) == {"nothing"}
+    assert [report["reason"] for report in ran.reports] == ["finished"]
+
+
+def test_twenty_tools_do_not_hold_pi_up(tmp_path: Path) -> None:
+    """Pi waits for the handler before it runs the tool (0.12 ms a write, measured)."""
+    turn = [each for _ in range(20) for each in (_call("bash", command="true"), _over())]
+    inbox = tmp_path / "activity" / "pi-inbox" / SESSION
+    inbox.mkdir(parents=True, mode=0o700)
+
+    ran = run_extension(tmp_path, [STARTED, *turn], inbox=inbox)
+
+    assert ran.reports == [], "a process was started for a step"
+    assert ran.milliseconds < 400

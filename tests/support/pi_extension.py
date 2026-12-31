@@ -26,12 +26,13 @@ SECRET = "SENTINEL-must-not-leave"
 _HARNESS = """
 import * as fs from "node:fs";
 import { readFileSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 const [module, steps, seen, inbox] = process.argv.slice(2);
 const load = (n) => import(`${module}?load=${n}`);
 let handlers = {};
 let idle = true, refuses = false, turn = false, pending = false, atOnce = false;
 let usage = undefined;
-const sent = [], looks = [];
+const sent = [], looks = [], steps_seen = [];
 const say = async (event, ctx) => {
   for (const handler of handlers[event.type] ?? []) {
     const value = await handler(event, ctx); // as Pi's own runner does
@@ -65,6 +66,14 @@ const put = ({ name, text, mode = 0o600, link, folder, age = 0 }) => {
 const look = () => Object.fromEntries(
   fs.readdirSync(inbox).sort().map((name) => [name, readFileSync(`${inbox}/${name}`, "utf8")]),
 );
+// Every file beside the inboxes that says what a session does, whole or not: its mode and text.
+const folder = `${dirname(dirname(inbox))}/steps`;
+const doing = () => Object.fromEntries(
+  (fs.existsSync(folder) ? fs.readdirSync(folder) : []).map((name) => {
+    const file = `${folder}/${name}`;
+    return [name, [fs.lstatSync(file).mode & 0o777, readFileSync(file, "utf8")]];
+  }),
+);
 (await load(0)).default(pi);
 const subscribed = Object.keys(handlers).sort();
 const returned = [];
@@ -80,6 +89,7 @@ for (const step of JSON.parse(readFileSync(steps, "utf8"))) {
   if (step.put) put(step.put);
   if (step.wait) await new Promise((resolve) => setTimeout(resolve, step.wait));
   if (step.look) looks.push(look());
+  if (step.doing) steps_seen.push(doing());
   if (!("context" in step)) continue;
   if (reload) { handlers = {}; (await load(++loads)).default(pi); }
   const ctx = raw ? context : {
@@ -108,7 +118,8 @@ for (const step of JSON.parse(readFileSync(steps, "utf8"))) {
   }
 }
 const milliseconds = Date.now() - began;
-writeFileSync(seen, JSON.stringify({ subscribed, returned, milliseconds, sent, looks }));
+const told = { subscribed, returned, milliseconds, sent, looks, steps_seen };
+writeFileSync(seen, JSON.stringify(told));
 """
 
 _CAPTURE = """
@@ -135,6 +146,8 @@ class Run:
     """What `sendUserMessage` was called with, each time."""
     looks: list[dict[str, str]]
     """What the inbox held at each `look`: every file's name and text."""
+    steps: list[dict[str, tuple[int, str]]]
+    """What the folder of the steps held at each `doing`: every file's name, mode and text."""
 
 
 def saved(name: str, *, session_file: Path | None = None) -> dict[str, Any]:
@@ -196,4 +209,5 @@ def run_extension(
         told["milliseconds"],
         told["sent"],
         told["looks"],
+        [{name: tuple(file) for name, file in seen.items()} for seen in told["steps_seen"]],
     )

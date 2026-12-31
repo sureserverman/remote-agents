@@ -85,4 +85,5 @@ def descriptor(
             MessageInboxes(context.activity_directory / INBOX_DIRECTORY)
         ),
         message_inbox=INBOX_DIRECTORY,
+        step_source="our extension in it",
     )
