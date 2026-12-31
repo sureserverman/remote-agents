@@ -104,11 +104,12 @@ def _without_step_names(code: str) -> str:
     return code
 
 
-#: What a call is given (docs/acceptance-opencode-live-steps.md), of which one key is read for a
-#: command and one for a file. The rest is the agent's own text or the owner's.
-_INPUT_FIELDS = {"command", "path"}
+#: What a call is given (docs/acceptance-opencode-live-steps.md), of which one key is read for each
+#: tool: the one that names its command or its file. A patch names its files on lines of its text,
+#: and `patchedFiles` takes those lines alone. The rest is the agent's own text or the owner's.
+_INPUT_FIELDS = {"command", "path", "patchText"}
 _CALL_FIELDS = {"id", "assistantMessageID", "name", "input"}
-_PRIVATE_INPUT = ("content", "oldString", "newString", "patchText", "prompt", "description:")
+_PRIVATE_INPUT = ("content", "oldString", "newString", "prompt", "description:")
 
 
 def _step_code(code: str) -> str:
@@ -144,10 +145,17 @@ def test_of_a_calls_input_only_the_command_and_the_path_are_read() -> None:
         assert field not in code
 
 
+def test_of_a_patch_only_the_names_of_its_files_are_taken() -> None:
+    code = _code(plugin_source(_COMMAND))
+
+    assert code.count("patchText") == 1
+    assert "text: patchedFiles(given.patchText)" in code
+
+
 @pytest.mark.parametrize(
     ("said", "instead"),
     [
-        ("given.command", "given.patchText"),
+        ("given.command", "given.oldString"),
         ("given.path", "given[key]"),
         ("data.name", "data.output"),
         ("given.command", "JSON.stringify(input)"),

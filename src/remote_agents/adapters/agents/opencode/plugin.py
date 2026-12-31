@@ -47,10 +47,11 @@ else of a job: its `title`, `command`, `description` and `output` are never read
 (`docs/acceptance-opencode-live-steps.md`, measured on 2.6.7 on 2026-12-31), as the file
 `adapters/agents/current_steps.py` describes, itself: a process for each step made a turn seven
 times as long. `session.tool.input.started` -> `data.name`; `session.tool.called` -> of
-`data.input` only `command`, or only `path`; their `data.id` and `data.assistantMessageID`, which
-an end repeats. A patch names its files inside its text, which is not read, so it is a file with
-no name. The step is the newest call that has begun and not ended, of the session or of a helper
-below it, and else a helper at work. It stands only while the session's own turn runs.
+`data.input` only the key that names the tool's command or file: `command`, `path` or `patchText`;
+their `data.id` and `data.assistantMessageID`, which an end repeats. Of a patch only the lines
+that name its files are looked for, and only a file's own name is kept. The step is the newest
+call that has begun and not ended, of the session or of a helper below it, and else a helper at
+work. It stands only while the session's own turn runs.
 
 A permission's `patterns`, `metadata`, `always`, `tool` and `id` are never named in the
 generated source (the ids it reads are a session's, a job's and a model's). Two of them hold the
@@ -613,6 +614,15 @@ export default {
       const line = said.slice(0, 4096).replace(/\\s+/g, " ").trim();
       return line.length > STEP_CHARACTERS ? `${line.slice(0, STEP_CHARACTERS - 1)}\u2026` : line;
     };
+    // The first file a patch names, and how many more. A line of a file's own has a sign or a
+    // space before it, so it is never taken for one of these.
+    const patchedFiles = (patch) => {
+      if (typeof patch !== "string") return "";
+      const files = patch.slice(0, 262144).match(/^\\*{3} (?:Add|Update|Delete) File: .+$/gm) || [];
+      if (files.length === 0) return "";
+      const first = files[0].slice(files[0].indexOf(": ") + 2).split("/").pop();
+      return oneLine(files.length === 1 ? first : `${first} and ${files.length - 1} more`);
+    };
     // A call as a step, or null for one that is none. The name and the input are the model's own
     // and unchecked: `bash` runs as `shell`, and a key may be missing.
     const doing = (name, input) => {
@@ -625,7 +635,7 @@ export default {
         const file = typeof path === "string" ? path.split("/").pop() : "";
         return { kind: "file", text: oneLine(file) };
       }
-      if (name === "patch") return { kind: "file", text: "" };
+      if (name === "patch") return { kind: "file", text: patchedFiles(given.patchText) };
       // The call that starts a helper is over at once, while the helper works on.
       if (name === undefined || name === "subagent") return null;
       return { kind: "tool", text: name };

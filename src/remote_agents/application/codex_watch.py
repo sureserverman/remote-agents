@@ -34,7 +34,7 @@ from types import MappingProxyType
 
 from remote_agents.domain.models import ProfileId, SessionId, SessionState
 from remote_agents.ports.agent_activity import ActivityKind, AgentActivity, BackgroundWork
-from remote_agents.ports.current_step import CurrentStep, CurrentSteps
+from remote_agents.ports.current_step import CurrentSteps
 from remote_agents.ports.session_store import SessionStore
 from remote_agents.ports.thread_watch import (
     Doing,
@@ -227,12 +227,12 @@ class CodexWatchPass:
         known = self._known.setdefault(str(session_id), _Session())
         # One from before is of a listener that never heard its end.
         self._steps.clear(str(session_id))
-        shown: CurrentStep | None = None
+        shown: Doing | None = None
 
         async def tell(event: ThreadEvent) -> None:
             nonlocal shown
             if isinstance(event, Doing):
-                before, shown = shown, event.step
+                before, shown = shown, event
                 await asyncio.to_thread(self._show, str(session_id), event, before)
                 return
             if isinstance(event, Working):
@@ -253,16 +253,16 @@ class CodexWatchPass:
 
         await watch.listen(session_id, tell)
 
-    def _show(self, session_id: str, now: Doing, before: CurrentStep | None) -> None:
-        if now.step is None and now.plan is None:
+    def _show(self, session_id: str, now: Doing, before: Doing | None) -> None:
+        emptied = now.plan is None and before is not None and before.plan is not None
+        if emptied or (now.step is None and now.plan is None):
             self._steps.clear(session_id)
-            return
         if now.plan is not None:
             self._steps.put(session_id, now.plan)
         if now.step is not None:
             self._steps.put(session_id, now.step)
-        elif before is not None:
-            self._steps.clear(session_id, call=before.call)
+        elif before is not None and before.step is not None:
+            self._steps.clear(session_id, call=before.step.call)
 
     async def _leave(self, sessions: Sequence[SessionId]) -> None:
         tasks = [self._listening.pop(each) for each in sessions]

@@ -802,6 +802,8 @@ async def test_what_the_agent_does_is_shown_and_told_to_nobody(rig) -> None:
     assert rig.shown() == (None, PlanProgress(2, 3))
     await rig.does("ls", PlanProgress(2, 3))
     assert rig.shown() == ("ls", PlanProgress(2, 3))
+    await rig.does("ls")
+    assert rig.shown() == ("ls", None), "a plan the agent emptied"
     await rig.does(None)
     assert rig.shown() == (None, None)
 

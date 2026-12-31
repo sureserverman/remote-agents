@@ -1064,7 +1064,13 @@ def test_v2_what_it_holds_of_jobs_is_bounded(tmp_path: Path) -> None:
 _LOOK = {"look": True}
 _CREATED = 1798718400250
 #: What a call may hold beside its command or its path. None of it may be written, sent or held.
-_CALL_WORDS = {"content": "secret-content", "patchText": "*** Update File: secret-patch"}
+_CALL_WORDS = {"content": "secret-content", "oldString": "secret-string"}
+
+
+def _patch(*files: str) -> str:
+    """A patch in its measured shape. A line of the owner's file has a sign before it."""
+    body = "\n".join(f"{each}\n@@\n-secret-old\n+*** Add File: secret-new" for each in files)
+    return f"*** Begin Patch\n{body}\n*** End Patch"
 
 
 def _call(
@@ -1123,6 +1129,21 @@ def _step(kind: StepKind, text: str, call: str = "call_0", at: int = 0) -> Curre
         ("write", {"path": "notes.txt"}, StepKind.FILE, "notes.txt"),
         ("write", {"filePath": "notes.txt"}, StepKind.FILE, ""),
         ("patch", {}, StepKind.FILE, ""),
+        ("patch", {"patchText": ["secret-list"]}, StepKind.FILE, ""),
+        ("patch", {"patchText": _patch("*** Add File: src/new.py")}, StepKind.FILE, "new.py"),
+        (
+            "patch",
+            {
+                "patchText": _patch(
+                    "*** Update File: /w/one.py",
+                    "*** Move to: two.py",
+                    "*** Add File: three.py",
+                    "*** Delete File: four.py",
+                )
+            },
+            StepKind.FILE,
+            "one.py and 2 more",
+        ),
         ("grep", {"pattern": "secret-pattern"}, StepKind.TOOL, "grep"),
     ],
 )
