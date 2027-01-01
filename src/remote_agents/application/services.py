@@ -351,7 +351,7 @@ class SessionService:
         self._store = store
         # Which agents can be asked to compact from outside their pane, and how.
         self._compacts = dict(compacts or {})
-        # A session's turn among its messages (`MessageDelivery.turn_of`), so that a compact and a
+        # A session's turn among its messages, the one their senders take, so that a compact and a
         # message never both find the agent idle. None in a composition that sends none.
         self._message_turn = message_turn
         # Ends the session's open rollover, naming the owner, before Fresh launches or finds

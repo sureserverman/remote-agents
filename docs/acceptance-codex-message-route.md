@@ -192,6 +192,9 @@ Since a message waits for its session's preset (BL-222), one sent while the daem
 after 15 seconds and nothing is typed. Before, it was pasted and waited in the input, to run on the
 next daemon without its preset.
 
+A daemon that was killed (`kill -9`, private home, 0.180.0, 2027-01-01) leaves its `daemon.pid` behind,
+so the record alone still named it. Its process is now looked for as well, and it counts as gone.
+
 Verdict: no daemon -- refused, and the owner is told to send it again.
 
 Not measured: a real provider's turn, since the stand-in showed every case. A pane with

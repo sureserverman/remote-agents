@@ -32,6 +32,20 @@ def _home(tmp_path: Path, content: object) -> Path:
     return tmp_path
 
 
+@pytest.fixture(autouse=True)
+def gone(monkeypatch) -> set[int]:
+    """The processes that have ended. Any other named here runs, whatever this computer runs."""
+    ended: set[int] = set()
+
+    def kill(pid: int, signal: int) -> None:
+        assert signal == 0, "a reading never signals"
+        if pid in ended:
+            raise ProcessLookupError
+
+    monkeypatch.setattr(os, "kill", kill)
+    return ended
+
+
 async def _identity(home: Path) -> str | None:
     return await CodexThreadPermissions(home=home).server_identity()
 
@@ -61,6 +75,26 @@ async def test_a_restarted_daemon_reads_differently(tmp_path, restarted) -> None
 
     assert after is not None
     assert after != before
+
+
+async def test_a_daemon_that_was_killed_is_no_reading(tmp_path, gone) -> None:
+    """It cannot remove its file (measured on 0.180.0, 2027-01-01). Named still, a message would
+    not wait for the next daemon to be given the session's preset (DEC-236)."""
+    home = _home(tmp_path, MEASURED)
+    assert await _identity(home) is not None
+
+    gone.add(MEASURED["pid"])
+
+    assert await _identity(home) is None
+
+
+async def test_a_daemon_that_may_not_be_signalled_still_runs(tmp_path, monkeypatch) -> None:
+    def refused(_pid: int, _signal: int) -> None:
+        raise PermissionError
+
+    monkeypatch.setattr(os, "kill", refused)
+
+    assert await _identity(_home(tmp_path, MEASURED)) is not None
 
 
 async def test_an_updated_binary_alone_is_not_a_restart(tmp_path) -> None:

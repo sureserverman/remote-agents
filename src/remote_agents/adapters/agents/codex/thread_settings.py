@@ -217,6 +217,9 @@ class CodexThreadPermissions:
     async def server_identity(self) -> str | None:
         """Which daemon process serves this `CODEX_HOME`, or None when no record says.
 
+        A daemon that was killed leaves its record behind (measured on 0.180.0, 2027-01-01) and
+        serves nobody, so its process is looked for too.
+
         Every failure is None, never a guess: a caller that cannot tell whether the daemon
         changed leaves an applied preset alone. One stat and one read of a few hundred bytes,
         so it stays on the loop, as `CodexHomeSettings` does.
@@ -234,6 +237,8 @@ class CodexThreadPermissions:
         ticks = ticks if isinstance(ticks, int) and not isinstance(ticks, bool) else None
         # A pid alone is reused; it names a process only together with when it started.
         if not isinstance(pid, int) or isinstance(pid, bool) or (started is None and ticks is None):
+            return None
+        if _has_ended(pid):
             return None
         fields = json.dumps([pid, started, boot, ticks])
         return hashlib.sha256(fields.encode()).hexdigest()[:32]
@@ -576,6 +581,17 @@ def _daemon_record(home: Path | None) -> dict[str, object] | None:
     except (ValueError, RecursionError):
         return None
     return record if isinstance(record, dict) else None
+
+
+def _has_ended(pid: int) -> bool:
+    """Whether no process has this pid. Signal 0 only asks, on Linux and macOS alike."""
+    try:
+        os.kill(pid, 0)
+    except (ProcessLookupError, OverflowError):
+        return True
+    except OSError:
+        return False
+    return pid <= 0
 
 
 def daemon_pid(home: Path | None = None, *, proc: Path = Path("/proc")) -> int | None:
