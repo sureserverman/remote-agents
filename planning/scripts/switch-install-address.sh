@@ -21,7 +21,9 @@
 # With --apply, each config file is first copied beside itself as <name>.before-<to>-<time>.
 # The target is fetched, and must hold the plugin, before anything is removed. Claude Code and
 # Codex refuse a second source under the same marketplace name, so there the old one goes
-# first; if the host then fails to install, the old address is put back. A host the plugin is
+# first; if the host then fails to install, the old address is put back. Grok also reads Claude
+# Code's marketplaces, so only a source in Grok's own config is removed there. A host at the
+# address asked for with another version than that address holds is moved too. A host the plugin is
 # not installed on is left alone, unless --host names it: then it is installed. Moved by hand
 # only: a plugin that is disabled or not installed for the user, and another plugin of the
 # same name. Codex may ask you to review the plugin's hooks again.
@@ -64,14 +66,15 @@ fi
 WORK="$(mktemp -d)" || exit 1
 trap 'rm -rf "$WORK"' EXIT
 
-# Where a host is to be sent: the repo, the plugin's folder in it, and the name Grok gives it.
+# Where a host is to be sent: the repo, the plugin's folder in it, and the repo it is to leave.
+# WANT is the version Claude Code, Codex and Grok must end on; `fetched` reads it from the source.
+WANT=""
 aim() {
     if [ "$1" = old ]; then
-        GROK_MARKET="staged-planning"; SUB=""
+        SLUG="sureserverman/staged-planning" SUB="" OTHER="sureserverman/remote-agents"
     else
-        GROK_MARKET="remote-agents"; SUB="planning/"
+        SLUG="sureserverman/remote-agents" SUB="planning/" OTHER="sureserverman/staged-planning"
     fi
-    SLUG="sureserverman/$GROK_MARKET"
 }
 aim "${TO:-new}"
 REF_GIVEN="$REF"
@@ -245,9 +248,10 @@ step() {
     return 1
 }
 
-# Fetch what the host will be sent to, once, and see that it holds this host's plugin.
+# Fetch what the host will be sent to, once, and see that it holds this host's plugin. Sets
+# SOURCE, and WANT for the hosts that take the version the default branch holds.
 fetched() {
-    local ref="" dir need f
+    local ref="" dir need f made=""
     case "$1" in opencode|pi|antigravity) ref="$REF" ;; esac
     dir="$WORK/source-${ref:-default}"
     if [ ! -d "$dir" ]; then
@@ -259,12 +263,16 @@ fetched() {
         }
     fi
     case "$1" in
-        claude) need=".claude-plugin/marketplace.json ${SUB}plugins/claude/planning/skills" ;;
-        codex) need=".agents/plugins/marketplace.json ${SUB}plugins/codex/planning/skills" ;;
-        grok) need=".grok-plugin/marketplace.json ${SUB}plugins/grok/planning/skills" ;;
+        claude) need=".claude-plugin/marketplace.json" ;;
+        codex) need=".agents/plugins/marketplace.json" ;;
+        grok) need=".grok-plugin/marketplace.json" ;;
         opencode) need="${SUB}packages/opencode/package.json" ;;
         pi) need="package.json ${SUB}packages/pi/skills" ;;
         antigravity) need="${SUB}plugins/antigravity/planning/plugin.json" ;;
+    esac
+    case "$1" in claude|codex|grok)
+        made="${SUB}plugins/$1/planning/.$1-plugin/plugin.json"
+        need="$need ${SUB}plugins/$1/planning/skills $made" ;;
     esac
     for f in $need; do
         [ -e "$dir/$f" ] && continue
@@ -272,16 +280,39 @@ fetched() {
         return 1
     done
     SOURCE="$dir"
+    [ -n "$made" ] || return 0
+    WANT="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["version"])' \
+        "$dir/$made" 2>/dev/null)" && [ -n "$WANT" ] && return 0
+    echo "  $SLUG does not say which version of the plugin it holds ($made): nothing was changed"
+    return 1
 }
 
-# Is a marketplace of this name registered with the host?
+# Is a marketplace of this name registered with Claude Code or Codex?
 market() {
-    case "$1" in
-        claude|codex) at_home "$1" plugin marketplace list --json </dev/null 2>/dev/null \
-            | grep -q "\"name\": *\"$2\"" ;;
-        grok) at_home grok plugin marketplace list </dev/null 2>/dev/null \
-            | awk '{print $1}' | grep -qx "$2" ;;
-    esac
+    at_home "$1" plugin marketplace list --json </dev/null 2>/dev/null \
+        | grep -q "\"name\": *\"$2\""
+}
+
+# Does Grok list this repo as a marketplace, its own or one it reads from Claude Code? It refuses
+# to add an address it lists.
+grok_knows() {
+    at_home grok plugin marketplace list --json </dev/null 2>/dev/null \
+        | grep -qE "\"[a-zA-Z]+\": *\"[^\"]*[/:]$1(\.git)?\""
+}
+
+# The addresses of this repo in Grok's own config. `grok plugin marketplace remove` of one that
+# only Claude Code has would delete it from Claude Code's files and leave its plugin behind.
+grok_own() {
+    at_home bash -s -- "$1" <<'SH'
+config="${GROK_HOME:-$HOME/.grok}/config.toml"
+[ ! -f "$config" ] || awk -v repo="$1" '
+    /^[[:space:]]*\[/ { on = /^[[:space:]]*\[\[marketplace\.sources\]\]/ }
+    on && /^[[:space:]]*git[[:space:]]*=/ {
+        sub(/^[^=]*=[[:space:]]*["\047]/, ""); sub(/["\047].*$/, "")
+        bare = $0; sub(/\.git$/, "", bare)
+        if (bare ~ ("[/:]" repo "$")) print
+    }' "$config"
+SH
 }
 
 grok_lists() {  # does `grok plugin list` still name the plugin?
@@ -290,7 +321,7 @@ grok_lists() {  # does `grok plugin list` still name the plugin?
 
 # The host's own commands. $2 is every address `state` said it has stored.
 move() {
-    local want entry other n
+    local want entry n
     case "$1" in
         claude|codex)
             # On Codex the plugin itself is not removed: that keeps the owner's trust in its hooks.
@@ -298,12 +329,16 @@ move() {
                 step "$1" plugin marketplace remove staged-planning || return 1
             fi
             step "$1" plugin marketplace add "$SLUG" || return 1
-            if [ "$1" = claude ]; then step claude plugin install "$ID"; else step codex plugin add "$ID"; fi ;;
+            if [ "$1" = codex ]; then step codex plugin add "$ID"; return; fi
+            step claude plugin install "$ID" || return 1
+            # An install keeps the version of a plugin that is there already. `settled` judges the
+            # result, so an update that fails on a plugin that is right is no failed move.
+            step claude plugin update "$ID" || true ;;
         grok)
             # Grok names a marketplace after its repo, so both can be registered at once: the
-            # new one is there before the old plugin goes.
-            other=staged-planning; [ "$GROK_MARKET" = staged-planning ] && other=remote-agents
-            if ! market grok "$GROK_MARKET"; then
+            # new one is there before the old plugin goes. <owner>/<repo> names one source even
+            # where Claude Code's marketplace has the same short name.
+            if ! grok_knows "$SLUG"; then
                 step grok plugin marketplace add "$SLUG" || return 1
             fi
             if [ -n "$2" ]; then step grok plugin uninstall planning || return 1; fi
@@ -312,8 +347,10 @@ move() {
                 step grok plugin uninstall planning || return 1
                 n=$((n+1))
             done
-            step grok plugin install "planning@$GROK_MARKET" --trust || return 1
-            if market grok "$other"; then step grok plugin marketplace remove "$other"; fi ;;
+            step grok plugin install "planning@$SLUG" --trust || return 1
+            for entry in $(grok_own "$OTHER"); do
+                step grok plugin marketplace remove "$entry" || return 1
+            done ;;
         opencode)
             want="github:$SLUG#$REF::path:${SUB}packages/opencode"
             case " $2 " in *" $want "*) ;; *) step opencode plugin add "$want" || return 1 ;; esac
@@ -332,7 +369,8 @@ move() {
     esac
 }
 
-# Is NOW the one address asked for, at the release asked for?
+# Is NOW the one address asked for, at the release asked for? For Claude Code, Codex and Grok the
+# release is WANT, and an empty WANT asks for the address alone.
 settled() {
     local version="${NOW%%|*}" address="${NOW#*|}"
     case "$version" in ""|None) return 1 ;; esac
@@ -340,14 +378,14 @@ settled() {
         opencode) [ "$address" = "github:$SLUG#$REF::path:${SUB}packages/opencode" ] || return 1 ;;
         pi) [ "$address" = "git:github.com/$SLUG@$REF" ] || return 1 ;;
         antigravity) ;;
-        *) [ "$address" = "$SLUG" ]; return ;;
+        *) [ "$address" = "$SLUG" ] && [ "$version" = "${WANT:-$version}" ]; return ;;
     esac
     case "$REF" in v[0-9]*.[0-9]*.[0-9]*) [ "v$version" = "$REF" ] ;; esac
 }
 
 # After a failed move: a host that lost the plugin gets its old address back.
 put_back() {
-    local host="$1" was="$2" side n
+    local host="$1" was="$2" side n WANT=""
     if read_state "$host" && [ "$NOW" = "$was" ]; then
         echo "  the host is as it was"
         [ "$half" = 1 ] || moving clear "$host"
@@ -375,7 +413,7 @@ put_back() {
 report() { printf '%-12s planning %-8s %s\n' "$1" "${NOW%%|*}" "${NOW#*|}"; }
 
 one_host() {
-    local host="$1" was half=0
+    local host="$1" was half=0 WANT=""
     if ! command -v "$(binary "$host")" >/dev/null 2>&1; then
         printf '%-12s not on this machine\n' "$host"; return 0
     fi
@@ -392,7 +430,9 @@ one_host() {
     if [ -z "$NOW" ] && [ -z "$ONLY" ] && [ "$half" = 0 ]; then return 0; fi
     # Antigravity stores no address, so its version cannot say which repo it came from.
     if [ "$half" = 0 ] && [ "$host" != antigravity ] && settled "$host"; then
-        echo "  already there"; return 0
+        case "$host" in claude|codex|grok) fetched "$host" || return 1 ;; esac
+        if settled "$host"; then echo "  already there"; return 0; fi
+        echo "  at the right address, which holds $WANT"
     fi
     SOURCE="<clone of $SLUG at $REF>"
     if [ "$APPLY" = 0 ]; then move "$host" "${NOW#*|}"; return; fi
@@ -403,7 +443,10 @@ one_host() {
     read_state "$host" || { echo "  moved, and could not be read again"; return 1; }
     [ -n "$NOW" ] || { echo "  the host no longer lists the plugin"; put_back "$host" "$was"; return 1; }
     printf '  now: '; report "$host"
-    settled "$host" || { echo "  that is not what was asked for"; return 1; }
+    settled "$host" || {
+        echo "  that is not what was asked for: $host is not on planning ${WANT:-$REF} from $SLUG"
+        return 1
+    }
     moving clear "$host"
 }
 

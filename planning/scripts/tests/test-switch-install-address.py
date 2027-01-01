@@ -5,7 +5,8 @@ Every host runs in its own scratch HOME, whose .gitconfig sends both GitHub addr
 scratch repos: the old one holds the last commit of the plugin's own repo, which is in this
 repo's history, and the new one holds HEAD. Each HOME starts on the old address, goes to the
 new one and back. No model turn runs, no login is copied, and the invoking user's own host
-configs are compared before and after.
+configs are compared before and after. What two hosts in one HOME do to each other is tested with
+stand-ins (fixtures/standin-host.py), so those cases run where no host is installed.
 """
 import concurrent.futures
 import importlib.util
@@ -95,9 +96,12 @@ def redirect(home, repos):
     (home / ".gitconfig").write_text(text, encoding="utf-8")
 
 
-def switch(home, *args, prefix=(), path=None):
+def switch(home, *args, prefix=(), path=None, alone=False):
+    """Run the script; `path` goes before the PATH, or with `alone` replaces the hosts on it."""
     env = pub.host_env(home)
-    if path:
+    if alone:
+        env["PATH"] = os.pathsep.join([str(path), "/usr/bin", "/bin"])
+    elif path:
         env["PATH"] = f"{path}{os.pathsep}{env['PATH']}"
     r = subprocess.run([*prefix, "bash", str(SWITCH), "--home", str(home), *args],
                        env=env, cwd=home, capture_output=True, text=True,
@@ -117,7 +121,7 @@ def interrupted(host, root, home):
     broken.mkdir()
     fails = {"claude": "marketplace add sureserverman/remote-agents",
              "codex": "marketplace add sureserverman/remote-agents",
-             "grok": "install planning@remote-agents"}[host]
+             "grok": "install planning@sureserverman/remote-agents"}[host]
     stub = broken / BINARY[host]
     stub.write_text(f'#!/bin/sh\ncase "$*" in *"{fails}"*) echo no network; exit 1 ;; esac\n'
                     f'exec "{shutil.which(BINARY[host])}" "$@"\n')
@@ -305,6 +309,80 @@ def left_alone(root, repos):
     return out
 
 
+def together(root, repos):
+    """[(name, ok, detail)]: Claude, Codex and Grok in one HOME, each a stand-in."""
+    out = []
+    bin_dir = root / "standins"
+    bin_dir.mkdir()
+    for host in ("claude", "codex", "grok"):
+        shutil.copy(SCRIPTS / "tests/fixtures/standin-host.py", bin_dir / host)
+        (bin_dir / host).chmod(0o755)
+    for tool in ("python3", "git"):
+        (bin_dir / tool).symlink_to(shutil.which(tool))
+    versions = {OLD: "6.2.0", NEW: (repos[1] / "planning/VERSION").read_text().strip()}
+
+    def home_of(name, *seeds, at=OLD):
+        home = root / name / "home"
+        home.mkdir(parents=True)
+        redirect(home, repos)
+        (home / "versions.json").write_text(json.dumps(versions))
+        for line in seeds:
+            pub.run([str(bin_dir / line.split()[0]), "plugin",
+                     *line.replace("<at>", at).split()[1:]], home)
+        return home
+
+    def has(home):
+        """{host: (version, address)} as the script's own bare report gives it."""
+        rows = [ln.split() for ln in switch(home, path=bin_dir, alone=True)[1].splitlines()]
+        return {r[0]: (r[2], r[3]) for r in rows if len(r) == 4 and r[1] == "planning"}
+
+    claude = ("claude marketplace add <at>", "claude install planning@staged-planning")
+    codex = ("codex marketplace add <at>", "codex add planning@staged-planning")
+    shared = ("grok install planning@staged-planning --trust",)  # through Claude's marketplace
+    own = ("grok marketplace add <at>", *shared)
+    for to, at, slug in (("new", OLD, NEW), ("old", NEW, OLD)):
+        want = (versions[slug], slug)
+        mine = own if to == "new" else (own[0], "grok install planning@remote-agents --trust")
+        for kind, seeds in (("one marketplace", (*claude, *shared)),
+                            ("a marketplace each", (*mine, *claude))):
+            for order in (("grok", "claude"), ("claude", "grok")):
+                name = f"{order[0]} first, {kind}, --to {to}"
+                home = home_of(name.replace(" ", "-"), *seeds, at=at)
+                ran = [switch(home, "--host", h, "--to", to, "--apply", path=bin_dir, alone=True)
+                       for h in order]
+                now = has(home)
+                out.append((f"{name}: both hosts are on the version that address holds",
+                            [r[0] for r in ran] == [0, 0]
+                            and now == {"claude": want, "grok": want}, (now, ran)))
+        home = home_of(f"all-{to}", *claude, *codex, *shared, at=at)
+        rc, text = switch(home, "--to", to, "--apply", path=bin_dir, alone=True)
+        now = has(home)
+        out.append((f"three hosts in one run, --to {to}",
+                    rc == 0 and now == dict.fromkeys(("claude", "codex", "grok"), want),
+                    (rc, now, text)))
+    # What the script left before: Claude at the new address, on the old version.
+    home = home_of("left-behind", *claude)
+    save = home / ".claude/plugins/known_marketplaces.json"
+    save.write_text(save.read_text().replace(OLD, NEW))
+    rc, text = switch(home, "--host", "claude", "--to", "new", path=bin_dir, alone=True)
+    out.append(("the right address with an old version is not called done",
+                rc == 0 and "already there" not in text and "  $ " in text, (rc, text)))
+    rc, text = switch(home, "--host", "claude", "--to", "new", "--apply", path=bin_dir, alone=True)
+    out.append(("and running it again brings the version",
+                rc == 0 and has(home)["claude"] == (versions[NEW], NEW), (rc, text)))
+    rc, text = switch(home, "--host", "claude", "--to", "new", "--apply", path=bin_dir, alone=True)
+    out.append(("and after that it is already there", rc == 0 and "already there" in text, text))
+    for host, seeds in (("claude", claude), ("codex", codex), ("grok", own)):
+        home = home_of(f"stuck-{host}", *seeds)
+        (home / f"stuck-{host}").touch()
+        if host == "claude":  # its marketplace is gone and its plugin is not, as Grok left it
+            (home / ".claude/plugins/known_marketplaces.json").write_text("{}")
+        rc, text = switch(home, "--host", host, "--to", "new", "--apply", path=bin_dir, alone=True)
+        out.append((f"{host}: a host that keeps its old version makes the script fail and is named",
+                    rc == 1 and f"{host} is not on planning {versions[NEW]}" in text, (rc, text)))
+    return out
+
+
 def main():
     here = [h for h in pub.HOSTS if shutil.which(BINARY[h])]
     for host in sorted(set(pub.HOSTS) - set(here)):
@@ -316,9 +394,9 @@ def main():
         if repos is None:
             print("NOT CHECKED: this checkout does not hold the old repo's last commit")
             return 0
-        with concurrent.futures.ThreadPoolExecutor(len(here) + 2) as pool:
+        with concurrent.futures.ThreadPoolExecutor(len(here) + 3) as pool:
             cases = [pool.submit(case, h, root, repos) for h in here]
-            cases.append(pool.submit(left_alone, root, repos))
+            cases += [pool.submit(left_alone, root, repos), pool.submit(together, root, repos)]
             refusals(root, repos)
             for done in cases:
                 for row in done.result():
