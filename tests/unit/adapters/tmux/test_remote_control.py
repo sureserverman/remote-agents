@@ -893,3 +893,25 @@ async def test_a_socket_whose_server_is_gone_is_cleared_and_nothing_fails(
     assert await pane.end_leftover() is False
     assert not pane._socket_path.exists()
     assert {call[3] for call in runner.calls} == {"list-panes", "kill-session"}
+
+
+def test_a_temporary_pane_on_macos_is_verified_from_the_process_table(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from mac_processes import mac_process
+
+    from remote_agents.adapters.agents.running_program import running_program
+    from remote_agents.adapters.tmux.control_pane import _runs_program
+
+    program = tmp_path / "agent-host"
+    program.write_text("#!/bin/sh\necho 'grok 2.0.25 (d45bc0d81417)'\n")
+    program.chmod(0o755)
+    proc = mac_process(monkeypatch, tmp_path, 61, program)
+
+    def program_of(pid: int) -> str | None:
+        return running_program(pid, proc=proc)
+
+    assert _runs_program(61, r"grok \d+", program_of)
+    assert not _runs_program(61, r"Python \d+", program_of)
+    program.unlink()
+    assert not _runs_program(61, r"grok \d+", program_of)

@@ -43,6 +43,10 @@ _PROCESS_END_SECONDS = 2.0
 _LOG = logging.getLogger(__name__)
 
 
+def _proc_program(pid: int) -> str | None:
+    return f"/proc/{pid}/exe"
+
+
 @dataclass(frozen=True, slots=True)
 class TemporaryPaneSettings:
     """Where and how the short-lived pane for a panel-driven switch starts."""
@@ -53,6 +57,9 @@ class TemporaryPaneSettings:
     environment: Mapping[str, str] = field(default_factory=dict)
     verify: Callable[[int], Awaitable[bool]] | None = None
     ready_seconds: float = 15.0
+    program_of: Callable[[int], str | None] = _proc_program
+    """A path that runs what a process runs, or None. The composition root binds the one that
+    knows macOS too."""
 
 
 class TemporaryControlPane:
@@ -184,7 +191,9 @@ class TemporaryControlPane:
         program = self._descriptor.program
         if program is None:
             return False
-        return await asyncio.to_thread(_runs_program, pid, program.version_line)
+        return await asyncio.to_thread(
+            _runs_program, pid, program.version_line, self._settings.program_of
+        )
 
     async def _capture(self) -> str | None:
         if self._pane_id is None:
@@ -343,11 +352,16 @@ def _end_after_hangup(pid: int, started: str | None) -> bool:
     return True
 
 
-def _runs_program(pid: int, version_line: str) -> bool:
+def _runs_program(
+    pid: int, version_line: str, program_of: Callable[[int], str | None] = _proc_program
+) -> bool:
     """Whether the process behind `pid` runs a program whose `--version` names it."""
+    program = program_of(pid)
+    if program is None:
+        return False
     try:
         completed = subprocess.run(
-            (f"/proc/{pid}/exe", "--version"),
+            (program, "--version"),
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             cwd="/",

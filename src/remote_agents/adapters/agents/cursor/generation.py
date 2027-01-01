@@ -1,8 +1,7 @@
 """Read whether a live `cursor-agent` pane's process is Grok Build (measured 2026-12-07).
 
 Grok Build keeps the alias name as argv[0], so its command line says nothing. Its executable is
-readable, and `--version` prints `grok <semver> (…)`. `/proc/<pid>/exe` runs the inode the pane
-runs, even after an update has deleted the file on disk.
+readable (`running_program`, on Linux and on macOS), and `--version` prints `grok <semver> (…)`.
 
 Anything else -- a gone process, an unreadable executable, a version line of another shape,
 a probe that does not answer in time -- is None: unverified, and the pane gets no keys
@@ -16,6 +15,7 @@ import re
 import subprocess
 from pathlib import Path
 
+from remote_agents.adapters.agents.running_program import PROC, running_program
 from remote_agents.domain.cli_generation import CliGeneration
 
 #: The program a `cursor-agent` pane is verified to run, as stored and as shown.
@@ -28,14 +28,15 @@ _PROBE_SECONDS = 5.0
 
 
 def read_process_generation(
-    pid: int, *, proc: Path = Path("/proc"), timeout: float = _PROBE_SECONDS
+    pid: int, *, proc: Path = PROC, timeout: float = _PROBE_SECONDS
 ) -> CliGeneration | None:
     """The program the process `pid` runs, or None when it cannot be verified."""
-    if pid <= 0:
+    program = running_program(pid, proc=proc)
+    if program is None:
         return None
     try:
         result = subprocess.run(  # noqa: S603 -- the pane's own executable, fixed argv
-            (str(proc / str(pid) / "exe"), "--version"),
+            (program, "--version"),
             stdout=subprocess.PIPE,
             # Only stdout is read; stderr is not kept, and `/` is no folder anyone works in.
             stderr=subprocess.DEVNULL,

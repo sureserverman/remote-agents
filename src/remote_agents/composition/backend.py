@@ -38,6 +38,7 @@ from remote_agents.adapters.agents.registry import (
     profiles_telling_steps,
     profiles_that_roll_over,
     profiles_that_roll_over_with_a_note,
+    program_of_process,
     program_table,
     provider_descriptors,
     read_cli_generation,
@@ -1313,6 +1314,7 @@ def _bind_control_panes(descriptors, runtime, paths: ProductionPaths) -> None:
                 working_directory=folder / str(descriptor.profile_id),
                 argv=(str(executable),),
                 environment=temp_environment,
+                program_of=program_of_process,
             ),
         )
         bind(

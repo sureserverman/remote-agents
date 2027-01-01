@@ -714,6 +714,7 @@ def test_composition_binds_grok_control_to_the_production_pane_and_lock(tmp_path
 
     from remote_agents.adapters.agents.cursor import descriptor as cursor_descriptor
     from remote_agents.adapters.agents.cursor.remote_control import GrokRemoteControl
+    from remote_agents.adapters.agents.running_program import running_program
     from remote_agents.adapters.tmux.control_pane import PanelControlPane
     from remote_agents.composition.backend import _bind_control_panes
     from remote_agents.production import ProductionPaths
@@ -744,6 +745,7 @@ def test_composition_binds_grok_control_to_the_production_pane_and_lock(tmp_path
     assert temporary.working_directory == paths.state_directory / "remote-control" / str(_PROFILE)
     assert temporary.argv == ("/tools/cursor-agent",)
     assert temporary.environment["TERM"] == "xterm-256color"
+    assert temporary.program_of is running_program, "a pane on macOS would never be verified"
     assert temporary.environment["GROK_CLAUDE_HOOKS_ENABLED"] == "0"
     assert spec.control._lock == paths.state_directory / "remote-control" / f"{_PROFILE}.lock"
     kept = paths.state_directory / "remote-control" / f"{_PROFILE}.reading"

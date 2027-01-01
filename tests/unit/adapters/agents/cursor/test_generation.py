@@ -12,6 +12,7 @@ import stat
 from pathlib import Path
 
 import pytest
+from mac_processes import mac_process
 
 from remote_agents.adapters.agents.cursor.generation import GROK as GROK_PROGRAM
 from remote_agents.adapters.agents.cursor.generation import read_process_generation
@@ -105,3 +106,40 @@ def test_the_probe_runs_with_an_empty_environment(tmp_path) -> None:
     finally:
         del os.environ["RA_TEST_SECRET_SHOULD_NOT_PASS"]
     assert "RA_TEST_SECRET_SHOULD_NOT_PASS" not in leak.read_text()
+
+
+def test_a_grok_pane_on_macos_reads_as_grok_from_the_process_table(tmp_path, monkeypatch) -> None:
+    """BL-208: macOS has no `/proc`, so no pane was ever verified and no press could work."""
+    grok = _program(tmp_path, "agent-host", f'echo "{_GROK_VERSION}"')
+    proc = mac_process(monkeypatch, tmp_path, 51, grok)
+
+    assert read_process_generation(51, proc=proc) == GROK_PROGRAM
+    assert "-p 51 " in (tmp_path / "lsof.asked").read_text()
+
+
+@pytest.mark.parametrize("case", ("another", "replaced", "deleted", "gone", "no-lsof"))
+def test_a_macos_process_that_cannot_be_verified_is_not_grok(tmp_path, monkeypatch, case) -> None:
+    grok = _program(tmp_path, "agent-host", f'echo "{_GROK_VERSION}"')
+    other = _program(tmp_path, "other", 'echo "2026.10.22-27dcf5f"')
+    running = {"another": other, "gone": None}.get(case, grok)
+    proc = mac_process(monkeypatch, tmp_path, 52, running)
+    if case == "replaced":
+        # The name now leads to another file, which is not what the pane runs.
+        newer = _program(tmp_path, "newer", f'echo "{_GROK_VERSION}"')
+        newer.replace(grok)
+    if case == "deleted":
+        grok.unlink()
+    if case == "no-lsof":
+        (tmp_path / "lsof").unlink()
+
+    assert read_process_generation(52, proc=proc) is None
+
+
+def test_linux_still_reads_proc_and_asks_no_process_table(tmp_path, monkeypatch) -> None:
+    grok = _program(tmp_path, "agent-host", f'echo "{_GROK_VERSION}"')
+    mac_process(monkeypatch, tmp_path, 53, grok)
+    _process(tmp_path / "proc", 54, ("cursor-agent",), exe=grok)
+
+    assert read_process_generation(54, proc=tmp_path / "proc") == GROK_PROGRAM
+    assert read_process_generation(53, proc=tmp_path / "proc") is None
+    assert not (tmp_path / "lsof.asked").exists()

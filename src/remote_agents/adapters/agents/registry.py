@@ -150,6 +150,7 @@ from remote_agents.adapters.agents.opencode.plugin import (
 from remote_agents.adapters.agents.opencode.usage import OpenCodeUsageReader
 from remote_agents.adapters.agents.pi.hooks import PROVIDER as _PI
 from remote_agents.adapters.agents.pi.usage import PiUsageReader
+from remote_agents.adapters.agents.running_program import running_program
 from remote_agents.adapters.agents.session_telemetry import FileTelemetryRecords
 from remote_agents.domain.cli_generation import ProgramTable
 from remote_agents.domain.models import ProfileId, ProjectId, SessionId
@@ -1479,6 +1480,10 @@ def remote_control_defaults(
 #: Whether a live `cursor-agent` pane runs Grok Build, read off its process. Re-exported for the
 #: composition root for the same reason (ARCH-04).
 read_cli_generation = read_process_generation
+
+#: The file behind a process, on Linux and on macOS, for the temporary pane of a panel-driven host
+#: switch. Re-exported for the composition root for the same reason (ARCH-04).
+program_of_process = running_program
 
 
 def claude_status_line_hop_installed(settings_path: Path) -> bool:

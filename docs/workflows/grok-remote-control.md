@@ -11,6 +11,8 @@ still required before these become canonical. What was measured is in
 - **Preconditions:** Grok Build is installed and signed in as the owner. No idle Grok session is
   required: when none is open, the press starts one short-lived Grok pane for the panel and closes
   it afterwards. A Grok pane already busy, holding draft text, or showing a dialog is not used.
+  It works on Linux and on macOS. On macOS a press was tried with a stand-in for Grok, not yet with
+  a real Grok Build (`docs/acceptance-grok-remote-control-macos.md`, BL-208).
 - **Steps:**
   1. The row shows the last reading for this machine: on, off, or unknown, with how long ago it was
      read (`read 12s ago`). There is one reading for this computer, shared by the bot and the console
@@ -52,7 +54,8 @@ still required before these become canonical. What was measured is in
   not written by this service.
 - **Refusals:**
   - The pane is not idle with an empty composer, or its program is not verified as Grok Build: no
-    key is sent (DEC-177). A trust or sign-in screen is reported and answered by nothing.
+    key is sent (DEC-177). The file the pane runs is asked for its version: from `/proc` on Linux,
+    from the process table on macOS. A trust or sign-in screen is reported and answered by nothing.
   - The panel's title, switch row, footer or confirmation differs from the one that was read, or
     the expected action is not offered: no action key is pressed; a panel this press opened is
     closed. A panel whose shape changed says so and nothing is pressed; the screen-check recipe is
@@ -77,16 +80,18 @@ still required before these become canonical. What was measured is in
     typed into any pane; only the measured `/remote` command and the panel's measured keys are
     sent to an idle, empty, verified Grok pane.
   - A panel or temporary pane opened for a press is closed on every exit path, including an error and
-    a cancel. A crash of the service can leave the temporary pane (BL-209), and a tmux that fails for
-    several seconds on end can leave the panel open.
+    a cancel. A service that is killed during a press leaves the temporary pane, and its next start
+    ends it, after any press that the console is making. A tmux that fails for several seconds on
+    end can leave the panel open.
   - No pairing code or provider screen text is stored, logged or echoed; provider text is replaced
     by this project's words.
 - **See also:** DEC-070, DEC-071, DEC-075, DEC-084, DEC-099, DEC-103, DEC-122, DEC-145, DEC-155,
   DEC-163, DEC-164, DEC-166, DEC-167, DEC-169, DEC-177, DEC-178, DEC-180, DEC-192, DEC-198,
   DEC-199, DEC-206, DEC-209; `docs/acceptance-grok-remote-control.md` and the earlier panel survey
   `docs/acceptance-2026-12-21-grok-remote.md`.
-- **Last verified:** 2026-12-29 on branch `review-fixes`, by
+- **Last verified:** 2027-01-01 on branch `agent-state`, by
   `tests/integration/test_grok_shared_reading.py`,
+  `tests/integration/tmux/test_grok_control_pane.py`,
   `tests/frontend_contract/test_grok_remote_control_row.py`,
   `tests/unit/adapters/agents/cursor/test_remote_control.py` and
   `tests/unit/adapters/tmux/test_grok_controls.py` with recorded fixtures.
