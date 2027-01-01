@@ -1848,8 +1848,9 @@ class RolloverPass:
     async def _limit_held(self, rollover: Rollover, session_id: SessionId | None) -> bool:
         """Hold while the profile's usage limit is spent -- or, given a session, while its own
         is (R7: on 2026-11-22 a successor answered its adopt command with a limit stop and the
-        rollover timed out behind it). Noted once per reset instant and state, and again after
-        the message was typed again: that is a new hold. Never acted on.
+        rollover timed out behind it). Noted once per reset instant and state, again when a
+        sooner one was noted after it, and again after the message was typed again: that is a
+        new hold. Never acted on.
 
         A stop that names no reset holds until it is no longer the session's undecided news, and
         for `UNDATED_PATIENCE` at most. Nothing decides such a stop at a lift, so after a hold of
@@ -1900,7 +1901,13 @@ class RolloverPass:
             if isinstance(until, UndatedStop)
             else f"{LIMIT_HOLD}{until.isoformat()}"
         )
-        if detail not in _standing_holds(events):
+        # A reset already named is noted again only where the newest hold is over or ends sooner:
+        # the newest is the one the row names and the wait counts from, and two resets read in
+        # turn must not fill the history.
+        outlasted = (
+            hold is None or not ahead or (isinstance(until, datetime) and until > hold.ends_by)
+        )
+        if outlasted or detail not in _standing_holds(events):
             await self._store.note(
                 rollover.id, detail, at=self._now(), expected_state=rollover.state
             )

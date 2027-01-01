@@ -33,7 +33,11 @@ from remote_agents.application.rollover import (
     RolloverReport,
 )
 from remote_agents.application.rollover_book import RolloverBook
-from remote_agents.application.session_views import rollover_marks, rollover_note
+from remote_agents.application.session_views import (
+    expiry_label,
+    rollover_marks,
+    rollover_note,
+)
 from remote_agents.composition.service import resumed_by_its_rollover
 from remote_agents.domain.models import (
     ProfileId,
@@ -672,6 +676,56 @@ async def test_a_reset_already_noted_before_the_launch_still_holds_the_adoption(
 
     await rig.run_at(reset + LIFT_GRACE)
     assert len(rig.typed()) == 2
+
+
+async def _a_week_s_reset_then_a_shorter_one(rig: Rig) -> tuple[datetime, datetime]:
+    """Two windows are spent, and the readings name one and then the other."""
+    await rig.adopting()
+    week, shorter = rig.clock + timedelta(days=4), rig.clock + timedelta(hours=3)
+    for until in (week, shorter):
+        rig.limits[rig.successor] = until
+        await rig.run_at(rig.clock + MINUTE)
+    assert "limit reset" in await rig.row_note()
+    return week, shorter
+
+
+def _hold(until: datetime) -> str:
+    return f"{LIMIT_HOLD}{until.isoformat()}"
+
+
+@pytest.mark.parametrize("over", [False, True], ids=["while it holds", "after it"])
+async def test_a_week_s_hold_is_noted_again_after_a_shorter_one(rig: Rig, over: bool) -> None:
+    """Its reset was noted already, so it was not noted again: the shorter hold stayed the
+    newest, the row stopped naming a limit and the wait counted from the shorter reset (BL-238)."""
+    week, shorter = await _a_week_s_reset_then_a_shorter_one(rig)
+
+    rig.limits[rig.successor] = week
+    await rig.run_at(shorter + MINUTE if over else rig.clock + MINUTE)
+    await rig.run(passes=3)
+    hold = limit_hold(await rig.store.events(rig.row().id))
+    assert hold is not None and hold.until == week, "the newest hold is the one that stands"
+    assert expiry_label(week, True) in await rig.row_note()
+    assert (await rig.details()).count(_hold(week)) == 2, "and is not noted at every pass"
+
+    rig.limits.clear()  # the reading goes missing: what was noted decides
+    row = await rig.run_at(week - MINUTE)
+    assert row.state is S.ADOPTING and len(rig.typed()) == 1, (row.state, row.failure_code)
+    await rig.run_at(week + LIFT_GRACE)
+    assert len(rig.typed()) == 2
+    row = await rig.run_at(week + LIFT_GRACE + ADOPTION_PATIENCE)
+    assert row.failure_code == "adoption-timeout", "the wait counts from the week's hold"
+
+
+async def test_two_resets_read_in_turn_are_not_noted_at_every_pass(rig: Rig) -> None:
+    week, shorter = await _a_week_s_reset_then_a_shorter_one(rig)
+
+    for until in (week, shorter) * 4:
+        rig.limits[rig.successor] = until
+        await rig.run_at(rig.clock + MINUTE)
+
+    details = await rig.details()
+    assert (details.count(_hold(week)), details.count(_hold(shorter))) == (2, 1)
+    assert expiry_label(week, True) in await rig.row_note()
 
 
 # --- a stop that names no reset --------------------------------------------------------------
