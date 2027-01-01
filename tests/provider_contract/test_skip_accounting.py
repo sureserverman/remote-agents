@@ -149,7 +149,7 @@ def test_the_skip_count_is_fully_accounted_for() -> None:
     # 87 -> 92 on 2027-01-01: `last_answer` joined the capability set (agent-state Sub-plan 3 Task
     # 4.1), declared by Codex. No kit test drives it -- each reader's own tests do.
     # 92 -> 91 the same day: OpenCode declared its reader (Task 4.2).
-    # 91 -> 96 the same day: `telemetry_launch` joined the capability set (agent-state Sub-plan 4
+    # 91 -> 96 the same day: `telemetry` joined the capability set (agent-state Sub-plan 4
     # Task 2.1), declared by Claude alone and driven by its own unit tests.
     assert expected_skips() == 96, (
         "the kit's skip budget changed; re-derive the gate's grep expectation from this "

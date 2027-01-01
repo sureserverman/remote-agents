@@ -47,6 +47,7 @@ from remote_agents.adapters.agents.registry import (
     turn_interrupts,
     usage_readers,
 )
+from remote_agents.adapters.agents.session_telemetry import FileTelemetryRecords
 from remote_agents.adapters.agents.thread_binding import (
     FileThreadBindings,
     UntrustedBinding,
@@ -513,14 +514,17 @@ def current_work_reader(
 
 
 def _usage_record_sweep(
-    store: SQLiteSessionStore, readers: ProfileUsageReaders, steps: FileCurrentSteps
+    store: SQLiteSessionStore,
+    readers: ProfileUsageReaders,
+    *files: FileCurrentSteps | FileTelemetryRecords,
 ) -> Callable[[], Awaitable[None]]:
     """Keep the per-session usage records of every session that has not ENDED; drop the rest.
 
     Only ENDED, as `forget_marks` forgets conversation marks: an UNTRUSTED, STARTING or FAILED
     session is still listed and may still be read. A record whose session the store does not
     know is dropped too -- nothing will ever read it. The removal is a directory sweep, so it
-    runs off the event loop. What an ended session was doing is dropped by the same rule.
+    runs off the event loop. What an ended session was doing, and what its export said, is dropped
+    by the same rule.
     """
 
     async def sweep() -> None:
@@ -530,7 +534,8 @@ def _usage_record_sweep(
             if record.state is not SessionState.ENDED
         )
         await asyncio.to_thread(readers.forget_except, kept)
-        await asyncio.to_thread(steps.forget_except, kept)
+        for file in files:
+            await asyncio.to_thread(file.forget_except, kept)
 
     return sweep
 
@@ -1177,7 +1182,10 @@ def compose_backend(
         ),
         close_usage_readers=provider_usage.aclose,
         forget_usage_records=_usage_record_sweep(
-            backend_store, provider_usage, FileCurrentSteps(paths.activity_directory)
+            backend_store,
+            provider_usage,
+            FileCurrentSteps(paths.activity_directory),
+            FileTelemetryRecords(paths.activity_directory),
         ),
         # The feed's own store, on the same connection: one query answers a whole listing.
         last_words=SQLiteActivityStore(connection).last_words,

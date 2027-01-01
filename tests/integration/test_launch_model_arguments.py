@@ -499,7 +499,7 @@ async def test_a_launch_is_as_it_was_where_the_service_does_not_listen(rig, miss
 
 @pytest.mark.parametrize(
     "profile_id",
-    [item.profile_id for item in DESCRIPTORS if item.telemetry_launch is None],
+    [item.profile_id for item in DESCRIPTORS if item.telemetry is None],
     ids=str,
 )
 async def test_an_agent_that_exports_nothing_is_told_nothing(rig, profile_id) -> None:

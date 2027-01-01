@@ -90,7 +90,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "last_answer": (UNSUPPORTED, "the bot shows its pane's screen"),
         "thread_watch": (UNSUPPORTED, "no server outside the pane; its hooks tell"),
         "standing_card": (UNSUPPORTED, "reports no other ask while one question waits"),
-        "telemetry_launch": (SUPPORTED, "its own OTLP export, measured 2027-01-01"),
+        "telemetry": (SUPPORTED, "its own OTLP export, measured 2027-01-01"),
     },
     "codex": {
         "runtime": (UNSUPPORTED, "the daemon predates this declaration; its toggle stays its own"),
@@ -138,7 +138,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
             "a second client hears turns and requests, measured 2026-12-30",
         ),
         "standing_card": (UNSUPPORTED, "reports no other ask while one question waits"),
-        "telemetry_launch": (UNSUPPORTED, "exports no events to this service"),
+        "telemetry": (UNSUPPORTED, "exports no events to this service"),
     },
     "opencode": {
         "runtime": (
@@ -201,7 +201,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "last_answer": (SUPPORTED, "its server's messages, measured 2027-01-01"),
         "thread_watch": (UNSUPPORTED, "its plugin tells turns and asks as events"),
         "standing_card": (UNSUPPORTED, "reports no other ask while one question waits"),
-        "telemetry_launch": (UNSUPPORTED, "exports no events to this service"),
+        "telemetry": (UNSUPPORTED, "exports no events to this service"),
     },
     "cursor-agent": {
         "runtime": (UNSUPPORTED, "no server outside the pane; nothing to declare"),
@@ -264,7 +264,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "last_answer": (UNSUPPORTED, "the bot shows its pane's screen"),
         "thread_watch": (UNSUPPORTED, "no server outside the pane; its hooks tell"),
         "standing_card": (SUPPORTED, "a helper's card, by its words, measured 2026-12-31"),
-        "telemetry_launch": (UNSUPPORTED, "exports no events to this service"),
+        "telemetry": (UNSUPPORTED, "exports no events to this service"),
     },
     "pi": {
         "runtime": (UNSUPPORTED, "no server outside the pane; nothing to declare"),
@@ -309,7 +309,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "last_answer": (UNSUPPORTED, "the bot shows its pane's screen"),
         "thread_watch": (UNSUPPORTED, "no server outside the pane; its extension tells"),
         "standing_card": (UNSUPPORTED, "reports no other ask while one question waits"),
-        "telemetry_launch": (UNSUPPORTED, "exports no events to this service"),
+        "telemetry": (UNSUPPORTED, "exports no events to this service"),
     },
     "agy": {
         "runtime": (UNSUPPORTED, "its launch keeps it off its own shared server (DEC-126)"),
@@ -354,6 +354,6 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         "last_answer": (UNSUPPORTED, "the bot shows its pane's screen"),
         "thread_watch": (UNSUPPORTED, "its sessions run apart from its shared server (DEC-196)"),
         "standing_card": (UNSUPPORTED, "reports no other ask while one question waits"),
-        "telemetry_launch": (UNSUPPORTED, "exports no events to this service"),
+        "telemetry": (UNSUPPORTED, "exports no events to this service"),
     },
 }

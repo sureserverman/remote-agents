@@ -184,6 +184,7 @@ from remote_agents.ports.remote_control_default import RemoteControlDefaultPort
 from remote_agents.ports.server_permissions import ServerPermissions
 from remote_agents.ports.session_compact import SessionCompact
 from remote_agents.ports.session_telemetry import (
+    ReadTelemetryEvent,
     SessionTelemetryLaunch,
     TelemetryLaunch,
     TelemetryLaunchContext,
@@ -794,9 +795,21 @@ def telemetry_launches(
 
     built = provider_descriptors() if descriptors is None else descriptors
     return {
-        descriptor.profile_id: told(descriptor.telemetry_launch)
+        descriptor.profile_id: told(descriptor.telemetry.launch)
         for descriptor in built
-        if descriptor.telemetry_launch is not None
+        if descriptor.telemetry is not None
+    }
+
+
+def telemetry_readers(
+    descriptors: tuple[ProviderDescriptor, ...] | None = None,
+) -> dict[ProfileId, ReadTelemetryEvent]:
+    """How the events of each agent that exports them are read."""
+    built = provider_descriptors() if descriptors is None else descriptors
+    return {
+        descriptor.profile_id: descriptor.telemetry.event
+        for descriptor in built
+        if descriptor.telemetry is not None
     }
 
 

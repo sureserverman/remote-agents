@@ -11,6 +11,7 @@ from remote_agents.adapters.agents.claude.limits_source import LIMITS_SOURCE, Cl
 from remote_agents.adapters.agents.claude.mode_steps import ClaudeLivePermissions
 from remote_agents.adapters.agents.claude.remote_control_default import REMOTE_CONTROL_DEFAULT
 from remote_agents.adapters.agents.claude.sessions import ClaudeSessionCatalogue
+from remote_agents.adapters.agents.claude.telemetry_events import telemetry_event
 from remote_agents.adapters.agents.claude.telemetry_launch import telemetry_launch
 from remote_agents.adapters.agents.claude.usage import ClaudeUsageReader
 from remote_agents.adapters.agents.claude.usage_api import ClaudeUsageApiReader
@@ -29,6 +30,7 @@ from remote_agents.ports.provider_descriptor import (
     TrustDialog,
 )
 from remote_agents.ports.screen_check import ScreenCheck
+from remote_agents.ports.session_telemetry import AgentTelemetry
 from remote_agents.ports.turn_interrupt import InterruptKey
 from remote_agents.ports.worktree_store import ProjectWorktreeFolders
 
@@ -143,7 +145,7 @@ def descriptor(
         hooks="claude",
         activity=HOOK_LICENCE,
         step_source="a hook of its own",
-        telemetry_launch=telemetry_launch,
+        telemetry=AgentTelemetry(telemetry_launch, telemetry_event),
         # **Measured on Claude Code 2.1.358 (2026-12-26)**, in a throwaway home: 2.1.358
         # reworded the dialog and dropped the "Accessing workspace:" and "Quick safety check"
         # lines (`docs/acceptance-2026-09-09-trust-dialogs.md` §10; capture in

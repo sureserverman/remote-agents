@@ -20,8 +20,9 @@ import hmac
 import os
 import stat
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Protocol
 
@@ -64,6 +65,66 @@ TelemetryLaunchFactory = Callable[[TelemetryLaunchContext], TelemetryLaunch | No
 
 SessionTelemetryLaunch = Callable[[SessionId, Path], TelemetryLaunch | None]
 """The same for one session in its folder, or None while the service does not listen."""
+
+
+@dataclass(frozen=True, slots=True)
+class AgentEvent:
+    """One thing an agent said it did. Nothing that was typed, run or answered is in it."""
+
+    name: str
+    at: datetime
+    conversation: str = field(default="", repr=False)
+    """The agent's own id of the conversation."""
+    tool: str = ""
+    begins: str = field(default="", repr=False)
+    """The agent's id of the call that begins with this event, or empty."""
+    ends: str = field(default="", repr=False)
+    tokens_in: int = 0
+    """Counted as `SessionSpend` counts them, for this event alone."""
+    tokens_out: int = 0
+    cost_usd: float = 0.0
+
+
+ReadTelemetryEvent = Callable[[str, datetime, Mapping[str, object]], AgentEvent | None]
+"""One exported event, by its name, its time and its attributes, or None where it is no work."""
+
+
+@dataclass(frozen=True, slots=True)
+class AgentTelemetry:
+    """How one agent is told to export, and how what it sends is read."""
+
+    launch: TelemetryLaunchFactory
+    event: ReadTelemetryEvent
+
+
+@dataclass(frozen=True, slots=True)
+class SessionTelemetry:
+    """What a session's export said last, and what it added up to in this conversation."""
+
+    event: str
+    at: datetime
+    tool: str
+    """The last tool it named, or empty."""
+    tokens_in: int
+    tokens_out: int
+    cost_usd: float
+    conversation: str = field(repr=False)
+    """A digest: the id itself is not kept."""
+
+    def is_of(self, conversation: str | None) -> bool:
+        return conversation is not None and self.conversation == conversation_digest(conversation)
+
+
+class TelemetryRecords(Protocol):
+    """One private record for each session; never raises."""
+
+    def add(self, session_id: str, events: Sequence[AgentEvent]) -> None: ...
+
+    def read(self, session_id: str) -> SessionTelemetry | None: ...
+
+
+def conversation_digest(conversation: str) -> str:
+    return hashlib.sha256(conversation.encode("utf-8", "replace")).hexdigest()[:32]
 
 
 class TelemetryPaths(Protocol):

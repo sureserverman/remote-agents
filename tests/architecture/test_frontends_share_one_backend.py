@@ -855,6 +855,7 @@ def test_the_sweep_reads_every_adapter_module() -> None:
         "sqlite",
         "supervisor",
         "telegram",
+        "telemetry",
         "tmux",
         "tui",
         "workflow",

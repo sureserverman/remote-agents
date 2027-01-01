@@ -2865,3 +2865,149 @@ async def test_a_composed_launch_knows_which_default_model_it_owes(
         "opencode": ModelDefault("proof/second"),
         "codex": None,
     }
+
+
+def _free_port() -> int:
+    import socket
+
+    with socket.socket() as asked:
+        asked.bind(("127.0.0.1", 0))
+        return asked.getsockname()[1]
+
+
+async def _while_serving(composition, seen) -> object:
+    """What `seen()` says once `serve` runs its channels; `serve` has stopped on return."""
+    from types import SimpleNamespace
+
+    from remote_agents.composition import service
+
+    said: list = []
+
+    async def nothing(*_: object, **__: object) -> tuple[()]:
+        return ()
+
+    async def run() -> None:
+        said.append(await asyncio.to_thread(seen))
+
+    channels = SimpleNamespace(
+        channels=("one",), run=run, watches=tuple, refresh_catalogue=nothing, store_changed=nothing
+    )
+    served_alone = service.ServiceComposition(
+        channels,
+        SimpleNamespace(managed_observations=nothing, sweep_servers=nothing),
+        SimpleNamespace(reconcile=nothing),
+        telemetry=composition.telemetry,
+    )
+    async with asyncio.timeout(10):
+        await service._serve_with_reconciliation(served_alone, 60.0)
+    return said[0]
+
+
+async def test_the_receiver_runs_for_as_long_as_the_service(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dataclasses import replace
+
+    from owner_channels import RecordingChannel
+
+    from remote_agents.composition import service
+    from remote_agents.ports.session_telemetry import port_held
+
+    config, connection, paths, ui, _secrets = _compose_inputs(tmp_path, monkeypatch)
+    port = _free_port()
+    try:
+        composition = service.compose_service(
+            replace(config, telemetry_port=port),
+            connection,
+            paths,
+            ui_connection=ui,
+            channels=(lambda _: RecordingChannel(),),
+        )
+        during = await _while_serving(composition, lambda: port_held(paths.telemetry_port_path))
+    finally:
+        connection.close()
+
+    assert during == port
+    assert port_held(paths.telemetry_port_path) is None
+    with pytest.raises(OSError):
+        await asyncio.open_connection("127.0.0.1", port)
+
+
+async def test_with_no_port_set_nothing_listens(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from owner_channels import RecordingChannel
+
+    from remote_agents.composition import service
+
+    config, connection, paths, ui, _secrets = _compose_inputs(tmp_path, monkeypatch)
+    try:
+        composition = service.compose_service(
+            config, connection, paths, ui_connection=ui, channels=(lambda _: RecordingChannel(),)
+        )
+        assert composition.telemetry is None
+        await _while_serving(composition, lambda: None)
+    finally:
+        connection.close()
+    assert not paths.telemetry_key_path.exists() and not paths.telemetry_port_path.exists()
+
+
+async def test_a_port_another_program_has_costs_the_export_and_not_the_service(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    import socket
+    from dataclasses import replace
+
+    from owner_channels import RecordingChannel
+
+    from remote_agents.adapters.agents.registry import provider_descriptors, telemetry_launches
+    from remote_agents.composition import service
+    from remote_agents.domain.models import SessionId
+
+    config, connection, paths, ui, _secrets = _compose_inputs(tmp_path, monkeypatch)
+    launch = telemetry_launches(paths, provider_descriptors())[ProfileId("claude")]
+
+    def launched() -> tuple[str, object]:
+        return "served", launch(SessionId.new(), tmp_path)
+
+    with socket.socket() as other:
+        other.bind(("127.0.0.1", 0))
+        other.listen()
+        port = other.getsockname()[1]
+        try:
+            composition = service.compose_service(
+                replace(config, telemetry_port=port),
+                connection,
+                paths,
+                ui_connection=ui,
+                channels=(lambda _: RecordingChannel(),),
+            )
+            caplog.clear()
+            assert await _while_serving(composition, launched) == ("served", None)
+        finally:
+            connection.close()
+    assert sum(str(port) in record.getMessage() for record in caplog.records) == 1
+
+
+async def test_what_an_export_said_goes_with_the_session(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    from remote_agents.adapters.agents.session_telemetry import FileTelemetryRecords
+    from remote_agents.composition.backend import _usage_record_sweep
+    from remote_agents.domain.models import SessionState
+    from remote_agents.ports.session_telemetry import AgentEvent
+
+    async def sessions() -> list:
+        return [
+            SimpleNamespace(session_id="running-one", state=SessionState.RUNNING),
+            SimpleNamespace(session_id="ended-one", state=SessionState.ENDED),
+        ]
+
+    records = FileTelemetryRecords(tmp_path)
+    for session in ("running-one", "ended-one"):
+        records.add(session, [AgentEvent("user_prompt", datetime.now(UTC))])
+    readers = SimpleNamespace(forget_except=lambda kept: None)
+
+    await _usage_record_sweep(SimpleNamespace(list=sessions), readers, records)()  # type: ignore[arg-type]
+
+    assert [path.name for path in (tmp_path / "telemetry").iterdir()] == ["running-one"]

@@ -152,7 +152,7 @@ import typing
 #: real `None`: an agent that cannot be asked, whose pane the bot shows instead.
 #: It moved 41 -> 42 on 2027-01-01 by the plan
 #: `2026-12-31-agent-state-sub-04-claude-measured-and-telemetry-plan.md` (Task 2.1), which grew the
-#: capability half: `telemetry_launch` is what a launch gains so that the agent exports its own
+#: capability half: `telemetry` is what a launch gains so that the agent exports its own
 #: events to the service. A real `None`: an agent that exports none here.
 _IDENTITY_FIELDS = ("profile_id", "glyph", "name")
 _CAPABILITY_FIELDS = (
@@ -189,7 +189,7 @@ _CAPABILITY_FIELDS = (
     "last_answer",
     "thread_watch",
     "standing_card",
-    "telemetry_launch",
+    "telemetry",
 )
 _RESERVATION_FIELDS = ("reserved_keys",)
 _FLAG_FIELDS = ("note_rollover", "marks_unreported")

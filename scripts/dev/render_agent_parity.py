@@ -252,7 +252,7 @@ ROWS = (
         _notices,
     ),
     Row("Shows what it is doing now", ("step_source",), _step),
-    Row("Says when it was last active", ("telemetry_launch",), _has("telemetry_launch")),
+    Row("Says when it was last active", ("telemetry",), _has("telemetry")),
     Row("Answer its permission question from the bot", ("runtime", "ask_answers"), _answers),
     Row(
         "Answer a question of its own, with its options",

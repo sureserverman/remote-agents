@@ -48,9 +48,11 @@ from remote_agents.adapters.agents.registry import (
     program_table,
     provider_descriptors,
     standing_cards,
+    telemetry_readers,
     thread_watches,
 )
 from remote_agents.adapters.agents.reported_roots import FileReportedRoots
+from remote_agents.adapters.agents.session_telemetry import FileTelemetryRecords
 from remote_agents.adapters.agents.thread_binding import (
     FileThreadBindings,
 )
@@ -71,6 +73,7 @@ from remote_agents.adapters.sqlite.rollover_store import SQLiteRolloverStore
 from remote_agents.adapters.sqlite.schedule_store import SQLiteScheduleStore
 from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
 from remote_agents.adapters.sqlite.worktree_store import SQLiteWorktreeStore
+from remote_agents.adapters.telemetry.receiver import TelemetryReceiver
 from remote_agents.adapters.tmux.profiles import bind_thread_line
 from remote_agents.adapters.tmux.runtime import TmuxTerminal
 from remote_agents.adapters.tmux.screen_check import (
@@ -210,6 +213,7 @@ from remote_agents.ports.provider_descriptor import ProviderDescriptor
 from remote_agents.ports.reported_roots import ReportedRoots
 from remote_agents.ports.rollover_store import limit_hold
 from remote_agents.ports.session_store import SessionStore
+from remote_agents.ports.session_telemetry import ReadTelemetryEvent
 from remote_agents.ports.state_events import StoreChanged
 from remote_agents.ports.terminal import PromptDelivery
 from remote_agents.ports.thread_binding import PendingBinding
@@ -497,6 +501,9 @@ class ServiceComposition:
     it: the store watcher it subscribes to, and the helpers it closes and sweeps. None in
     compositions that wire none, which today means tests."""
 
+    telemetry: TelemetryReceiver | None = None
+    """What hears the events an agent exports about itself, or None without `[telemetry] port`."""
+
 
 @dataclass(frozen=True)
 class RestartResume:
@@ -720,6 +727,9 @@ async def _serve_with_reconciliation(
     # and the bot must answer meanwhile -- and only once polling runs can a stop signal drain
     # the pass. The worktree cleanup alone waits for it (DEC-124): a resumed session must be
     # bound to its worktree before anything may judge that folder unreferenced.
+    if composition.telemetry is not None:
+        # Before the restart's launches: a launch exports only to a service that listens.
+        await composition.telemetry.start()
     resuming = asyncio.create_task(_resume_after_restart(composition, restart))
     periodic = [resuming, asyncio.create_task(_reconcile_periodically(composition, interval))]
     if composition.restart_resume is not None and composition.channels.channels:
@@ -849,6 +859,8 @@ async def _serve_with_reconciliation(
                 await asyncio.wait({resuming}, timeout=_RESTART_STOP_GRACE_SECONDS)
             resuming.cancel()
             await asyncio.gather(resuming, return_exceptions=True)
+            if composition.telemetry is not None:
+                await composition.telemetry.stop()
             await _close_host_remote_controls(composition)
             await _close_usage_readers(composition)
 
@@ -1707,6 +1719,32 @@ def live_session_check(store: SessionStore) -> Callable[[str], Awaitable[bool]]:
         return record is not None and notifiable(record.state)
 
     return live
+
+
+def telemetry_receiver(
+    port: int,
+    paths: ProductionPaths,
+    store: SessionStore,
+    readers: Mapping[ProfileId, ReadTelemetryEvent],
+) -> TelemetryReceiver:
+    """What hears the events of live sessions, and keeps the little they say beside the spool."""
+
+    async def reader_for(session_id: str) -> ReadTelemetryEvent | None:
+        try:
+            record = await store.get(SessionId.parse(session_id))
+        except ValueError:
+            return None
+        if record is None or not notifiable(record.state):
+            return None
+        return readers.get(record.profile_id)
+
+    return TelemetryReceiver(
+        port,
+        key_path=paths.telemetry_key_path,
+        port_path=paths.telemetry_port_path,
+        reader_for=reader_for,
+        heard=FileTelemetryRecords(paths.activity_directory).add,
+    )
 
 
 async def _watch_activity_periodically(composition: ServiceComposition, interval: float) -> None:
@@ -2687,6 +2725,13 @@ def compose_service(
             FileFinishedTurns(paths.activity_directory).first,
             activity_wake.set,
             FileCurrentSteps(paths.activity_directory),
+        ),
+        telemetry=(
+            None
+            if config.telemetry_port is None
+            else telemetry_receiver(
+                config.telemetry_port, paths, store, telemetry_readers(descriptors)
+            )
         ),
         hook_roster=backend.sessions.announce_sessions,
         live_session=live_session_check(store),

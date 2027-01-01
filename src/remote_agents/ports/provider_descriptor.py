@@ -59,7 +59,7 @@ from remote_agents.ports.remote_control_default import RemoteControlDefaultPort
 from remote_agents.ports.screen_check import ScreenCheck
 from remote_agents.ports.server_permissions import ServerPermissions
 from remote_agents.ports.session_compact import SessionCompact
-from remote_agents.ports.session_telemetry import TelemetryLaunchFactory
+from remote_agents.ports.session_telemetry import AgentTelemetry
 from remote_agents.ports.thread_permissions import ThreadPermissions
 from remote_agents.ports.thread_watch import ThreadWatch, ThreadWatchContext
 from remote_agents.ports.turn_interrupt import InterruptKey, PresentConversation, TurnInterrupt
@@ -1144,8 +1144,8 @@ class ProviderDescriptor:
     """Builds what reads a session's last finished answer from this agent's server, or None for an
     agent that cannot be asked for it: the bot then shows its pane's screen instead."""
 
-    telemetry_launch: TelemetryLaunchFactory | None = None
-    """What a launch gains so that this agent exports its own events to the service
+    telemetry: AgentTelemetry | None = None
+    """How this agent is told to export its own events to the service, and how they are read
     (`ports.session_telemetry`), or None for an agent that exports none."""
 
     reserved_keys: frozenset[str] = frozenset()
