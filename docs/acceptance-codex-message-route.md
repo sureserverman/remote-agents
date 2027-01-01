@@ -175,7 +175,8 @@ That Full access forked either way differs from the line above, which had both p
 **It allows no more than before.** For all three presets the turn recorded the same approval policy,
 reviewer, sandbox and set of file rules in both forms. So did Ask me after Full access, and after a
 handoff folder's grant was withdrawn. With `network_access = true` and both temporary folders excluded
-in the configuration, neither form took any of it over.
+in the configuration, neither form took any of it over. With another folder in its `writable_roots`,
+as in the owner's, the folder was writable in both forms alike, and `/fork` worked by name.
 
 The name cannot carry a folder, and Codex refuses it beside a `sandboxPolicy`. So a rollover's
 successor in another project keeps the old form while its grant stands, and cannot `/fork` until the

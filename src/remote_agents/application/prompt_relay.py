@@ -145,14 +145,22 @@ class PromptRelay:
             self._queue.settle(prompt)
             return RelayResult(RelayOutcome.REFUSED, PromptReason.NOT_RUNNING)
         try:
-            delivery = await self._send(session_id, prompt.text)
+            # Not waited for here: this runs inside the service's passes, which try again. The pass
+            # can take a minute, and this message was promised (BL-222).
+            delivery = (
+                PromptDelivery(PromptOutcome.REFUSED, PromptReason.PRESET_PENDING)
+                if await self._delivery.preset_pending(session_id)
+                else await self._send(session_id, prompt.text)
+            )
         except BaseException:
             # Cancelled mid-delivery (the service stopping on a deploy) or failed: it may have
             # been typed. Left claimed, it would be claimed again after `CLAIM_ABANDONED_AFTER`
             # and typed a second time -- and a double submit is worse than a lost one.
             self._queue.settle(prompt)
             raise
-        if delivery.outcome is PromptOutcome.REFUSED and delivery.reason in WAITABLE:
+        if delivery.outcome is PromptOutcome.REFUSED and (
+            delivery.reason in WAITABLE or delivery.reason is PromptReason.PRESET_PENDING
+        ):
             # Still not idle: wait for the next "finished" -- unless the owner cancelled or
             # replaced it meanwhile, which `restore` answers by declining.
             self._queue.restore(prompt)

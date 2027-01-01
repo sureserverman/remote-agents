@@ -420,6 +420,10 @@ class PresetInPlace:
                 return missing
             await self._sleep(_PRESET_LOOK_SECONDS)
 
+    async def now(self, session_id: SessionId) -> PromptReason | None:
+        """The same answer as it is this moment, for a caller that will ask again itself."""
+        return await self._missing(session_id)
+
     async def _missing(self, session_id: SessionId) -> PromptReason | None:
         try:
             record = await self._record_of(session_id)

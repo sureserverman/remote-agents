@@ -59,6 +59,14 @@ class _Send(Protocol):
     ) -> Awaitable[PromptDelivery]: ...
 
 
+class _PresetMissing(Protocol):
+    """`permission_apply.PresetInPlace`: why a message may not go yet, or None."""
+
+    async def __call__(self, session_id: SessionId) -> PromptReason | None: ...
+
+    async def now(self, session_id: SessionId) -> PromptReason | None: ...
+
+
 class MessageDelivery:
     """Chooses between an agent's route and the paste. One instance serves every sender."""
 
@@ -68,7 +76,7 @@ class MessageDelivery:
         routes: Mapping[ProfileId, MessageRoute] | None = None,
         *,
         mode_changing: Callable[[SessionId], bool] | None = None,
-        preset_missing: Callable[[SessionId], Awaitable[PromptReason | None]] | None = None,
+        preset_missing: _PresetMissing | None = None,
         ready_bound: float = READY_BOUND,
         send_bound: float = SEND_BOUND,
         turn_bound: float = TURN_BOUND,
@@ -109,6 +117,12 @@ class MessageDelivery:
             except RouteUnusable as closed:
                 _LOG.info("the message to %s is typed: its route closed (%s)", session_id, closed)
                 return await self._terminal.send_prompt(session_id, text)
+
+    async def preset_pending(self, session_id: SessionId) -> bool:
+        """Whether `send` would wait for the session's permissions now. Asked once, unwaited."""
+        if self._preset_missing is None:
+            return False
+        return await self._preset_missing.now(session_id) is PromptReason.PRESET_PENDING
 
     async def steer(self, session_id: SessionId, text: str) -> PromptDelivery:
         """Put one message into the turn that runs, once, by the agent's route or not at all.

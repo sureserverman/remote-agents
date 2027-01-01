@@ -215,7 +215,7 @@ from remote_agents.ports.rollover_store import limit_hold
 from remote_agents.ports.session_store import SessionStore
 from remote_agents.ports.session_telemetry import ReadTelemetryEvent
 from remote_agents.ports.state_events import StoreChanged
-from remote_agents.ports.terminal import PromptDelivery
+from remote_agents.ports.terminal import PromptDelivery, PromptReason
 from remote_agents.ports.thread_binding import PendingBinding, ThreadBindings
 from remote_agents.ports.thread_watch import ThreadWatchContext
 from remote_agents.ports.tmux_server import SOCKET_NAME
@@ -2234,6 +2234,10 @@ async def _check_waiting_turns_once(
             _LOG.exception("re-checking a waiting message for %s failed", session_id)
             await _announce_if_dropped(composition, session_id)
             continue
+        if result is not None and result.reason is PromptReason.PRESET_PENDING:
+            # No "finished" event follows the preset's return, so it is looked for until it is
+            # back or has failed.
+            rechecks[session_id] = moment
         if result is None or result.outcome is RelayOutcome.QUEUED:
             continue
         rechecks.pop(session_id, None)

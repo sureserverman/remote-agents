@@ -718,3 +718,75 @@ async def test_an_agent_with_no_route_waits_at_the_same_door(presets) -> None:
     pasting = MessageDelivery(presets.terminal, preset_missing=presets.gate)  # type: ignore[arg-type]
     assert (await pasting.send(session, "hello")).reason is PromptReason.PRESET_PENDING
     assert presets.taken == []
+
+
+def _relay(presets, tmp_path):
+    from remote_agents.adapters.sqlite.database import open_ui_database
+    from remote_agents.adapters.sqlite.queued_prompt_store import SQLiteQueuedPromptStore
+    from remote_agents.application.prompt_relay import PromptRelay
+
+    queue = SQLiteQueuedPromptStore(open_ui_database(tmp_path / "ui.sqlite3"))
+    relay = PromptRelay(
+        presets.terminal,
+        queue,
+        presets.store,
+        queues_for=lambda profile: True,
+        delivery=presets.delivery,
+    )
+    return relay, queue
+
+
+async def test_a_queued_message_outlives_a_preset_that_is_late(presets, tmp_path) -> None:
+    """The pass may take a minute, and the message was promised. The retry does not wait here:
+    it runs inside the service's passes, and it is tried again."""
+    from remote_agents.ports.message_relay import RelayOutcome, RelayResult
+
+    session = await presets.session()
+    relay, queue = _relay(presets, tmp_path)
+    queue.queue(str(session), "hello")
+    presets.daemon = "daemon-2"
+
+    for _ in range(3):
+        late = await relay.retry(session)
+        assert late == RelayResult(RelayOutcome.QUEUED, PromptReason.PRESET_PENDING)
+    assert relay.pending(session).text == "hello"
+    assert presets.taken == [] and presets.clock == 0.0
+
+    await presets.applies(session)()
+    assert (await relay.retry(session)).outcome is RelayOutcome.SENT
+    assert presets.taken == ["hello"] and relay.pending(session) is None
+
+
+async def test_a_queued_message_lost_to_its_preset_only_at_the_send_is_kept(
+    presets, tmp_path
+) -> None:
+    """The daemon restarts between the retry's look and its send."""
+    from remote_agents.ports.message_relay import RelayOutcome
+
+    session = await presets.session()
+    relay, queue = _relay(presets, tmp_path)
+    queue.queue(str(session), "hello")
+    look = presets.gate.now
+
+    async def then_restarts(session_id):
+        found = await look(session_id)
+        presets.daemon = "daemon-2"
+        return found
+
+    presets.gate.now = then_restarts
+    assert (await relay.retry(session)).outcome is RelayOutcome.QUEUED
+    assert relay.pending(session).text == "hello" and presets.taken == []
+
+
+async def test_a_queued_message_whose_preset_failed_is_given_back(presets, tmp_path) -> None:
+    from remote_agents.ports.message_relay import RelayOutcome, RelayResult
+
+    session = await presets.session()
+    relay, queue = _relay(presets, tmp_path)
+    queue.queue(str(session), "hello")
+    presets.daemon = "daemon-2"
+    await presets.fails(session)()
+
+    failed = await relay.retry(session)
+    assert failed == RelayResult(RelayOutcome.REFUSED, PromptReason.PRESET_FAILED)
+    assert relay.pending(session) is None and presets.taken == []

@@ -2591,6 +2591,8 @@ class _WaitingRelay:
             raise result
         if result is RelayOutcome.QUEUED:
             return RelayResult(RelayOutcome.QUEUED, PromptReason.BUSY)
+        if isinstance(result, RelayResult):
+            return result
         del self.waiting[key]
         return RelayResult(result)
 
@@ -2739,6 +2741,26 @@ async def test_fast_check_forgets_a_finished_turn_after_its_window(tmp_path) -> 
     await _check_waiting_turns_once(composition, now=_JUST_FINISHED_SECONDS + 1.0)
 
     assert relay.retried == []
+    assert session not in composition.relay_rechecks
+
+
+async def test_fast_check_looks_on_for_a_preset_that_is_late() -> None:
+    """BL-222: nothing finishes when a preset comes back, so no other event would send it."""
+    from remote_agents.ports.message_relay import RelayOutcome, RelayResult
+    from remote_agents.ports.terminal import PromptReason
+
+    session = str(SessionId.new())
+    late = RelayResult(RelayOutcome.QUEUED, PromptReason.PRESET_PENDING)
+    relay = _WaitingRelay({session: [late] * 9 + [RelayOutcome.SENT]})
+    announced: list[tuple[str, object]] = []
+    composition = _fast_composition(relay, _MarkedSessions(), announced)
+    composition.relay_rechecks[session] = 0.0
+
+    for tick in range(1, 11):
+        await _check_waiting_turns_once(composition, now=tick * (_JUST_FINISHED_SECONDS - 1.0))
+
+    assert len(relay.retried) == 10
+    assert announced == [(session, RelayOutcome.SENT)]
     assert session not in composition.relay_rechecks
 
 
