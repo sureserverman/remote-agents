@@ -2349,3 +2349,44 @@ def test_an_unknown_telegram_key_is_refused(tmp_path: Path) -> None:
     with pytest.raises(ConfigError, match="telegram has unknown or missing keys"):
         load_config(path)
     assert describe_schema_drift(path)["unknown"] == ["icons"]
+
+
+def test_the_telemetry_port_is_absent_until_it_is_set(tmp_path: Path) -> None:
+    path = write_config(tmp_path, example(tmp_path))
+
+    assert load_config(path).telemetry_port is None
+    assert describe_schema_drift(path)["missing"] == []
+
+    path = write_config(tmp_path, example(tmp_path) + "\n[telemetry]\n")
+    assert load_config(path).telemetry_port is None
+    assert describe_schema_drift(path)["missing"] == []
+
+
+@pytest.mark.parametrize("port", [1024, 4318, 65535])
+def test_a_telemetry_port_loads(tmp_path: Path, port: int) -> None:
+    path = write_config(tmp_path, example(tmp_path) + f"\n[telemetry]\nport = {port}\n")
+
+    assert load_config(path).telemetry_port == port
+    assert describe_schema_drift(path)["unknown"] == []
+
+
+@pytest.mark.parametrize("port", ["0", "80", "1023", "65536", "-1", "true", '"4318"', "4318.0"])
+def test_a_telemetry_port_outside_the_rule_is_refused_by_name(tmp_path: Path, port: str) -> None:
+    path = write_config(tmp_path, example(tmp_path) + f"\n[telemetry]\nport = {port}\n")
+
+    with pytest.raises(ConfigError, match=r"telemetry\.port"):
+        load_config(path)
+
+
+def test_an_unknown_telemetry_key_is_refused(tmp_path: Path) -> None:
+    path = write_config(tmp_path, example(tmp_path) + '\n[telemetry]\nhost = "0.0.0.0"\n')
+
+    with pytest.raises(ConfigError, match="telemetry"):
+        load_config(path)
+
+
+def test_the_shipped_example_names_the_telemetry_port_and_sets_none() -> None:
+    text = Path("config/remote-agents.example.toml").read_text(encoding="utf-8")
+
+    assert "# port = " in text
+    assert "telemetry" not in tomllib.loads(text) or "port" not in tomllib.loads(text)["telemetry"]

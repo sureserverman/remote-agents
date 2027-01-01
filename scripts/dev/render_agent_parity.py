@@ -252,6 +252,7 @@ ROWS = (
         _notices,
     ),
     Row("Shows what it is doing now", ("step_source",), _step),
+    Row("Says when it was last active", ("telemetry_launch",), _has("telemetry_launch")),
     Row("Answer its permission question from the bot", ("runtime", "ask_answers"), _answers),
     Row(
         "Answer a question of its own, with its options",
@@ -327,6 +328,10 @@ GAPS: dict[tuple[str, tuple[str, ...]], tuple[str, str]] = {
     ("Shows what it is doing now", ("cursor-agent",)): (
         "BL-251",
         "Whether Grok tells a hook of each tool call, and what that costs it, was not measured.",
+    ),
+    ("Says when it was last active", ("codex", "opencode", "cursor-agent", "pi", "agy")): (
+        "DEC-235",
+        "The service takes in Claude's own export and no other agent's.",
     ),
     ("Send a message into a running turn", ("claude", "cursor-agent", "agy")): (
         "DEC-218",

@@ -21,6 +21,7 @@ from remote_agents.adapters.agents.registry import (
     launch_permissions,
     program_table,
     provider_descriptors,
+    telemetry_launches,
 )
 from remote_agents.adapters.sqlite.database import open_database
 from remote_agents.adapters.sqlite.permission_bindings import SQLitePermissionBindings
@@ -51,7 +52,14 @@ from remote_agents.domain.model_defaults import ModelDefaultWay
 from remote_agents.domain.models import ProfileId, ProjectId, SessionId
 from remote_agents.domain.profiles import PermissionPreset, closed_profiles
 from remote_agents.domain.remote_control import RemoteControlDefault
+from remote_agents.ports.session_telemetry import (
+    TELEMETRY_HEADER,
+    hold_port,
+    make_key,
+    session_token,
+)
 from remote_agents.ports.terminal import TerminalObservation
+from remote_agents.production import ProductionPaths
 
 PROJECT = ProjectId("fixture-project")
 DESCRIPTORS = provider_descriptors()
@@ -96,6 +104,8 @@ class Rig:
         self.config = tmp_path / "config.toml"
         self.set_config({}, {})
         self.intents = tmp_path / "intents"
+        self.paths = ProductionPaths.for_home(tmp_path / "home")
+        self.paths.state_directory.mkdir(parents=True)
         gateway = type(
             "Gateway",
             (),
@@ -123,6 +133,7 @@ class Rig:
             },
             launch_permissions=launch_permissions(DESCRIPTORS),
             connected_resumes=connected_resumes(DESCRIPTORS),
+            telemetry=telemetry_launches(self.paths, DESCRIPTORS),
         )
         live = {
             descriptor.profile_id: descriptor.live_permissions(
@@ -179,9 +190,12 @@ class Rig:
             )
         self.config.write_text(body, encoding="utf-8")
 
-    def argv(self, outcome) -> list[str]:
+    def intent(self, outcome) -> dict:
         path = self.intents / f"{outcome.record.session_id}.json"
-        return json.loads(path.read_text())["argv"]
+        return json.loads(path.read_text())
+
+    def argv(self, outcome) -> list[str]:
+        return self.intent(outcome)["argv"]
 
 
 async def _answer(value):
@@ -437,3 +451,74 @@ async def test_a_rollover_successor_carries_the_current_default(tmp_path) -> Non
         (CLAUDE, "old-model", "low"),
         (CLAUDE, "new-model", "high"),
     ]
+
+
+def _exported(intent: dict) -> set[str]:
+    return {name for name in intent["environment"] if "OTEL" in name or "TELEMETRY" in name}
+
+
+async def test_a_claude_session_is_told_where_to_export_while_the_service_listens(rig) -> None:
+    key = make_key(rig.paths.telemetry_key_path)
+    held = hold_port(rig.paths.telemetry_port_path, 4318)
+    rig.set_config({"claude": "standin-model"}, {})
+    fresh = await rig.service.launch(
+        LaunchCommand(PROJECT, CLAUDE, "launch", permissions=PermissionPreset.ASK)
+    )
+    resumed = await rig.service.resume(
+        ResumeCommand(PROJECT, CLAUDE, _conversation(CLAUDE), "resume")
+    )
+    held.close()
+
+    for outcome in (fresh, resumed):
+        intent = rig.intent(outcome)
+        token = session_token(key, str(outcome.record.session_id))
+        environment = intent["environment"]
+        assert environment["OTEL_EXPORTER_OTLP_LOGS_HEADERS"] == f"{TELEMETRY_HEADER}={token}"
+        assert environment["OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"] == "http://127.0.0.1:4318/v1/logs"
+        assert len(_exported(intent)) == 6
+        assert intent["argv"][-2] == "--settings", "the words before it are not the agent's"
+        assert not any(token in word for word in intent["argv"])
+    assert "--model" in rig.argv(fresh) and "--resume" in rig.argv(resumed)
+
+
+@pytest.mark.parametrize("missing", ["port", "key", "both"])
+async def test_a_launch_is_as_it_was_where_the_service_does_not_listen(rig, missing) -> None:
+    if missing != "key":
+        make_key(rig.paths.telemetry_key_path)
+    if missing != "port":
+        held = hold_port(rig.paths.telemetry_port_path, 4318)
+        if missing == "both":
+            held.close()
+            rig.paths.telemetry_key_path.unlink()
+
+    fresh = await rig.service.launch(LaunchCommand(PROJECT, CLAUDE, "launch"))
+
+    assert _exported(rig.intent(fresh)) == set()
+    assert rig.argv(fresh) == ["/fixture/agent"]
+
+
+@pytest.mark.parametrize(
+    "profile_id",
+    [item.profile_id for item in DESCRIPTORS if item.telemetry_launch is None],
+    ids=str,
+)
+async def test_an_agent_that_exports_nothing_is_told_nothing(rig, profile_id) -> None:
+    make_key(rig.paths.telemetry_key_path)
+    held = hold_port(rig.paths.telemetry_port_path, 4318)
+
+    fresh = await rig.service.launch(LaunchCommand(PROJECT, profile_id, "launch"))
+    held.close()
+
+    assert _exported(rig.intent(fresh)) == set()
+    assert rig.argv(fresh) == ["/fixture/agent", *BASE.get(str(profile_id), [])]
+
+
+async def test_an_export_that_cannot_be_worked_out_costs_no_launch(rig) -> None:
+    def broken(session_id, folder):
+        raise OSError("settings that cannot be read")
+
+    rig.terminal._telemetry = {CLAUDE: broken}
+
+    fresh = await rig.service.launch(LaunchCommand(PROJECT, CLAUDE, "launch"))
+
+    assert rig.argv(fresh) == ["/fixture/agent"]

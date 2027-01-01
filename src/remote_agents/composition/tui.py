@@ -25,6 +25,7 @@ from remote_agents.adapters.agents.registry import (
     program_table,
     provider_descriptors,
     server_permissions,
+    telemetry_launches,
 )
 from remote_agents.adapters.agents.turn_markers import (
     FileConversationMarks,
@@ -268,6 +269,7 @@ def _local_runtime(
         connected_resumes=connected_resumes(descriptors),
         server_permissions=server_permissions(descriptors),
         message_inboxes=message_inboxes(paths.activity_directory, descriptors),
+        telemetry=telemetry_launches(paths, descriptors),
         # The agents a relayed message may be typed into, and how each draws its composer
         # (DEC-099) -- from the same descriptor set, for the same reason.
         composers=profile_composers(descriptors),

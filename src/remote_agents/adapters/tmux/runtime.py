@@ -82,6 +82,7 @@ from remote_agents.ports.prompt_rules import pre_paste_refusal, prompt_text, tex
 from remote_agents.ports.provider_descriptor import ExitTasks, ProviderDescriptor, TrustDialog
 from remote_agents.ports.server_permissions import ServerPermissions
 from remote_agents.ports.session_identity import MESSAGE_INBOX_VARIABLE
+from remote_agents.ports.session_telemetry import SessionTelemetryLaunch
 from remote_agents.ports.terminal import (
     AGENT_ASKING,
     COMPOSER_HOLDS_TEXT,
@@ -408,6 +409,7 @@ class TmuxTerminal:
         connected_resumes: Mapping[ProfileId, tuple[str, ...]] | None = None,
         server_permissions: Mapping[ProfileId, ServerPermissions] | None = None,
         message_inboxes: Mapping[ProfileId, MessageInboxes] | None = None,
+        telemetry: Mapping[ProfileId, SessionTelemetryLaunch] | None = None,
     ) -> None:
         # Which program each profile's panes must be verified to run: the verticals'
         # declarations, folded by the registry and handed down like `composers`. None reads the
@@ -465,6 +467,8 @@ class TmuxTerminal:
         self._server_permissions = dict(server_permissions or {})
         #: Where an agent that takes messages from files has its sessions' inboxes.
         self._message_inboxes = dict(message_inboxes or {})
+        #: What an agent that exports its own events is launched with, while the service listens.
+        self._telemetry = dict(telemetry or {})
         #: Called with the session being started and whether to use the agent's
         #: remote-control argv, so the second argv is resolved where the first one is.
         self._profile_factories = profile_factories or {}
@@ -573,6 +577,24 @@ class TmuxTerminal:
                 permissions,
             ),
             permissions=permissions,
+        )
+
+    def _exporting(
+        self, profile: LaunchProfile, session_id: SessionId, profile_id: ProfileId, folder: Path
+    ) -> LaunchProfile:
+        """`profile` with what its agent takes to export to the service, or as it is."""
+        asked = self._telemetry.get(profile_id)
+        try:
+            told = None if asked is None else asked(session_id, folder)
+        except Exception:
+            _LOG.exception("%s is launched without its export", session_id)
+            return profile
+        if told is None:
+            return profile
+        return replace(
+            profile,
+            argv=(*profile.argv, *told.arguments),
+            environment=profile.environment | dict(told.environment),
         )
 
     def _connected(
@@ -858,6 +880,7 @@ class TmuxTerminal:
             # A pane without one has its messages typed.
             named = profile.environment | {MESSAGE_INBOX_VARIABLE: str(inbox)}
             profile = replace(profile, environment=named)
+        profile = self._exporting(profile, session_id, profile_id, cwd)
         document = {
             "session_id": str(session_id),
             "profile_id": str(profile_id),

@@ -104,3 +104,17 @@ def test_pi_plan_continuation_switches_are_not_invented() -> None:
     assert "PI_PLAN_CONTINUE" not in curated
     assert "PI_PLAN_CONTINUE_MAX" not in curated
     assert "PI_PLAN_CONTINUE_HOOK_TIMEOUT" not in curated
+
+
+def test_an_export_of_the_services_own_reaches_no_pane() -> None:
+    """So the variables of `telemetry_launch` are the only ones a pane has of an export."""
+    curated = _curated_environment(
+        {
+            "HOME": "/home/owner",
+            "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
+            "OTEL_LOGS_EXPORTER": "otlp",
+            "OTEL_LOG_USER_PROMPTS": "1",
+        }
+    )
+
+    assert set(curated) == {"HOME", "TERM"}

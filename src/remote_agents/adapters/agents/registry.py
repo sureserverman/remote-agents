@@ -151,7 +151,7 @@ from remote_agents.adapters.agents.opencode.usage import OpenCodeUsageReader
 from remote_agents.adapters.agents.pi.hooks import PROVIDER as _PI
 from remote_agents.adapters.agents.pi.usage import PiUsageReader
 from remote_agents.domain.cli_generation import ProgramTable
-from remote_agents.domain.models import ProfileId, ProjectId
+from remote_agents.domain.models import ProfileId, ProjectId, SessionId
 from remote_agents.domain.profiles import LaunchPermissions, closed_profiles
 from remote_agents.ports.agent_activity import ActivityKind, ActivitySource
 from remote_agents.ports.agent_control import AgentControl
@@ -183,6 +183,16 @@ from remote_agents.ports.provider_errors import ProviderUnavailable
 from remote_agents.ports.remote_control_default import RemoteControlDefaultPort
 from remote_agents.ports.server_permissions import ServerPermissions
 from remote_agents.ports.session_compact import SessionCompact
+from remote_agents.ports.session_telemetry import (
+    SessionTelemetryLaunch,
+    TelemetryLaunch,
+    TelemetryLaunchContext,
+    TelemetryLaunchFactory,
+    TelemetryPaths,
+    port_held,
+    read_key,
+    session_token,
+)
 from remote_agents.ports.thread_watch import ThreadWatch, ThreadWatchContext
 from remote_agents.ports.turn_interrupt import InterruptKey, PresentConversation, TurnInterrupt
 
@@ -761,6 +771,32 @@ def message_inboxes(
         descriptor.profile_id: MessageInboxes(activity_directory / descriptor.message_inbox)
         for descriptor in built
         if descriptor.message_inbox
+    }
+
+
+def telemetry_launches(
+    paths: TelemetryPaths,
+    descriptors: tuple[ProviderDescriptor, ...] | None = None,
+) -> dict[ProfileId, SessionTelemetryLaunch]:
+    """What each exporting agent's launch gains while the service listens, or None when it does
+    not. Asked at each launch: the service may have started or stopped since."""
+
+    def told(factory: TelemetryLaunchFactory) -> SessionTelemetryLaunch:
+        def launch(session_id: SessionId, folder: Path) -> TelemetryLaunch | None:
+            port = port_held(paths.telemetry_port_path)
+            key = None if port is None else read_key(paths.telemetry_key_path)
+            if port is None or key is None:
+                return None
+            made = session_token(key, str(session_id))
+            return factory(TelemetryLaunchContext(port, made, paths.home, folder))
+
+        return launch
+
+    built = provider_descriptors() if descriptors is None else descriptors
+    return {
+        descriptor.profile_id: told(descriptor.telemetry_launch)
+        for descriptor in built
+        if descriptor.telemetry_launch is not None
     }
 
 

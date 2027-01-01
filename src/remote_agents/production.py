@@ -146,6 +146,17 @@ class ProductionPaths:
         return self.state_directory / "claude-context"
 
     @property
+    def telemetry_key_path(self) -> Path:
+        """The one random key a session's telemetry token is made from (`ports.session_telemetry`).
+        The service makes it the first time it listens, at 0600."""
+        return self.state_directory / "telemetry.key"
+
+    @property
+    def telemetry_port_path(self) -> Path:
+        """The file the service holds while it listens, naming its port to every launch."""
+        return self.state_directory / "telemetry.port"
+
+    @property
     def preferences_path(self) -> Path:
         """The one thing the local surface remembers about itself between runs.
 

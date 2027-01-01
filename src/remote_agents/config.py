@@ -411,6 +411,10 @@ class AppConfig:
     """`[telegram.agent_icons]`: a profile id mapped to the custom emoji the bot draws for it.
     One left out is drawn with the agent's own glyph."""
 
+    telemetry_port: int | None = None
+    """`[telemetry] port`: where the service hears, on this computer only, what the agents it
+    launched export about themselves. None, the default, listens nowhere. Read at the start."""
+
     path: Path | None = None
     """The file this configuration was loaded from, or `None` for one built in memory.
 
@@ -451,6 +455,7 @@ _OPTIONAL_TOP_LEVEL_KEYS = frozenset(
         "models",
         "efforts",
         "telegram",
+        "telemetry",
     }
 )
 _TOP_LEVEL_KEYS = {"paths", "limits", *_OPTIONAL_TOP_LEVEL_KEYS}
@@ -586,6 +591,13 @@ _TELEGRAM_KEYS = {"agent_icons"}
 _OPTIONAL_TELEGRAM_KEYS = frozenset(_TELEGRAM_KEYS)
 """Every `[telegram]` key is optional: a bot without icons draws each agent's own glyph."""
 
+_TELEMETRY_KEYS = {"port"}
+_OPTIONAL_TELEMETRY_KEYS = frozenset(_TELEMETRY_KEYS)
+"""Every `[telemetry]` key is optional: without a port the service listens nowhere."""
+
+_TELEMETRY_PORTS = (1024, 65535)
+"""The ports below need a right this service does not have."""
+
 _CUSTOM_EMOJI = re.compile(r"[0-9]{1,32}")
 
 _ACCOUNT_KEY = re.compile(r"[a-z0-9-]+")
@@ -603,6 +615,7 @@ _KEYS = frozenset().union(
     _REMOTE_CONTROL_KEYS,
     _WORKTREE_KEYS,
     _TELEGRAM_KEYS,
+    _TELEMETRY_KEYS,
     MODEL_DEFAULT_PROFILES,
 )
 """Every name this schema has, of a table or a key: what a message may repeat from the file."""
@@ -763,6 +776,7 @@ def _schema_sections(
         ("worktrees", _WORKTREE_KEYS, _OPTIONAL_WORKTREE_KEYS),
         ("permissions", set(_PERMISSION_KEYS), _PERMISSION_KEYS),
         ("telegram", _TELEGRAM_KEYS, _OPTIONAL_TELEGRAM_KEYS),
+        ("telemetry", _TELEMETRY_KEYS, _OPTIONAL_TELEMETRY_KEYS),
     ):
         section = raw.get(name)
         if isinstance(section, dict):
@@ -807,6 +821,13 @@ def load_config(path: Path) -> AppConfig:
     telegram = _mapping(raw.get("telegram", {}), "telegram")
     _require_exact_keys(telegram, _TELEGRAM_KEYS, "telegram", _OPTIONAL_TELEGRAM_KEYS)
     agent_icons = _agent_icons(telegram.get("agent_icons", {}))
+    telemetry = _mapping(raw.get("telemetry", {}), "telemetry")
+    _require_exact_keys(telemetry, _TELEMETRY_KEYS, "telemetry", _OPTIONAL_TELEMETRY_KEYS)
+    telemetry_port = (
+        _bounded_int(telemetry["port"], "telemetry.port", *_TELEMETRY_PORTS)
+        if "port" in telemetry
+        else None
+    )
     models = _model_defaults(_mapping(raw.get("models", {}), "models"), "models")
     efforts = _effort_defaults(_mapping(raw.get("efforts", {}), "efforts"), "efforts")
     limit_accounts = _limit_accounts(_mapping(raw.get("limit_accounts", {}), "limit_accounts"))
@@ -916,6 +937,7 @@ def load_config(path: Path) -> AppConfig:
         models=models,
         efforts=efforts,
         agent_icons=agent_icons,
+        telemetry_port=telemetry_port,
     )
 
 

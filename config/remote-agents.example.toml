@@ -89,6 +89,14 @@ auto_rollover = false
 # long as it runs. Off by default. Settings on either surface writes this key.
 agy_start_connected = false
 
+[telemetry]
+# The port, 1024 to 65535, on which the service hears what Claude sessions it launched export about
+# themselves: when they were last active, the tool they run, their tokens and cost. Never a prompt or
+# an answer. It listens on 127.0.0.1 only. Without a port it listens nowhere, which is the default.
+# Restart the service after a change; a session started before keeps what it was started with.
+# Versions below 7.5.0 refuse a file with this table: delete it before going back to one.
+# port = 4318
+
 # The bot draws each agent with an emoji of its own. This table puts a custom emoji in its place, by
 # the emoji's id. Telegram shows a bot's custom emoji only where the account that owns the bot has
 # Telegram Premium, or the bot has a username bought on Fragment. Not a Settings row.
