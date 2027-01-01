@@ -151,14 +151,17 @@ class GrokPairingRequests:
         shown: PanelDevice,
         press: str,
     ) -> PairingAnswer:
-        def paired(read: DevicesPanel) -> int:
-            return sum(
-                one.state is DeviceState.PAIRED and one.name == shown.name for one in read.devices
-            )
+        def named(read: DevicesPanel, state: DeviceState) -> int:
+            return sum(one.state is state and one.name == shown.name for one in read.devices)
 
         def settled(read: DevicesPanel) -> bool:
-            over = read.settled and not any(_same(one, shown) for one in read.devices)
-            return over and (press == "x" or paired(read) > paired(before))
+            # Gone, and not only redrawn with another code or as a row this reader does not know.
+            if not read.settled or read.unread > before.unread:
+                return False
+            if named(read, DeviceState.ASKING) >= named(before, DeviceState.ASKING):
+                return False
+            paired = named(read, DeviceState.PAIRED) > named(before, DeviceState.PAIRED)
+            return paired or press == "x"
 
         after = await self._until(pane, session, settled)
         return PairingAnswer(True) if after is not None else PairingAnswer(False, _UNCONFIRMED)

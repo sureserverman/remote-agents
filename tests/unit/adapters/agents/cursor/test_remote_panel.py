@@ -186,6 +186,32 @@ def test_a_phone_s_name_cannot_pass_for_its_state_and_an_unknown_row_is_noticed(
     assert read is not None and read.devices == () and read.unread
 
 
+@pytest.mark.parametrize(
+    ("at", "name"),
+    list(enumerate(("Anna 📱", "山田の電話", "Pho❤️ ne", "Me👩\u200d💻x", "Ze\u0301ro"))),
+)
+def test_a_phone_s_name_wider_than_its_characters_leaves_the_panel_readable(at, name) -> None:
+    """Each row as tmux 2027-01-01 captured it: a wide character is written once, over two cells,
+    so the right edge is at another character than on the rows around it."""
+    wide = _capture("remote_phone_wide_rows_120.ansi").split("\n")[at]
+    lines = _capture("remote_phone_asking_selected_120.ansi").split("\n")
+    row = next(at for at, line in enumerate(lines) if "example phone one" in line)
+    lines[row] = wide
+    screen = "\n".join(lines)
+
+    read = parse_remote_devices(screen)
+    assert read is not None and read.answers_offered and not read.unread
+    assert [(d.name, d.selected, d.code) for d in read.devices] == [(name, True, "####-####")]
+    # As the panel opens, with the switch's own row selected: it can still be read and turned off.
+    opened = draw([Phone("example phone one", "####-####")]).split("\n")
+    opened[row] = wide
+    panel = remote_panel("\n".join(opened))
+    assert panel is not None and panel.switch is PanelSwitch.CONNECTED and panel.remove_offered
+    # Cut off at the same place, it is no panel, as with any other name.
+    lines[row] = wide[: wide.rindex("│")]
+    assert parse_remote_devices("\n".join(lines)) is None
+
+
 def test_a_code_is_in_nothing_that_prints_a_phone() -> None:
     screen = _capture("remote_phone_asking_selected_120.ansi").replace("####-####", "ZZZZ-9999")
     read = parse_remote_devices(screen)

@@ -149,6 +149,28 @@ async def test_an_answer_that_is_not_read_back_is_not_told_as_done(press) -> Non
     assert "Nothing was pressed" not in (answer.why or "")
 
 
+@pytest.mark.parametrize("after", ("another code", "an unknown row"))
+async def test_a_refused_phone_that_still_stands_there_is_not_told_as_refused(after) -> None:
+    class _Stays(PhonePane):
+        changed = False
+
+        async def press_when(self, session, key, allowed) -> bool:
+            if key == "x" and allowed(self.shown()):
+                self.changed = True
+                self.phones[0].code = TWO
+                return True
+            return await super().press_when(session, key, allowed)
+
+        def shown(self) -> str:
+            unknown = self.changed and after == "an unknown row"
+            return super().shown().replace("One asking", "One waits!" if unknown else "One asking")
+
+    requests = _requests(_Stays(Phone("One", ONE)))
+    (shown,) = (await requests.waiting()).requests
+    answer = await requests.refuse(shown.key)
+    assert not answer.done and "Check Grok's panel" in (answer.why or "")
+
+
 @pytest.mark.parametrize("sent", (True, False))
 async def test_a_key_that_may_not_have_been_sent_is_told_as_unconfirmed(sent) -> None:
     class _Breaks(PhonePane):

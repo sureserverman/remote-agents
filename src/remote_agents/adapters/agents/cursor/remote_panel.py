@@ -23,6 +23,7 @@ under an asking phone is kept out of every `repr`.
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from enum import StrEnum
 
@@ -124,11 +125,52 @@ _REMOVE_ROW = re.compile(r"^Are you sure\?\s{2,}Remove this computer$")
 
 @dataclass(frozen=True, slots=True)
 class _Frame:
-    """The panel's own rows, each with its line on the screen, and its footer."""
+    """The panel's own rows, each with its line on the screen and the character its left edge is
+    there, and its footer."""
 
-    rows: tuple[tuple[int, str], ...]
+    rows: tuple[tuple[int, int, str], ...]
     footer: str
-    left: int
+
+
+#: How far the right edge of a row with a wide character may stand from where Unicode's widths put
+#: it: the terminal and the program do not agree on every emoji.
+_EDGE_SLACK = 2
+
+
+def _columns(line: str) -> tuple[list[int], bool]:
+    """The terminal column of each character, and whether any of them is not one cell wide.
+
+    tmux writes a wide character once. One joined to the character before it takes no cell."""
+    columns: list[int] = []
+    column, joined, uneven = 0, False, False
+    for character in line:
+        columns.append(column)
+        if joined or unicodedata.combining(character):
+            width = 0
+        elif unicodedata.category(character) in {"Cf", "Mn", "Me"}:
+            width = 0
+        else:
+            width = 2 if unicodedata.east_asian_width(character) in {"W", "F"} else 1
+        joined = character == "\u200d"
+        uneven |= width != 1
+        column += width
+    return columns, uneven
+
+
+def _edges(line: str, left: int, right: int) -> tuple[int, int] | None:
+    """Which characters of this row are the frame's two edges."""
+    columns, uneven = _columns(line)
+    slack = _EDGE_SLACK if uneven else 0
+    first = next((at for at, column in enumerate(columns) if column == left), None)
+    near = [
+        (abs(columns[at] - right), at)
+        for at, character in enumerate(line)
+        if character in "│┘" and abs(columns[at] - right) <= slack
+    ]
+    if first is None or line[first] not in "│└" or not near:
+        return None
+    last = min(near)[1]
+    return (first, last) if first < last else None
 
 
 def _frame(screen: str) -> _Frame | None:
@@ -145,17 +187,21 @@ def _frame(screen: str) -> _Frame | None:
         return None
 
     rows: list[str] = []
+    firsts: list[int] = []
     bottom_at: int | None = None
     for at in range(top_at + 1, len(lines)):
         line = lines[at]
-        if len(line) <= right:
+        edges = _edges(line, left, right)
+        if edges is None:
             return None
-        if line[left] == "└" and line[right] == "┘":
+        first, last = edges
+        if line[first] == "└" and line[last] == "┘":
             bottom_at = at
             break
-        if line[left] != "│" or line[right] != "│":
+        if line[first] != "│" or line[last] != "│":
             return None
-        rows.append(line[left + 1 : right])
+        rows.append(line[first + 1 : last])
+        firsts.append(first)
     if bottom_at is None:
         return None
 
@@ -172,12 +218,14 @@ def _frame(screen: str) -> _Frame | None:
     if not re.search(r"\bEsc (?:close|cancel)$", footer):
         return None
     content = tuple(
-        (at, row.strip()) for at, row in enumerate(rows[:start], top_at + 1) if row.strip()
+        (top_at + 1 + at, firsts[at], row.strip())
+        for at, row in enumerate(rows[:start])
+        if row.strip()
     )
-    headings = {row.split(" ─", 1)[0] for _, row in content}
+    headings = {row.split(" ─", 1)[0] for _, _, row in content}
     if "This computer" not in headings or _DEVICES_HEADING not in headings:
         return None
-    return _Frame(content, footer, left)
+    return _Frame(content, footer)
 
 
 def parse_remote_panel(screen: str) -> RemotePanel | None:
@@ -191,7 +239,7 @@ def parse_remote_panel(screen: str) -> RemotePanel | None:
         return None
     enter = _ACTION[actions[0]]
 
-    content = [row for _, row in frame.rows]
+    content = [row for _, _, row in frame.rows]
     if not any(row.startswith("Computer name ") for row in content):
         return None
 
@@ -226,7 +274,7 @@ def parse_remote_devices(screen: str) -> DevicesPanel | None:
     frame = _frame(screen)
     if frame is None:
         return None
-    rows = [row for _, row in frame.rows]
+    rows = [row for _, _, row in frame.rows]
     settled = not any(
         row in _DEVICES_LOADING or re.match(r"^Remote Control\s{2,}Working", row) for row in rows
     )
@@ -242,14 +290,14 @@ def parse_remote_devices(screen: str) -> DevicesPanel | None:
             known = rows[at] in _NO_DEVICE or rows[at] in _DEVICES_LOADING
             unread |= not known and not (under_asking and _CODE.match(rows[at]))
             continue
-        line = frame.rows[at][0]
+        line, edge, _ = frame.rows[at]
         state = DeviceState.PAIRED if found["asking"] is None else DeviceState.ASKING
         code = _CODE.match(rows[at + 1]) if at + 1 < len(rows) else None
         devices.append(
             PanelDevice(
                 found["asking"] or found["paired"],
                 state,
-                grounds[line][plain[line].index("●")] != grounds[line][frame.left],
+                grounds[line][plain[line].index("●")] != grounds[line][edge],
                 code["code"] if code is not None and state is DeviceState.ASKING else None,
             )
         )
@@ -258,7 +306,7 @@ def parse_remote_devices(screen: str) -> DevicesPanel | None:
 
 
 def _backgrounds(screen: str) -> list[list[str]]:
-    """The background each cell of a styled screen is drawn on, by line and column."""
+    """The background each character of a styled screen is drawn on, by line and character."""
     grounds: list[list[str]] = [[]]
     ground, at = "", 0
     for escape in [*_ESCAPE.finditer(screen), None]:
