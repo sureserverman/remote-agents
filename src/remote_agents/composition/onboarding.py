@@ -418,7 +418,7 @@ def _offer_the_status_line_hop(
     print("      SubagentStart / SubagentStop / Interrupt. They show what a session does now:")
     print("      the command, the file's name or the tool's name, kept only while it runs, and")
     print("      only in sessions this project started. Claude waits for them at each tool call,")
-    print("      about 20 ms, in every session.")
+    print("      about 20 ms before it and as long after it, in every session.")
     print("  Both are reversible: `remote-agents install-agent-hooks --provider claude --remove`.")
     if confirm("Install them now?") is not True:
         return False

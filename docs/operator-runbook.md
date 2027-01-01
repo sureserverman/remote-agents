@@ -2290,7 +2290,8 @@ at most ten seconds.
 > (see *What a session is doing now*). Until then `doctor` calls them `stale`, their pages have no such line,
 > and everything else works as before. Then start each running Claude and Pi session again. A running
 > OpenCode loads the new plugin by itself. Codex and Antigravity need nothing. Claude gains six hooks, and
-> waits about 20 ms for them at each tool call, in every Claude session on this computer. Before you go back
+> waits for them at each tool call, about 20 ms before it and as long after it, in every Claude session on
+> this computer. Before you go back
 > below 7.3.0, read *Rolling back below 7.3.0*.
 
 `--remove` takes any of them back out. For opencode that deletes the generated plugin file as
@@ -2657,7 +2658,7 @@ refresh it, not by itself.
 | Agent | Where it comes from | What is read |
 |---|---|---|
 | Claude | six hooks of its own | the tool's name, and a command or a file's name ([measured](acceptance-claude-live-steps.md)) |
-| Codex | its daemon | the command, the changed files' names or the tool's name, and how many steps of its plan are done ([measured](acceptance-codex-live-items.md)) |
+| Codex | its daemon | the command or the changed files' names, whether it waits for a helper agent, and how many steps of its plan are done; another tool, such as an MCP server's, has no line (BL-253) ([measured](acceptance-codex-live-items.md)) |
 | OpenCode | our plugin | the tool's name, and a command or a file's name ([measured](acceptance-opencode-live-steps.md)) |
 | Pi | our extension | the tool's name, and a command or a file's name ([measured](acceptance-pi-live-steps.md)) |
 | Antigravity | its `PreToolUse` hook | the tool's name, and a command or a file's name |
@@ -2672,7 +2673,8 @@ in no log, no Feed line and not in the store. On the bot it is sent to Telegram 
 of a question is. A command may hold a password: then the page shows it too.
 
 No line while an agent works means that its hooks are old (`doctor` says `stale`), that the session started
-before they were renewed, or that it runs no tool just then.
+before they were renewed, or that it runs no tool just then. On Codex it can also be a tool that is neither a
+command nor a file change.
 
 A Codex question that only the pane's title shows is told too when it comes right after one that the
 daemon told. After a daemon-told question the service looks again within ten seconds, until it has seen

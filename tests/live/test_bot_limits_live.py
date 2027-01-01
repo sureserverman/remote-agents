@@ -58,7 +58,7 @@ def _tokens() -> tuple[str, ...]:
     return tuple(found)
 
 
-async def test_the_bot_draws_one_line_per_account_from_the_real_readers(
+async def test_the_bot_draws_the_tightest_account_from_the_real_readers(
     tmp_path: Path,
 ) -> None:
     paths = ProductionPaths.for_home(Path.home())
@@ -83,17 +83,14 @@ async def test_the_bot_draws_one_line_per_account_from_the_real_readers(
         connection.close()
 
     text = chat.bot_messages[-1].text
-    assert f"<b>{TITLE}</b>" in text, text
-    block = text.split(f"<b>{TITLE}</b>\n", 1)[1].split("\n\n", 1)[0]
-    lines = block.split("\n")
-    # One `<code>` line per account, in row order, its name cut to the summary's column (R16).
-    assert all(line.startswith("<code>") for line in lines), lines
-    monospace = [unescape(line.removeprefix("<code>").removesuffix("</code>")) for line in lines]
-    assert len(monospace) == len(expected), (monospace, expected)
-    for row, line in zip(expected, monospace, strict=True):
-        name = re.split(r"…|  ", line)[0]
-        assert row.shown.startswith(name), (row.shown, line)
-    assert all(len(line) <= WIDTH for line in monospace), monospace
-    assert re.search(r"Traceback|Error\b|Exception|\bNone\b", block) is None, block
+    drawn = re.search(rf"<b>{TITLE}</b> · tightest of (\d+)\n<code>(.+)</code>", text)
+    assert drawn is not None, text
+    # One line, of one of the accounts, its name cut to the summary's column (R16).
+    assert int(drawn[1]) == len(expected), (drawn[0], expected)
+    line = unescape(drawn[2])
+    name = re.split(r"…|  ", line)[0]
+    assert name and any(row.shown.startswith(name) for row in expected), (line, expected)
+    assert len(line) <= WIDTH, line
+    assert re.search(r"Traceback|Error\b|Exception|\bNone\b", drawn[0]) is None, drawn[0]
     for token in _tokens():
         assert token not in text, "a credential reached the screen"

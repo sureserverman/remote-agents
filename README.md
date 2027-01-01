@@ -546,8 +546,9 @@ Since 7.3.0 Claude has six more hooks, for its tools and its helper agents: `Pre
 `PostToolUseFailure`, `SubagentStart`, `SubagentStop` and `Interrupt`. With them a session's page says what
 it is doing now, such as ``Now: running `make test` (12 s)``. They keep the command, the file's name or the
 tool's name only while it runs, and only for sessions started here. Claude waits for them at each tool
-call, about 20 ms, in every session on the host. OpenCode, Pi, Codex and Antigravity show the same line from
-their plugin, extension, daemon and hook; Grok does not.
+call, about 20 ms before it and as long after it, in every session on the host. OpenCode, Pi, Codex and Antigravity show the same line from
+their plugin, extension, daemon and hook; Grok does not. Codex's names commands, file changes and a wait for a
+helper agent, and no other tool.
 Codex also shows how far its plan is, where its `config.toml` has `enabled = true` under
 `[tools.update_plan]`.
 Codex can additionally install its own `Stop`, `PermissionRequest` and `UserPromptSubmit` hooks

@@ -94,6 +94,8 @@ documents, so each end of its turn is a finish. Human review is still required b
   again.
 - **Failure states:**
   - No source can be heard: no line, no gap, and nothing else changes.
+  - Codex runs a tool that is neither a command nor a file change, such as an MCP server's: no line
+    (BL-253).
   - Of two calls at once only the newest is shown.
   - A call that one of Claude's deny rules refuses stays until the next step or the turn's end.
   - After a lost connection to Codex's daemon the plan is unknown until Codex changes it.
