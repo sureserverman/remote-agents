@@ -67,6 +67,12 @@ def shown_whole(ask: PendingPermission) -> str | None:
     return words.text if words is not None and words.whole else None
 
 
+def can_be_answered_here(tool: str, text: tuple[str, ...]) -> bool:
+    """Whether an ask with this text would get an answer on a surface. Its hook is only asked to
+    wait for one that would: Claude draws a helper's question once its hook has left (BL-207)."""
+    return shown_whole(PendingPermission("", tool, text)) is not None
+
+
 def out_of_sight(now: PendingPermission | None, shown: PendingPermission | None) -> bool:
     """Whether the ask that waits is the one that was shown, no longer to be read whole: its card
     does not fit a pane that was made smaller."""

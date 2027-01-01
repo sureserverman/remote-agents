@@ -99,6 +99,7 @@ from remote_agents.application.activity import (
     drain_activity,
     settling,
 )
+from remote_agents.application.ask_answers import can_be_answered_here
 from remote_agents.application.backend import (
     CLOSE_TIMEOUT_SECONDS,
     DRAIN_TIMEOUT_SECONDS,
@@ -2259,6 +2260,9 @@ async def _acknowledge_helper_asks_periodically(
 async def _acknowledge_helper_asks_once(composition: ServiceComposition) -> None:
     """Acknowledge each live helper's ask and wake the activity pass once for it (BL-181).
 
+    One that no surface can show whole is not acknowledged, so that the pane asks; the owner is
+    told of it all the same.
+
     A wake is remembered by the ask file's name and the ask's own token: a helper asking again
     under the same asker name writes the same file name with a new token, and that new question
     wakes the pass again.
@@ -2267,7 +2271,7 @@ async def _acknowledge_helper_asks_once(composition: ServiceComposition) -> None
     if spool is None:
         return
     try:
-        asks = acknowledge_helper_asks(spool)
+        asks = acknowledge_helper_asks(spool, can_be_answered_here)
     except Exception:
         _LOG.exception("acknowledging helper asks failed")
         return

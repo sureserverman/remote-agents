@@ -494,3 +494,54 @@ def test_only_grok_declares_it() -> None:
     assert profiles_waking_unseen() == {"cursor-agent"}
     assert profiles_answering_their_own_asks() == {"cursor-agent"}
     assert set(standing_cards()) == {"cursor-agent"}
+
+
+# --- a Claude helper's question the bot cannot show (BL-207) -----------------------------------
+
+
+@pytest.mark.parametrize("characters", (4000, 40), ids=("too long", "short"))
+async def test_a_helper_is_held_only_for_a_question_the_bot_can_show(tmp_path, characters) -> None:
+    """A real hook, the service's fast check, and the notice. Claude draws a helper's question
+    only once its hook has left, so a hook that leaves is a pane that asks."""
+    from ask_phone import AskPhone, AskSessions
+    from claude_ask import BASH, ClaudePane, ended, run_hook, until
+
+    from remote_agents.adapters.agents.claude.ask_answer import ClaudeAskAnswers
+    from remote_agents.adapters.agents.claude.ask_hook import HELPER_ACK_SECONDS
+    from remote_agents.adapters.agents.turn_markers import FileTurnMarkers
+    from remote_agents.application.ask_text import HELPER_IN_THE_PANE, PERMISSION_TOO_LONG
+
+    spool = tmp_path / "activity"
+    phone = AskPhone(AskSessions("claude", ClaudeAskAnswers(spool, ClaudePane())))
+    session = str(phone.sessions.record.session_id)
+    FileTurnMarkers(spool).start(session, owner=BASH["session_id"])
+    given = {"file_path": "/a", "content": "x" * characters}
+    helper = {**BASH, "agent_id": "helper-1", "tool_name": "Write", "tool_input": given}
+    process = run_hook(spool, session, helper)
+    composition = ServiceComposition(
+        channels_over(phone.boundary), None, None, activity_directory=spool
+    )
+    try:
+        until(lambda: list((spool / "asks").glob("*.ask")))
+        began = asyncio.get_running_loop().time()
+        await service._acknowledge_helper_asks_once(composition)
+        assert composition.activity_wake.is_set(), "the owner is told at once either way"
+        composition.activity_wake.clear()
+        await service._acknowledge_helper_asks_once(composition)
+        assert not composition.activity_wake.is_set(), "and once"
+        await phone.notice()
+        if characters == 40:
+            await asyncio.sleep(HELPER_ACK_SECONDS + 0.5)
+            assert process.poll() is None, "a question that can be answered is waited on"
+            assert "✅ Allow once" in phone.buttons
+            return
+        assert not list((spool / "asks").glob("*.ack"))
+        assert PERMISSION_TOO_LONG in phone.text and "✅ Allow once" not in phone.buttons
+        assert await asyncio.to_thread(ended, process) == b""
+        assert asyncio.get_running_loop().time() - began < HELPER_ACK_SECONDS + 2
+        await phone.later()
+        assert HELPER_IN_THE_PANE in phone.text
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.communicate()

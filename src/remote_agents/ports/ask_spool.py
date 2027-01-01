@@ -17,6 +17,7 @@ import json
 import os
 import re
 import stat
+from collections.abc import Callable
 from pathlib import Path
 
 from remote_agents.ports.private_directory import open_private_directory
@@ -111,11 +112,16 @@ def waiting_ask(path: Path) -> tuple[str, str, tuple[str, ...]] | None:
     return token, tool, tuple(text)
 
 
-def acknowledge_helper_asks(activity_directory: Path) -> tuple[Path, ...]:
-    """Acknowledge every live helper ask under its own name, and return those ask files.
+def acknowledge_helper_asks(
+    activity_directory: Path,
+    answerable: Callable[[str, tuple[str, ...]], bool] = lambda _tool, _text: True,
+) -> tuple[Path, ...]:
+    """Acknowledge every live helper ask under its own name, and return the live ask files.
 
     A helper's hook waits for its `<session>.<asker>.ack` before it waits for an answer. One
-    whose hook has died is emptied by `waiting_ask` and acknowledges nothing."""
+    whose hook has died is emptied by `waiting_ask` and acknowledges nothing. An ask that is not
+    `answerable`, by its tool and its text, is returned and not acknowledged: its hook leaves,
+    and the pane asks."""
     directory = activity_directory / ASKS_DIRECTORY
     try:
         names = sorted(entry.name for entry in os.scandir(directory))
@@ -132,8 +138,8 @@ def acknowledge_helper_asks(activity_directory: Path) -> tuple[Path, ...]:
         asked = waiting_ask(path)
         if asked is None:
             continue
-        token, _tool, _text = asked
-        if not _acknowledge(path.with_suffix(".ack"), token):
+        token, tool, text = asked
+        if answerable(tool, text) and not _acknowledge(path.with_suffix(".ack"), token):
             continue
         acknowledged.append(path)
     return tuple(acknowledged)
