@@ -221,5 +221,37 @@ class SQLitePermissionBindings:
             ).rowcount
         return bool(changed)
 
+    async def ask_again(self, session_id: SessionId, preset: PermissionPreset) -> bool:
+        # `updated_at` stays: it still says when the kept confirmation was made.
+        value = PermissionPreset(preset).value
+        with self._connection:
+            changed = self._connection.execute(
+                f"""UPDATE session_permission_state SET daemon = NULL
+                   WHERE session_id = ? AND requested = ? AND applied = ?
+                       AND {PERMISSION_REASON} IS NULL""",
+                (str(session_id), value, value),
+            ).rowcount
+        return bool(changed)
+
+    async def keep_confirmed(
+        self,
+        session_id: SessionId,
+        preset: PermissionPreset,
+        *,
+        daemon: str,
+        applied_at: datetime | None,
+    ) -> bool:
+        value = PermissionPreset(preset).value
+        at = None if applied_at is None else applied_at.astimezone(UTC).isoformat()
+        with self._connection:
+            changed = self._connection.execute(
+                f"""UPDATE session_permission_state
+                   SET daemon = ?, failure = {_MODEL_LINE}, updated_at = COALESCE(?, updated_at)
+                   WHERE session_id = ? AND requested = ? AND applied = ?
+                       AND (daemon IS NULL OR {PERMISSION_REASON} IS NOT NULL)""",
+                (daemon, at, str(session_id), value, value),
+            ).rowcount
+        return bool(changed)
+
     def _stamp(self) -> str:
         return self._clock().astimezone(UTC).isoformat()

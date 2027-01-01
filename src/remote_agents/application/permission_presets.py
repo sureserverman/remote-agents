@@ -89,13 +89,16 @@ class PermissionChange:
     changed: bool
     preset: PermissionPreset
     reason: str | None = None
+    again: bool = False
+    """The session was on record with `preset` already, and it was sent afresh."""
 
 
 def permission_change_sentence(change: PermissionChange) -> str:
     """The one line both surfaces say after a live change (DEC-091)."""
     if change.changed:
-        return f"now {permission_label(change.preset)}"
-    return f"not changed: {change.reason}"
+        label = permission_label(change.preset)
+        return f"{label} applied again" if change.again else f"now {label}"
+    return f"not {'applied again' if change.again else 'changed'}: {change.reason}"
 
 
 def permission_refusal_sentence(reason: str) -> str:
@@ -404,11 +407,12 @@ class SessionPermissions:
                 )
             earlier = state.requested
             if earlier is preset and state.failure is None:
-                # Already asked for and confirmed. Nothing is touched: forcing a fresh apply
-                # could turn a working pane into a standing failure with nothing to restore.
-                # After a server restart the pass applies it again by itself.
-                restores = self.settings.restores_on_failure(record.profile_id)
-                if restores or await self._shows(record, preset):
+                # Already asked for and confirmed, but the mode may have been changed by hand in
+                # the pane since. A thread-addressed agent (Codex) is not read (DEC-208), so the
+                # preset is sent again; another is read first, and left alone when it shows it.
+                if self.settings.restores_on_failure(record.profile_id):
+                    return await self._apply_again(session_id, state)
+                if await self._shows(record, preset):
                     return PermissionChange(
                         False, preset, f"it is already {permission_label(preset)}"
                     )
@@ -436,6 +440,28 @@ class SessionPermissions:
                 with contextlib.suppress(Exception):
                     await self.bindings.restore_requested(session_id, earlier, replacing=preset)
             raise
+
+    async def _apply_again(self, session_id: SessionId, state: PermissionState) -> PermissionChange:
+        """Have the confirmed preset of `state` sent afresh. One that does not take leaves the
+        record as it was: a standing failure would hold automatic work over a mode it was on."""
+        preset = state.requested
+        applied_at = await self.bindings.applied_at(session_id)
+        if not await self.bindings.ask_again(session_id, preset):
+            return PermissionChange(False, preset, "another change replaced it", again=True)
+        outcome = None
+        try:
+            outcome = replace(
+                await self._await_outcome(session_id, preset, preset, restores=True), again=True
+            )
+            return outcome
+        finally:
+            # Also when the surface went away mid-wait.
+            if (outcome is None or not outcome.changed) and state.daemon is not None:
+                # Best effort: a store error here must not replace the answer or a cancellation.
+                with contextlib.suppress(Exception):
+                    await self.bindings.keep_confirmed(
+                        session_id, preset, daemon=state.daemon, applied_at=applied_at
+                    )
 
     async def _shows(self, record: SessionRecord, preset: PermissionPreset) -> bool:
         """Whether the session itself says it is on `preset`, read now."""

@@ -753,17 +753,91 @@ async def test_a_cancelled_change_still_restores_the_earlier_mode(change_rig):
     assert (state.requested, state.applied) == (PermissionPreset.ASK, None)
 
 
-async def test_picking_the_confirmed_mode_changes_nothing_and_says_so(change_rig):
-    """Fix re-review: forcing a fresh apply could turn a working pane into a standing failure
-    with nothing to restore. A re-pick of the confirmed mode touches nothing."""
+async def test_picking_the_confirmed_mode_applies_it_again_and_says_so(change_rig):
+    """BL-211: a Codex pane is not read, and its mode may have been changed in it by hand. So a
+    pick of the recorded mode is sent again instead of being answered from the record."""
+    from remote_agents.application.permission_presets import permission_change_sentence
+
+    await change_rig.launch(PermissionPreset.ASK)
+    owed = []
+
+    async def applies(rig) -> None:
+        state = await rig.bindings.state(rig.session)
+        owed.append(state.applied is not state.requested)
+        await _applies(rig)
+
+    change_rig.pass_step = applies
+    outcome = await change_rig.permissions.change(change_rig.session, PermissionPreset.ASK)
+    assert outcome.changed
+    assert permission_change_sentence(outcome) == "Ask me applied again"
+    assert owed == [True], "the pass was owed nothing, so nothing was sent"
+
+
+@pytest.mark.parametrize("step", [_fails, None], ids=["refused", "no answer"])
+async def test_a_mode_that_could_not_be_applied_again_leaves_the_record_as_it_was(change_rig, step):
     from remote_agents.application.permission_presets import permission_change_sentence
 
     await change_rig.launch(PermissionPreset.ASK)
     before = await change_rig.bindings.state(change_rig.session)
+    at = await change_rig.bindings.applied_at(change_rig.session)
+    change_rig.pass_step = step
     outcome = await change_rig.permissions.change(change_rig.session, PermissionPreset.ASK)
-    assert permission_change_sentence(outcome) == "not changed: it is already Ask me"
+    assert not outcome.changed
+    reason = "no Codex daemon" if step else "it was not applied in time"
+    assert permission_change_sentence(outcome) == f"not applied again: {reason}"
+    # A standing failure would hold the session's automatic work over a mode it was on.
     assert await change_rig.bindings.state(change_rig.session) == before
-    assert change_rig.waits == 0
+    assert await change_rig.bindings.applied_at(change_rig.session) == at
+
+
+async def test_a_mode_applied_again_keeps_its_confirmation_for_a_successor(change_rig):
+    """A rollover during the wait inherits the mode that was confirmed, not a guess."""
+    await change_rig.launch(PermissionPreset.FULL_ACCESS)
+    seen = []
+
+    async def step(rig) -> None:
+        seen.append(await rig.permissions.resolve(rig.record.profile_id, None, rig.session))
+        await _applies(rig)
+
+    change_rig.pass_step = step
+    await change_rig.permissions.change(change_rig.session, PermissionPreset.FULL_ACCESS)
+    assert seen == [PermissionPreset.FULL_ACCESS]
+
+
+async def test_a_second_pick_while_a_mode_is_applied_again_waits_its_turn(change_rig):
+    await change_rig.launch(PermissionPreset.ASK)
+    answers = []
+
+    async def step(rig) -> None:
+        rig.pass_step = _applies
+        answers.append(await rig.permissions.change(rig.session, PermissionPreset.FULL_ACCESS))
+
+    change_rig.pass_step = step
+    outcome = await change_rig.permissions.change(change_rig.session, PermissionPreset.ASK)
+    assert outcome.changed
+    assert [a.changed for a in answers] == [False] and "still being applied" in answers[0].reason
+
+
+async def test_a_pick_of_the_recorded_mode_cut_off_leaves_the_record_as_it_was(change_rig):
+    import asyncio
+
+    await change_rig.launch(PermissionPreset.ASK)
+    before = await change_rig.bindings.state(change_rig.session)
+    started = asyncio.Event()
+
+    async def hang(rig) -> None:
+        started.set()
+        await asyncio.Event().wait()
+
+    change_rig.pass_step = hang
+    task = asyncio.create_task(
+        change_rig.permissions.change(change_rig.session, PermissionPreset.ASK)
+    )
+    await asyncio.wait_for(started.wait(), 5)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert await change_rig.bindings.state(change_rig.session) == before
 
 
 async def test_picking_a_mode_whose_apply_failed_retries_it(change_rig):

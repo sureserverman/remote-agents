@@ -110,3 +110,22 @@ class PermissionBindings(Protocol):
         afresh: `applied` reads None, and only `confirmed` is kept. False, and nothing
         written, when the session asks for something other than `replacing` by now."""
         ...
+
+    async def ask_again(self, session_id: SessionId, preset: PermissionPreset) -> bool:
+        """Have `preset`, which is confirmed, applied afresh: `applied` reads None until the
+        pass confirms it, and `confirmed` is kept. False, and nothing written, when `preset` is
+        not what the session asks for and was confirmed on."""
+        ...
+
+    async def keep_confirmed(
+        self,
+        session_id: SessionId,
+        preset: PermissionPreset,
+        *,
+        daemon: str,
+        applied_at: datetime | None,
+    ) -> bool:
+        """Put back the confirmation `ask_again` set aside, after the fresh apply did not take:
+        under the server and at the time it was made, with the apply's failure dropped. False,
+        and nothing written, when the session asks for another preset or was confirmed since."""
+        ...

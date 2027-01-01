@@ -1051,3 +1051,47 @@ async def test_both_surfaces_answer_a_pick_from_the_pane_and_in_the_same_words(t
     expected = "the pane is in bypass permissions" if draft else "now Ask me"
     bot = said["bot"].lower()
     assert expected.lower() in bot and said["console"].lower() in bot, said
+
+
+async def test_both_surfaces_say_that_the_mode_on_record_was_applied_again(settings):
+    """BL-211, for an agent whose pane is not read: the same words on both surfaces."""
+    from unittest.mock import patch
+
+    from remote_agents.application.permission_presets import PermissionChange
+
+    class Existing(Sessions):
+        state = PermissionState(PermissionPreset.ASK, PermissionPreset.ASK, "daemon-1", None)
+
+        async def list_sessions(self):
+            return (self.record,)
+
+        async def permission_change_refusal(self, session_id):
+            return None
+
+        async def change_session_permissions(self, session_id, preset):
+            return PermissionChange(True, preset, again=True)
+
+    sessions = Existing()
+    value = str(sessions.record.session_id)
+    bot = bot_for(settings, sessions)
+    question = await bot.sessions._live_permissions_question(value)
+    (picked,) = [
+        item
+        for row in question.keyboard
+        for item in row
+        if unmarked(unpadded(item.text)).startswith("Ask me")
+    ]
+    with patch.object(bot.sessions.callbacks, "claim_mutation", return_value=True):
+        reply = await bot.sessions._live_permissions_reply(f"ask:{value}", picked.callback_data, 1)
+    app = app_for(settings, sessions)
+    async with app.run_test() as pilot:
+        await app.show_detail(value)
+        await pilot.pause()
+        await app.screen.choose("permissions")
+        await pilot.pause()
+        await app.screen.choose("ask")
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        said = announcements(app)[-1]
+    assert "Ask me applied again" in unescape(reply["text"])
+    assert said == "Ask me applied again"

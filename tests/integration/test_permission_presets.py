@@ -639,3 +639,76 @@ async def test_snapshot_is_immutable_when_the_session_is_renamed(rig):
     assert await rig.bindings.for_session(original.record.session_id) == PermissionPreset.ASK
     with pytest.raises(sqlite3.IntegrityError, match="immutable"):
         rig.connection.execute("UPDATE session_permissions SET preset = ?", ("full_access",))
+
+
+async def test_picking_the_recorded_mode_sends_it_to_the_thread_again(tmp_path):
+    """BL-211 through the real store and the real pass: the daemon is sent the preset a second
+    time, on the conversation the pane shows."""
+    from types import SimpleNamespace
+
+    from remote_agents.application.permission_apply import (
+        ConversationResolution,
+        PermissionApplyPass,
+    )
+    from remote_agents.domain.models import SessionDisplayIdentity, SessionRecord, SessionState
+
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    try:
+        store, bindings = SQLiteSessionStore(connection), SQLitePermissionBindings(connection)
+        path = tmp_path / "config.toml"
+        path.write_text('[codex]\ndefault_permissions = "approve_for_me"\n')
+        record = SessionRecord(
+            SessionId.new(),
+            PROJECT,
+            CODEX,
+            SessionDisplayIdentity("fixture-project", "codex", "regular", 1),
+            SessionState.RUNNING,
+            datetime.now(UTC),
+        )
+        await store.save(record, permissions=PermissionPreset.ASK)
+        sent = []
+
+        class Daemon:
+            async def server_identity(self):
+                return "daemon-1"
+
+            async def apply(self, thread, preset, *, writable_roots=()):
+                sent.append((thread, preset))
+
+        async def conversation_of(_session):
+            return ConversationResolution("thread-1", proven_at=None)
+
+        apply_pass = PermissionApplyPass(
+            bindings,
+            sessions=store.list,
+            appliers={"codex": Daemon()},
+            resolve_conversation=conversation_of,
+        )
+
+        async def sleep(_seconds):
+            await apply_pass.run_once()
+
+        live = SimpleNamespace(
+            choices=(PermissionPreset.ASK, PermissionPreset.FULL_ACCESS), note=None
+        )
+        permissions = SessionPermissions(
+            PermissionSettings(
+                ConfigPermissionSetting(path),
+                profiles={CODEX: tuple(PermissionPreset)},
+                live_permissions={CODEX: live},
+                thread_addressed={CODEX},
+            ),
+            bindings,
+            store,
+            sleep=sleep,
+        )
+        await apply_pass.run_once()
+        await apply_pass.run_once()
+        assert sent == [("thread-1", PermissionPreset.ASK)]
+        outcome = await permissions.change(record.session_id, PermissionPreset.ASK)
+        assert outcome.changed and outcome.again
+        assert sent == [("thread-1", PermissionPreset.ASK)] * 2
+        await apply_pass.run_once()
+        assert len(sent) == 2
+    finally:
+        connection.close()
