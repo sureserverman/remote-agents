@@ -100,7 +100,8 @@ pair (WF-GROK-002) was measured in `docs/acceptance-grok-pairing.md`.
 - **Entry:** the bot's `Remote Control` section or `Grok Remote Control` page,
   `Phones asking Grok to pair`; or the console's Settings, `Grok · phones asking`.
 - **Preconditions:** Remote Control is not read as off. A phone signed in to the owner's Grok
-  account asked to pair with this computer.
+  account asked to pair with this computer. It can ask only while a Grok is open here: the
+  connection belongs to a running Grok. The short-lived one of step 1 closes too soon for that.
 - **Steps:**
   1. The press opens Grok's `/remote` panel, in an idle Grok session or a temporary one
      (WF-GROK-001), waits until Grok has read its devices, and closes it.
@@ -111,6 +112,7 @@ pair (WF-GROK-002) was measured in `docs/acceptance-grok-pairing.md`.
      and that code. The selection is moved down to it, and the key is sent only while its row is
      selected and the footer offers `Enter approve` and `x reject`.
   4. The panel is read until that phone no longer asks and, for an approval, is listed as paired.
+  5. When no phone asks, both surfaces say so, and that a Grok session must be open for one to ask.
 - **Postconditions:** the result says `Approved` or `Refused` with the phone's name only when that
   was read back. An approved phone stays paired until Remote Control is turned off.
 - **Side effects:** the switch's own reading is made new by each look. A temporary Grok session may
@@ -126,4 +128,4 @@ pair (WF-GROK-002) was measured in `docs/acceptance-grok-pairing.md`.
 - **Last verified:** 2027-01-01 on branch `agent-state`, by
   `tests/unit/adapters/agents/cursor/test_remote_pairing.py`,
   `tests/frontend_contract/test_grok_remote_control_row.py` and the panel recorded in
-  `docs/acceptance-grok-pairing.md`. The new buttons were not pressed against a real phone.
+  `docs/acceptance-grok-pairing.md`, which also says what the owner's phone showed.

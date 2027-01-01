@@ -668,6 +668,10 @@ def host_remote_control() -> HostRemoteControlSpec:
         requests=GrokPairingRequests(control),
         requests_title="Phones asking Grok to pair",
         requests_row="Grok · phones asking",
+        requests_need=(
+            "A phone can ask only while Grok is open on this computer, so open a Grok session "
+            "first."
+        ),
         title="Grok Remote Control",
         row="Grok · this computer",
         summary="Grok's Remote Control is switched in its own panel for this whole computer.",
@@ -687,8 +691,8 @@ def host_remote_control() -> HostRemoteControlSpec:
         explanations=MappingProxyType(
             {
                 HostConnection.CONNECTED: (
-                    "Grok's Remote Control is on for this computer. The reading comes from "
-                    "Grok's own panel."
+                    "Grok's Remote Control is on for this computer. A phone reaches it only while "
+                    "Grok is open here. The reading comes from Grok's own panel."
                 ),
                 HostConnection.DISABLED: "Grok's Remote Control is off for this computer.",
                 HostConnection.UNREACHABLE: (

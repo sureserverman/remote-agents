@@ -152,7 +152,6 @@ def pair_available(status: HostRemoteControlStatus | None, spec: HostRemoteContr
     return status.connection in _PAIRABLE
 
 
-NO_PHONES = "No phone asks to pair now. Ask on the phone first, then look again."
 PHONES_COMPARE = (
     "Approve only a phone that shows the same code. An approved phone can control this computer."
 )
@@ -164,6 +163,12 @@ def phones_offered(status: HostRemoteControlStatus | None, spec: HostRemoteContr
     if spec.requests is None:
         return False
     return status is None or status.connection is not HostConnection.DISABLED
+
+
+def no_phones(spec: HostRemoteControlSpec) -> str:
+    """What both surfaces say when no phone asks, with what this agent needs for one to ask."""
+    said = ("No phone asks to pair now.", spec.requests_need, "Ask on the phone, then look again.")
+    return " ".join(filter(None, said))
 
 
 def phone_names(requests: Sequence[PairingRequest]) -> tuple[str, ...]:

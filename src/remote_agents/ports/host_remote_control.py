@@ -164,7 +164,7 @@ class HostRemoteControlSpec:
     `launches_share_daemon` says that the provider's launches attach to the daemon a change
     restarts, so both hold `DaemonGuard`. `requests` answers a phone that asks to pair;
     `requests_title` then names the row that looks for one, and `requests_row` is that title in at
-    most 30 cells.
+    most 30 cells. `requests_need` is the sentence for what a phone needs before it can ask.
     """
 
     control: HostRemoteControl
@@ -178,6 +178,7 @@ class HostRemoteControlSpec:
     requests: HostRemoteControlRequests | None = None
     requests_title: str = ""
     requests_row: str = ""
+    requests_need: str = ""
 
 
 class CodexRemoteControlBusy(RuntimeError):

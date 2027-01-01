@@ -1132,13 +1132,14 @@ without answering: trust it in Grok, then press the row again.
 on; to turn it off move to the row, press `x`, then press Enter on `Remove this computer`. The
 panel reads `Off` afterwards. A temporary pane is not left running.
 
-**Approve or refuse a phone.** Ask from the phone first. Then press `Phones asking Grok to pair` in the
-bot, or `Grok · phones asking` in the console's Settings. Compare the code with the one on the phone
+**Approve or refuse a phone.** Open a Grok session first and leave it idle: a phone reaches this computer
+only while Grok is open on it, and Grok's app says so when none is. Ask from the phone. Then press
+`Phones asking Grok to pair` in the bot, or `Grok · phones asking` in the console's Settings. Compare the code with the one on the phone
 before you approve: an approved phone can drive this computer through Grok. The bot shows the codes in
 a message of its own and removes it at your next press. After a restart of the service, or a press on a
 notice or an old button, that message can stay: delete it yourself. Turning Remote Control off unpairs
-every phone. The buttons were built from the measured panel and were not yet pressed for a real phone
-(BL-173); Grok's own panel does the same by hand.
+every phone. Grok's own panel does the same by hand. The owner answered a real phone with the bot's
+buttons on 2027-01-01.
 
 ## Antigravity Remote Control
 

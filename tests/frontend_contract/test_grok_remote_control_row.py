@@ -203,6 +203,12 @@ async def test_both_surfaces_draw_the_state_and_when_it_was_last_read(surface, r
 
 
 @pytest.mark.parametrize(("surface", "detail"), DETAILS)
+async def test_both_surfaces_say_that_a_phone_needs_grok_open(surface, detail) -> None:
+    text = await detail(Switch(_status(HostConnection.CONNECTED, age=1.0)))
+    assert "only while Grok is open here" in text, (surface, text)
+
+
+@pytest.mark.parametrize(("surface", "detail"), DETAILS)
 async def test_both_surfaces_show_the_note_the_reading_carries(surface, detail) -> None:
     switch = Switch(
         _status(
@@ -412,6 +418,7 @@ async def test_a_phone_that_changed_since_it_was_shown_gets_no_answer(surface, a
 async def test_no_asking_phone_is_said_and_offers_nothing(surface, answers) -> None:
     shown, offered, told = await answers(_phones(PhonePane()), None)
     assert offered == [] and "No phone asks to pair now" in f"{shown} {told}", (surface, told)
+    assert "only while Grok is open on this computer" in f"{shown} {told}", (surface, told)
 
 
 @pytest.mark.parametrize(("surface", "answers"), ANSWERS)

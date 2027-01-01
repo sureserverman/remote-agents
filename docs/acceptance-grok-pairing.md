@@ -25,3 +25,17 @@ Pairing: measured
 - On the device row `x` refuses or removes the phone; on the first row `x` removes the computer. The
   footer must be read before the key, not only the row.
 - The remove confirmation has a line more while a phone is paired.
+
+## The bot's buttons and a real phone (2027-01-01, 7.8.0)
+
+The owner tried them on their own phone and told what happened. Nothing else was recorded.
+
+- **A Grok session open and idle:** the phone asked, and the bot's buttons answered it.
+- **No Grok session open:** the phone could not ask. It was told to make sure that Grok is running on the
+  computer. That sentence is not in this project. At 22:10 the service had opened its short-lived Grok,
+  read the panel as connected and closed it again.
+
+So the switch can read `Connected` while no phone can reach this computer. Grok's manual agrees: it
+speaks of "the Grok process that holds the Remote Control connection"
+(`22-permissions-and-safety.md`, 2.0.31). Not measured: Grok's shared background service
+(`features.shared_daemon`), which is not switched on here.

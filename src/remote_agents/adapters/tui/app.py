@@ -84,12 +84,12 @@ from remote_agents.application.commands import (
     ResumeCommand,
 )
 from remote_agents.application.host_remote_control import (
-    NO_PHONES,
     HostRemoteControlCommand,
     PairCommand,
     PairingAction,
     PairingProposal,
     PhoneAnswerCommand,
+    no_phones,
     phone_answer_word,
 )
 from remote_agents.application.permission_apply import permissions_notice
@@ -2479,7 +2479,7 @@ class RemoteAgentsTui(App[AttachRequest | None]):
             async with screen.awaiting(f"{control.spec.title}: looking for phones…"):
                 look = await control.waiting_phones()
             if not look.requests:
-                screen.announce(look.problem or NO_PHONES)
+                screen.announce(look.problem or no_phones(control.spec))
                 return
             try:
                 picked = await self._ask(HostPhonesModal(look, control.spec.requests_title)).wait()

@@ -32,7 +32,6 @@ from remote_agents.application.early_reset_setting import (
 from remote_agents.application.errors import DuplicateCommandError
 from remote_agents.application.host_remote_control import (
     HOST_REMOTE_CONTROL_LABELS,
-    NO_PHONES,
     OPENCODE_PAIRING_GRANT_NOTE,
     OPENCODE_PAIRING_LOCAL_ONLY_NOTE,
     OPENCODE_PAIRING_SCOPE,
@@ -47,6 +46,7 @@ from remote_agents.application.host_remote_control import (
     host_remote_control_directions,
     host_remote_control_explanation,
     host_remote_control_timed_word,
+    no_phones,
     opencode_pairing_action_label,
     opencode_pairing_line,
     opencode_pairing_offer_text,
@@ -608,7 +608,7 @@ class SettingsScreens(ScreenActions):
         if look.requests:
             said += [*phone_names(look.requests), f"The code is below. {PHONES_COMPARE}"]
         elif not said:
-            said = [NO_PHONES]
+            said = [no_phones(spec)]
         return self._message(
             f"{_heading(SectionKey.REMOTE, spec.requests_title)}\n" + "\n".join(map(escape, said)),
             tuple(rows),
