@@ -60,6 +60,9 @@ _MARKED = {
     "Antigravity · this computer": "agy",
 }
 
+#: Longer than the limits pane's own refresh (60 seconds), which is what corrects the bar.
+_AGREE_BOUND = 90.0
+
 
 @pytest.fixture(scope="module")
 def drill() -> Iterator[_Drill]:
@@ -97,6 +100,15 @@ def _remote_control_words(screen: str) -> dict[str, str]:
         if found:
             words[_MARKED[found.group(1)]] = found.group(2).strip()
     return words
+
+
+def _bar_says_what_settings_says(drill: _Drill) -> bool:
+    """Each surface reads on its own, so on a slow machine one corrects itself before the other."""
+    words = _remote_control_words(drill.screen())
+    if len(words) != len(_IN_THE_BAR):
+        return False
+    said = " · ".join(f"{name} {words[name]}" for name in _IN_THE_BAR.values())
+    return f"Remote Control  {said}  " in drill.bar()
 
 
 # --- the drill ---------------------------------------------------------------------------------
@@ -141,19 +153,12 @@ def test_the_bar_s_remote_control_words_equal_the_settings_lines(drill) -> None:
     drill.focus("feed")
     drill.press("F2")
 
-    def settings_open() -> str | None:
-        screen = drill.screen()
-        return screen if len(_remote_control_words(screen)) == len(_IN_THE_BAR) else None
-
-    screen = _wait(settings_open)
-    assert screen, drill.screen()
-    words = _remote_control_words(screen)
-    bar = drill.bar()
+    agreed = _wait(lambda: _bar_says_what_settings_says(drill), bound=_AGREE_BOUND)
+    bar, screen = drill.bar(), drill.screen()
     drill.press("Escape")
-
-    said = " · ".join(f"{name} {words[name]}" for name in _IN_THE_BAR.values())
-    assert f"Remote Control  {said}  " in bar, (bar, words)
     drill.resize(200, 50)
+
+    assert agreed, f"the bar and Settings never agreed.\nbar: {bar}\nSettings:\n{screen}"
 
 
 def test_the_compact_bar_at_100_has_no_f11(drill) -> None:
