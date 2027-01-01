@@ -108,17 +108,32 @@ def test_the_matrix_runs_on_both_supported_operating_systems() -> None:
     assert job["strategy"]["fail-fast"] is False
 
 
+def test_ci_runs_on_a_pull_request_and_by_hand_and_at_no_other_time() -> None:
+    """A push to `main` or a tag repeats a run on a commit that has passed (BL-243, BL-245).
+
+    A release is proven by one manual run on its branch, before the merge. A tag is never moved,
+    so a failure on the tag's own run came too late to act on.
+    """
+    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    triggers = workflow[True]  # PyYAML reads the bare key `on` as boolean True
+
+    assert set(triggers) == {"pull_request", "workflow_dispatch"}
+    assert triggers["pull_request"] is None, "a filter would leave some pull requests untested"
+    assert set(workflow["jobs"]) == {"lint", "planning", "suites"}
+    for name, job in workflow["jobs"].items():
+        assert 0 < job.get("timeout-minutes", 0) <= 60, f"{name} keeps GitHub's 6-hour default"
+    assert workflow["concurrency"]["cancel-in-progress"] is True
+
+
 def test_macos_runs_only_on_a_manual_run_that_asks_for_it() -> None:
     """The macOS leg costs ten Linux minutes a minute; it runs where the two-OS claim is made.
 
-    November 2026: the macOS leg on every push was 96% of this repository's Actions usage. Since
-    2026-12-31 a tag does not run it either: a tag is never moved, so its failure came too late.
+    November 2026: the macOS leg on every push was 96% of this repository's Actions usage.
     """
     workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
     triggers = workflow[True]  # PyYAML reads the bare key `on` as boolean True
     excluded = workflow["jobs"]["suites"]["strategy"]["matrix"]["exclude"]
 
-    assert triggers["push"] == {"branches": ["main"], "tags": ["v*"]}
     assert triggers["workflow_dispatch"] == {
         "inputs": {
             "macos": {

@@ -1431,7 +1431,7 @@ def _resolve_serve_secrets(
     enforced 0600, owner and regular-file-ness on it, by the same POSIX calls on both platforms.
     That used to end "no test runs on Darwin yet, so that is a claim about the code, not a
     measured one". It is measured now: the two-OS CI matrix runs `tests/integration` -- which
-    holds `test_secret_sources.py` -- on `macos-latest` on every push, and the macOS acceptance
+    holds `test_secret_sources.py` -- on `macos-latest` in a manual run, and the macOS acceptance
     drill onboarded a real Mac whose credential file `require_private_environment` accepted.
 
     **A partial environment refuses rather than falling back**, and that distinction is the

@@ -136,3 +136,23 @@ def test_a_rollback_below_the_floor_is_found_however_it_is_worded() -> None:
         assert _below_the_floor(passage), passage
     assert _below_the_floor("**Rolling back below 0.84.0:** finish the sessions") == []
     assert _below_the_floor("Rolling back 0.81.0 to 0.80.0: take the plugin out") == []
+
+
+def test_a_release_waits_for_one_ci_run_on_its_branch_and_cites_it() -> None:
+    """A push to `main` and a tag start no run, so the runbook may send nobody to wait for one."""
+    runbook = (_ROOT / "docs" / "operator-runbook.md").read_text(encoding="utf-8")
+    steps = " ".join(_section(runbook, "### Cutting a release").split())
+
+    in_order = [
+        "git push origin <branch>",
+        "gh workflow run ci.yml --ref <branch>",
+        "Wait for that run",
+        "git merge --ff-only",
+        "git push origin main",
+        "gh run list --commit",
+        "git push origin vX.Y.Z",
+    ]
+    places = [steps.find(step) for step in in_order]
+    assert -1 not in places and places == sorted(places), dict(zip(in_order, places, strict=True))
+    assert "-f macos=true" in steps
+    assert steps.lower().count("wait for") == 1, "a release waits for one run only"

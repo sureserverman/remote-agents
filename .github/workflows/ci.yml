@@ -1,15 +1,16 @@
 # The two-OS matrix, and the first CI this repository has had.
 #
-# What it proves: the portable suites pass on both supported operating systems from one commit.
-# Both operating systems run only on a manual run with `macos` ticked; a push to `main`, a pull
-# request, a release tag (`v*`) and a manual run without the tick run Linux only. A macOS minute
-# costs ten Linux minutes, and in November 2026 the macOS leg was 96% of this repository's
-# Actions usage -- so a commit is proven on Linux, and the two-OS claim is made by hand, on the
-# branch, before a release that needs it (docs/operator-runbook.md, "Cutting a release"). A tag
-# is never moved, so a macOS failure on a tag's own run came too late to act on.
-# That is the gap it exists to close -- until sub-plan 1 the codebase had four Linux-coupled
-# sites and no way to notice a fifth, because every test run happened on the same Ubuntu
-# workstation.
+# What it proves, and when: the portable suites pass on a clean machine, which the workstation is
+# not (no login, `TERM=dumb`, a symlinked `/tmp`). It runs on a pull request and by hand, and at no
+# other time. A release starts it by hand on its branch, waits for it once, and cites that run
+# (docs/operator-runbook.md, "Cutting a release"); one that skips it ships unproven here. Going to
+# `main` or being tagged starts nothing: the commit has passed by then, and a tag is never moved,
+# so a failure on the tag's own run came too late to act on.
+# Both operating systems run only on a manual run with `macos` ticked; a pull request and a manual
+# run without the tick run Linux only. A macOS minute costs ten Linux minutes, and in November 2026
+# the macOS leg was 96% of this repository's Actions usage.
+# The two-OS run closes one more gap: until sub-plan 1 the codebase had four Linux-coupled sites
+# and no way to notice a fifth, because every test run happened on the same Ubuntu workstation.
 #
 # WHAT IT DELIBERATELY DOES NOT PROVE, because a hosted runner cannot: that a launchd agent
 # bootstraps into a `gui/<uid>` domain and survives a logout. A GitHub runner has no console
@@ -20,11 +21,6 @@
 name: CI
 
 on:
-  # `main` and release tags only: a feature branch runs once, through its pull request, instead
-  # of twice (push + pull_request) for every commit.
-  push:
-    branches: [main]
-    tags: ['v*']
   pull_request:
   workflow_dispatch:
     inputs:
@@ -33,8 +29,8 @@ on:
         type: boolean
         default: false
 
-# A second push supersedes a first: the question this workflow answers is about the commit, and
-# an answer about a commit that has been replaced is not worth a runner.
+# A second run on a ref supersedes a first: the question this workflow answers is about the
+# commit, and an answer about a commit that has been replaced is not worth a runner.
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true

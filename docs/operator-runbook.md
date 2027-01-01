@@ -289,12 +289,16 @@ that number; `test_the_release_version_agrees_across_all_mirrors` fails when the
    `uv run --locked ruff format --check .`), both suites (`uv run --locked pytest -q -n 3
    --timeout=300 tests` and `bash planning/scripts/run-tests.sh`) and the parity sweep
    (`python3 planning/scripts/check-host-parity.py --committed`).
-3. Run `ci.yml` by hand on the branch. Tick `macos` (`gh workflow run ci.yml --ref <branch> -f
-   macos=true`) for a release that changes macOS code: the macOS leg runs nowhere else, and not on
-   the tag.
-4. Merge into `main`, push `main`, and wait for its CI to pass. Do this before the tag: Claude Code,
-   Codex, Grok and the bootstrap one-liner read `main`, while `upgrade` offers a tag the moment it
-   is pushed.
+3. Push the branch (`git push origin <branch>`) and start CI on it by hand:
+   `gh workflow run ci.yml --ref <branch>`. Add `-f macos=true` for a release that changes macOS
+   code, and once per plan: macOS runs nowhere else. Wait for that run. It is the only one a release
+   gets, and it checks what this workstation cannot: a clean machine.
+4. Fast-forward `main` (`git merge --ff-only <branch>`), push it (`git push origin main`) and go
+   straight on to the tag. `main` is now the commit that passed, and neither push starts another
+   run: cite the one from step 3 (`gh run list --commit <sha>`). If `main` cannot be fast-forwarded,
+   bring it into the branch and go back to step 2, because that makes a new tree. `main` goes before
+   the tag: Claude Code, Codex, Grok and the bootstrap one-liner read `main`, while `upgrade` offers
+   a tag the moment it is pushed.
 5. Tag that commit, then push the tag by name: `git push origin vX.Y.Z`, never `--tags`.
 
 The 42 `planning--v*` tags are the plugin's releases up to 6.2.0, from when it had a repo of its own.
