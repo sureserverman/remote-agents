@@ -35,7 +35,7 @@ from remote_agents.adapters.tmux.runtime import AsyncTmuxRunner, TmuxTerminal
 from remote_agents.domain.conversations import ProviderConversationId, ResolvedConversation
 from remote_agents.domain.models import ProfileId, ProjectId, SessionId
 from remote_agents.domain.profiles import closed_profiles
-from remote_agents.ports.agent_usage import ContextWindow, UsageQuery
+from remote_agents.ports.agent_usage import AgentUsage, ContextWindow, SessionSpend, UsageQuery
 
 PI = ProfileId("pi")
 PROJECT = ProjectId("stand-in")
@@ -97,8 +97,15 @@ class Drill:
 
     def reported_context(self, session_id: SessionId) -> ContextWindow | None:
         """How full the conversation is as Pi's extension left it, and not as the pane shows it."""
+        return self._reported(session_id).context
+
+    def reported_spend(self, session_id: SessionId) -> SessionSpend | None:
+        """What the conversation used, as Pi's extension left it."""
+        return self._reported(session_id).spend
+
+    def _reported(self, session_id: SessionId) -> AgentUsage:
         query = UsageQuery(PI, self.project, datetime.now(UTC), session_id=str(session_id))
-        return self._pi.usage.read(query).context  # type: ignore[union-attr]
+        return self._pi.usage.read(query)  # type: ignore[union-attr,return-value]
 
     async def screen(self, session_id: SessionId, shows: Callable[[str], bool]) -> str:
         """The pane once it is idle and `shows` it, within twenty seconds."""

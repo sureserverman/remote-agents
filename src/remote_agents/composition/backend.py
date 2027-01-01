@@ -6,7 +6,7 @@ import asyncio
 import logging
 import sqlite3
 import threading
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from functools import partial
@@ -336,6 +336,7 @@ def _usage_reader(
     screen_context: Callable[[SessionId], Awaitable[ContextWindow | None]] | None = None,
     on_screen: frozenset[str] = frozenset(),
     conversation_of: Callable[[SessionId], str | None] = lambda _session_id: None,
+    held_by: Callable[[SessionRecord], str | None] = lambda record: record.resume_source_id,
 ) -> Callable[[SessionId], Awaitable[AgentUsage | None]]:
     """Bind the provider usage readers to the two things only the root knows.
 
@@ -397,19 +398,41 @@ def _usage_reader(
             return None
         if workspace is None:
             return None
-        # The conversation the pane is known to hold now, before the one it was started with: after
-        # `/clear`, and with two sessions in one folder, only the first is this session's.
-        conversation = await asyncio.to_thread(conversation_of, record.session_id)
         query = UsageQuery(
             record.profile_id,
             workspace,
             record.created_at,
-            conversation or record.resume_source_id,
+            await asyncio.to_thread(held_by, record),
             session_id=str(record.session_id),
         )
         return await asyncio.to_thread(readers.read, query)
 
     return read
+
+
+def build_held_conversation(
+    activity_directory: Path, bound_by_thread: Collection[str]
+) -> Callable[[SessionRecord], str | None]:
+    """The conversation a session holds now: after `/clear` it is not the one it was started with.
+
+    An agent's own hook names it with a mark. Where one daemon runs every pane's hooks a mark is
+    placed by folder and time, and may be another pane's: there only the thread that the pane itself
+    named counts (`build_conversation_resolution`).
+    """
+    marks = FileConversationMarks(activity_directory)
+
+    def held_by(record: SessionRecord) -> str | None:
+        session = str(record.session_id)
+        try:
+            if str(record.profile_id) in bound_by_thread:
+                held = thread_of(activity_directory, session)
+            else:
+                held = marks.latest(session)
+        except (OSError, UntrustedBinding):
+            held = None
+        return held or record.resume_source_id
+
+    return held_by
 
 
 def _unreported_reader(
@@ -1125,6 +1148,7 @@ def compose_backend(
             screen_context=runtime.terminal.screen_context,
             on_screen=profiles_read_off_the_screen(descriptors),
             conversation_of=conversation_of,
+            held_by=build_held_conversation(paths.activity_directory, thread_hooks),
         ),
         git_summary=(
             None

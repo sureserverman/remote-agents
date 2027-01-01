@@ -17,8 +17,10 @@ from backends import SessionUseCaseDouble, backend_for
 from bot_screens import joined
 from surfaces import surface_pairs
 
+from remote_agents.adapters.agents.thread_binding import consume_nonce, mint_nonce
+from remote_agents.adapters.agents.turn_markers import FileConversationMarks
 from remote_agents.adapters.telegram.service import build_private_bot
-from remote_agents.composition.backend import _usage_reader
+from remote_agents.composition.backend import _usage_reader, build_held_conversation
 from remote_agents.domain.models import (
     ProfileId,
     ProjectId,
@@ -205,12 +207,9 @@ async def test_a_context_looked_for_on_the_pane_does_not_cost_the_spend() -> Non
     assert seen.context is not None and seen.context.used_tokens == 830_000
 
 
-@pytest.mark.parametrize("named", ["now", None])
-async def test_the_figures_are_of_the_conversation_the_session_holds_now(named) -> None:
+async def test_the_figures_are_of_the_conversation_the_session_holds_now() -> None:
     """After `/clear` the conversation it was resumed from is another one, with its own spend."""
-    record = replace(
-        _record("claude"), resume_profile_id=ProfileId("claude"), resume_source_id="then"
-    )
+    record = _resumed("claude")
     asked: list[str | None] = []
 
     async def get(_session_id: SessionId) -> SessionRecord:
@@ -223,8 +222,42 @@ async def test_the_figures_are_of_the_conversation_the_session_holds_now(named) 
         SimpleNamespace(get=get),  # type: ignore[arg-type]
         folder,
         SimpleNamespace(read=lambda query: asked.append(query.resume_source_id)),  # type: ignore[arg-type]
-        conversation_of=lambda _session_id: named,
+        held_by=lambda _record: "now",
     )
     await read(record.session_id)
 
-    assert asked == [named or "then"]
+    assert asked == ["now"]
+
+
+THREAD = "01a2c379-de18-7cb1-af49-e14c9b1957fd"
+THREAD_OF_ANOTHER = "01a2c379-de18-7cb1-af49-000000000000"
+
+
+def _resumed(profile: str) -> SessionRecord:
+    return replace(
+        _record(profile), resume_profile_id=ProfileId(profile), resume_source_id="resumed"
+    )
+
+
+def test_an_agents_own_hook_names_the_conversation_its_pane_holds(tmp_path: Path) -> None:
+    held = build_held_conversation(tmp_path, frozenset({"codex"}))
+    record = _resumed("claude")
+    assert held(record) == "resumed"
+
+    FileConversationMarks(tmp_path).record(str(record.session_id), "cleared")
+
+    assert held(record) == "cleared"
+
+
+def test_a_mark_placed_by_folder_never_names_a_codex_panes_conversation(tmp_path: Path) -> None:
+    """A second `codex` in the same folder can leave its thread as this session's mark. Only what
+    the pane said of itself names one."""
+    held = build_held_conversation(tmp_path, frozenset({"codex"}))
+    record = _resumed("codex")
+    FileConversationMarks(tmp_path).record(str(record.session_id), THREAD_OF_ANOTHER)
+    assert held(record) == "resumed"
+
+    nonce = mint_nonce(tmp_path, str(record.session_id))
+    assert consume_nonce(tmp_path, str(record.session_id), nonce, THREAD) is None
+
+    assert held(record) == THREAD

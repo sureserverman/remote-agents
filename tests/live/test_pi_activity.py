@@ -30,7 +30,7 @@ from remote_agents.domain.models import (
     SessionState,
 )
 from remote_agents.ports.agent_activity import ActivityKind, AgentActivity
-from remote_agents.ports.agent_usage import ContextWindow
+from remote_agents.ports.agent_usage import ContextWindow, SessionSpend
 from remote_agents.ports.terminal import PromptOutcome
 from remote_agents.ports.turn_interrupt import InterruptOutcome
 
@@ -95,10 +95,12 @@ async def test_a_turn_is_told_as_started_and_finished_and_new_moves_the_conversa
         await drill.screen(session_id, lambda shown: ANSWER in shown)
         assert await drill.terminal.screen_context(session_id) == ContextWindow(1_280, 128_000)
         assert drill.reported_context(session_id) == ContextWindow(1_280, 128_000)
+        assert drill.reported_spend(session_id) == SessionSpend(1_200, 80, 0.0048)
 
         await drill.terminal.send_prompt(session_id, "/new")
         await drill.screen(session_id, lambda shown: ANSWER not in shown)
         assert drill.reported_context(session_id) == ContextWindow(0, 128_000)
+        assert drill.reported_spend(session_id) is None, "the new conversation used nothing yet"
         await drill.terminal.send_prompt(session_id, "hello again")
         assert (await _told(drill)).kind is ActivityKind.COMPLETED
 
@@ -151,6 +153,8 @@ async def test_the_context_is_known_where_the_footer_is_cut_off_and_not_after_a_
         await drill.terminal.send_prompt(session_id, "/compact")
         await drill.screen(session_id, lambda shown: "?/128k" in shown)
         assert drill.reported_context(session_id) is None
+        spend = drill.reported_spend(session_id)
+        assert spend is not None and spend.tokens_in > 2 * 1_200, "two turns and the summary"
 
 
 async def test_interrupt_sends_nothing_while_a_list_is_open_under_the_box(tmp_path: Path) -> None:

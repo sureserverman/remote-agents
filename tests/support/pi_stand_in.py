@@ -31,6 +31,8 @@ _SLOW_WORDS = 40
 
 _PROVIDER = "stand-in"
 _MODEL = "stand-in-model"
+_PRICES = {"input": 2, "output": 30, "cacheRead": 0.5, "cacheWrite": 7}
+"""Dollars for a million tokens: one answer, of 1200 in and 80 out, costs $0.0048."""
 
 
 class StandInModel(ThreadingLoopbackServer):
@@ -125,7 +127,9 @@ def pi_agent_folder(root: Path, address: str) -> dict[str, str]:
         "api": "openai-completions",
         "apiKey": "not-a-key",
         "compat": {"supportsDeveloperRole": False, "supportsReasoningEffort": False},
-        "models": [{"id": _MODEL, "contextWindow": 128000, "maxTokens": 4096}],
+        "models": [
+            {"id": _MODEL, "contextWindow": 128000, "maxTokens": 4096, "cost": _PRICES},
+        ],
     }
     settings = {"defaultProvider": _PROVIDER, "defaultModel": _MODEL}
     (root / "models.json").write_text(json.dumps({"providers": {_PROVIDER: provider}}))
