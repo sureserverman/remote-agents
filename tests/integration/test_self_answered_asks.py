@@ -499,10 +499,23 @@ def test_only_grok_declares_it() -> None:
 # --- a Claude helper's question the bot cannot show (BL-207) -----------------------------------
 
 
-@pytest.mark.parametrize("characters", (4000, 40), ids=("too long", "short"))
-async def test_a_helper_is_held_only_for_a_question_the_bot_can_show(tmp_path, characters) -> None:
+@pytest.mark.parametrize(
+    ("tool", "content", "held"),
+    (
+        ("Write", "x" * 4000, False),
+        ("Write", '"' * 600, False),
+        ("Write", "<&>" * 350, False),
+        ("mcp__" + "a" * 90, "x", False),
+        ("Write", "x" * 40, True),
+    ),
+    ids=("too long", "quotes", "markup", "a long tool name", "short"),
+)
+async def test_a_helper_is_held_only_for_a_question_the_bot_can_show(
+    tmp_path, tool, content, held
+) -> None:
     """A real hook, the service's fast check, and the notice. Claude draws a helper's question
-    only once its hook has left, so a hook that leaves is a pane that asks."""
+    only once its hook has left, so a hook that leaves is a pane that asks. Quotes and markup
+    take several characters of a message each."""
     from ask_phone import AskPhone, AskSessions
     from claude_ask import BASH, ClaudePane, ended, run_hook, until
 
@@ -515,8 +528,8 @@ async def test_a_helper_is_held_only_for_a_question_the_bot_can_show(tmp_path, c
     phone = AskPhone(AskSessions("claude", ClaudeAskAnswers(spool, ClaudePane())))
     session = str(phone.sessions.record.session_id)
     FileTurnMarkers(spool).start(session, owner=BASH["session_id"])
-    given = {"file_path": "/a", "content": "x" * characters}
-    helper = {**BASH, "agent_id": "helper-1", "tool_name": "Write", "tool_input": given}
+    given = {"file_path": "/a", "content": content}
+    helper = {**BASH, "agent_id": "helper-1", "tool_name": tool, "tool_input": given}
     process = run_hook(spool, session, helper)
     composition = ServiceComposition(
         channels_over(phone.boundary), None, None, activity_directory=spool
@@ -530,7 +543,7 @@ async def test_a_helper_is_held_only_for_a_question_the_bot_can_show(tmp_path, c
         await service._acknowledge_helper_asks_once(composition)
         assert not composition.activity_wake.is_set(), "and once"
         await phone.notice()
-        if characters == 40:
+        if held:
             await asyncio.sleep(HELPER_ACK_SECONDS + 0.5)
             assert process.poll() is None, "a question that can be answered is waited on"
             assert "✅ Allow once" in phone.buttons

@@ -8,12 +8,7 @@ from uuid import UUID
 import pytest
 from ask_rule import AGENT, AskStore, ask_rule
 
-from remote_agents.application.ask_answers import (
-    AskAnswering,
-    AskOutcome,
-    AskReading,
-    can_be_answered_here,
-)
+from remote_agents.application.ask_answers import AskAnswering, AskOutcome, AskReading
 from remote_agents.application.reconcile import SessionLocks
 from remote_agents.domain.models import (
     SessionId,
@@ -310,12 +305,3 @@ async def test_a_question_that_could_not_be_read_is_not_one_that_ended() -> None
     assert looked.question is None and not looked.readable
     agent.unreadable, agent.form = False, None
     assert await rule.look(SESSION) == AskReading(None)
-
-
-@pytest.mark.parametrize(
-    ("text", "takes"),
-    ((("cp a b",), True), (("x" * 4000,), False), (("cp a\x07b",), False), ((), False)),
-    ids=("whole", "too long", "a hidden character", "nothing"),
-)
-def test_a_helper_is_asked_to_wait_only_for_what_can_be_shown_whole(text, takes) -> None:
-    assert can_be_answered_here("Write", text) is takes

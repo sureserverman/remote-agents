@@ -27,6 +27,7 @@ from remote_agents.application.owner_channel import (
     ScreenCheckResolved,
 )
 from remote_agents.ports.agent_activity import ActivityKind
+from remote_agents.ports.agent_control import PendingPermission
 
 
 @dataclass
@@ -78,6 +79,10 @@ class _Recording:
         self._maybe_raise()
         return self.holds
 
+    def can_answer(self, ask) -> bool:
+        self._maybe_raise()
+        return self.holds
+
     async def retire_line(self, session_id, kind, *, observed_at, note=None) -> bool:
         self.calls.append(("retire_line", (session_id, kind, observed_at, note)))
         self._maybe_raise()
@@ -118,6 +123,21 @@ def test_a_channel_that_raises_when_asked_what_it_holds_counts_as_holding_nothin
 
     lines = [record for record in caplog.records if record.levelno >= logging.ERROR]
     assert len(lines) == 1 and "first" in lines[0].getMessage()
+
+
+@pytest.mark.parametrize(
+    ("holds", "expected"), [((False, False), False), ((False, True), True), ((True, False), True)]
+)
+def test_an_ask_can_be_answered_when_any_channel_can(holds, expected) -> None:
+    channels = OwnerChannels(tuple(_Recording(str(i), holds=h) for i, h in enumerate(holds)))
+    assert channels.can_answer(PendingPermission("", "Bash", ("ls",))) is expected
+
+
+def test_a_channel_that_raises_answers_no_ask_and_its_words_are_not_logged(caplog) -> None:
+    channels = OwnerChannels((_Recording("first", raises=True),))
+    with caplog.at_level(logging.DEBUG, logger="remote_agents.application.owner_channel"):
+        assert channels.can_answer(PendingPermission("", "Bash", ("ls",))) is False
+    assert "RuntimeError" in caplog.text and "refused" not in caplog.text
 
 
 _AT = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)

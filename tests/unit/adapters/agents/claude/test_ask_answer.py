@@ -67,8 +67,13 @@ def hook(activity: Path):
 
 
 def _ask(activity: Path) -> int | None:
+    return _inode(activity / "asks" / f"{SESSION}.ask")
+
+
+def _inode(path: Path) -> int | None:
+    """None while a newer ask is taking the place of an older one, too."""
     try:
-        return (activity / "asks" / f"{SESSION}.ask").stat().st_ino
+        return path.stat().st_ino
     except OSError:
         return None
 
@@ -495,9 +500,9 @@ def helper_hook(activity: Path):
 
     def start(agent_id: str = "helper-1"):
         path = _helper_ask(activity, agent_id)
-        before = path.stat().st_ino if path.exists() else None
+        before = _inode(path)
         started.append(run_hook(activity, SESSION, {**BASH, "agent_id": agent_id}))
-        until(lambda: path.exists() and path.stat().st_ino != before)
+        until(lambda: _inode(path) not in (None, before))
         return started[-1]
 
     yield start

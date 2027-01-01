@@ -93,6 +93,9 @@ class RecordingChannel:
         self.settled.append((session_id, kind, observed_at))
         return True
 
+    def can_answer(self, ask) -> bool:
+        return True
+
 
 def recording_channels(**routes: Any) -> OwnerChannels:
     """`OwnerChannels` over one `RecordingChannel` built from `routes`."""

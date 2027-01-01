@@ -13,6 +13,7 @@ import logging
 from collections.abc import Awaitable, Callable, Sequence
 from datetime import datetime
 
+from remote_agents.adapters.telegram.ask_notice import request_markup
 from remote_agents.adapters.telegram.service import PrivateBotBoundary, run_private_bot
 from remote_agents.application.owner_channel import (
     BindingNotice,
@@ -28,6 +29,7 @@ from remote_agents.application.schedules import FireReport
 from remote_agents.application.screen_checks import ScreenCheckAlert
 from remote_agents.config import TelegramSecrets
 from remote_agents.ports.agent_activity import ActivityKind, AgentActivity
+from remote_agents.ports.agent_control import PendingPermission
 
 _LOG = logging.getLogger(__name__)
 
@@ -208,6 +210,10 @@ class TelegramChannel:
         self, session_id: str, kind: ActivityKind, *, observed_at: datetime
     ) -> bool:
         return await self.boundary.notifier.line_settled(session_id, kind, observed_at=observed_at)
+
+    def can_answer(self, ask: PendingPermission) -> bool:
+        """Only what a message holds whole has buttons, on the notice and on the page."""
+        return request_markup(ask) is not None
 
     def holding(self) -> bool:
         """Whether the restart notice is still held -- the one notice the engine's startup loop

@@ -99,7 +99,6 @@ from remote_agents.application.activity import (
     drain_activity,
     settling,
 )
-from remote_agents.application.ask_answers import can_be_answered_here
 from remote_agents.application.backend import (
     CLOSE_TIMEOUT_SECONDS,
     DRAIN_TIMEOUT_SECONDS,
@@ -199,7 +198,7 @@ from remote_agents.ports.agent_activity import (
     ActivityKind,
     AgentActivity,
 )
-from remote_agents.ports.agent_control import TurnRunning, guarded_send
+from remote_agents.ports.agent_control import PendingPermission, TurnRunning, guarded_send
 from remote_agents.ports.agent_usage import AgentLimits
 from remote_agents.ports.ask_spool import acknowledge_helper_asks, waiting_ask
 from remote_agents.ports.folder_bindings import FolderBindings
@@ -2260,7 +2259,7 @@ async def _acknowledge_helper_asks_periodically(
 async def _acknowledge_helper_asks_once(composition: ServiceComposition) -> None:
     """Acknowledge each live helper's ask and wake the activity pass once for it (BL-181).
 
-    One that no surface can show whole is not acknowledged, so that the pane asks; the owner is
+    One that no channel can show whole is not acknowledged, so that the pane asks; the owner is
     told of it all the same.
 
     A wake is remembered by the ask file's name and the ask's own token: a helper asking again
@@ -2271,7 +2270,12 @@ async def _acknowledge_helper_asks_once(composition: ServiceComposition) -> None
     if spool is None:
         return
     try:
-        asks = acknowledge_helper_asks(spool, can_be_answered_here)
+        asks = acknowledge_helper_asks(
+            spool,
+            lambda tool, text: composition.channels.can_answer(
+                PendingPermission("", tool, text, asker="a helper")
+            ),
+        )
     except Exception:
         _LOG.exception("acknowledging helper asks failed")
         return

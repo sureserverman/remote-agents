@@ -26,6 +26,7 @@ from remote_agents.application.schedules import FireReport
 from remote_agents.application.screen_checks import ScreenCheckAlert
 from remote_agents.domain.models import SessionRecord
 from remote_agents.ports.agent_activity import ActivityKind, AgentActivity
+from remote_agents.ports.agent_control import PendingPermission
 from remote_agents.ports.message_relay import RelayResult
 
 _LOG = logging.getLogger(__name__)
@@ -143,6 +144,10 @@ class OwnerChannel(Protocol):
         """Whether that line has reached the owner and can still be changed. A channel that
         draws no such lines answers True."""
 
+    def can_answer(self, ask: PendingPermission) -> bool:
+        """Whether this channel would show that ask whole, with its answers. An agent is only
+        asked to wait for an answer that somebody can give (BL-207)."""
+
 
 class OwnerChannels:
     """Every wired channel, called in order.
@@ -248,6 +253,21 @@ class OwnerChannels:
                 _LOG.warning("the %s channel failed to take %s: %s", channel.name, what, error)
                 answer = False
         return answer
+
+    def can_answer(self, ask: PendingPermission) -> bool:
+        """Whether any channel would. One that raises is logged and would not, so the ask is
+        left to its pane."""
+        for channel in self._channels:
+            try:
+                if channel.can_answer(ask):
+                    return True
+            except Exception as error:  # by its type alone: its words may hold the request's
+                _LOG.warning(
+                    "the %s channel could not say whether it answers an ask: %s",
+                    channel.name,
+                    type(error).__name__,
+                )
+        return False
 
     def holding(self) -> bool:
         """Whether any channel still holds a notice. A channel that raises is logged and counts
