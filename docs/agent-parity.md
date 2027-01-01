@@ -27,6 +27,8 @@ reasons are below the table.
 | Answer a question of its own, with its options | **no** (DEC-192) | yes | yes | **no** (DEC-192) | **no** (DEC-217) | **no** (DEC-192) |
 | Answer its folder-trust question | yes | yes | **no** (DEC-079) | yes | yes | yes |
 | See how full its context is | yes, from its own files | yes, from its own files | yes, from its own files | yes, off its screen | yes, reported by this project's extension, or off its screen | yes, off its screen |
+| Shows what it used | yes, tokens and an estimated cost | yes, tokens; it states no cost | yes, tokens and cost | **no** (DEC-233) | yes, tokens and cost | **no** (DEC-233) |
+| Last answer on the bot | its pane's screen instead | yes, its own words | yes, its own words | its pane's screen instead | its pane's screen instead | its pane's screen instead |
 | See its account's limits | yes, from the source set in Settings | yes, always | yes, from the source set in Settings | yes, from the source set in Settings | **no** (DEC-193) | yes, from the source set in Settings |
 | A provider's key it stores can fill that provider's own limits row | **no** (DEC-200) | **no** (DEC-200) | yes | **no** (DEC-200) | yes | **no** (DEC-200) |
 | A usage limit is read off its screen | yes | yes | **no** (DEC-107) | **no** (BL-112) | **no** (BL-184) | **no** (BL-188) |
@@ -58,6 +60,7 @@ reasons are below the table.
 - **Answer a question of its own, with its options** (Claude, Grok, Antigravity): Its hook or its card takes Allow or Deny and no option. Pick one in the pane. DEC-192.
 - **Answer a question of its own, with its options** (Pi): This project's extension only reports and delivers messages. DEC-217.
 - **Answer its folder-trust question** (OpenCode): OpenCode asks no such question. DEC-079.
+- **Shows what it used** (Grok, Antigravity): It states no tokens and no cost of a session. DEC-233.
 - **See its account's limits** (Pi): Pi publishes none. It runs on whichever provider you log in to. DEC-193.
 - **A provider's key it stores can fill that provider's own limits row** (Claude, Codex, Grok, Antigravity): Only the keys OpenCode and Pi store are read. Each agent's own plan has a row whatever it stores. DEC-200.
 - **A usage limit is read off its screen** (OpenCode): A limit is read only from words that were measured, and OpenCode's were not. DEC-107.

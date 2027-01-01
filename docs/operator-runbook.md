@@ -2294,6 +2294,11 @@ at most ten seconds.
 > this computer. Before you go back
 > below 7.3.0, read *Rolling back below 7.3.0*.
 
+> **Upgrading to 7.4.0 or later: 7.4.0 needs `install-agent-hooks` for `pi`.** Run the `pi` line again, then
+> start each running Pi session again. Its extension now also says what the session used, which its page shows
+> (see *What a session used*). Until then `doctor` calls it `stale`, the page has no such line, and everything
+> else works as before. The other agents' hooks are the same as in 7.3.0.
+
 `--remove` takes any of them back out. For opencode that deletes the generated plugin file as
 well as its entry, and it deletes only a file carrying this project's own generated-file marker:
 anything else standing at that path is left alone. For claude the same install also wraps the
@@ -2675,6 +2680,36 @@ of a question is. A command may hold a password: then the page shows it too.
 No line while an agent works means that its hooks are old (`doctor` says `stale`), that the session started
 before they were renewed, or that it runs no tool just then. On Codex it can also be a tool that is neither a
 command nor a file change.
+
+#### What a session used
+
+The session's page says what the session used so far, on the bot and in the console (DEC-233, since 7.4.0):
+`Used: 412k in, 38k out · $1.84`. *In* is what the model read for the first time, without what came from its
+cache. *Out* is all it wrote. Helper agents are counted in.
+
+| Agent | Tokens | Cost |
+|---|---|---|
+| Claude | from its transcript | with `~`: Claude's own estimate, which on a subscription nobody is billed |
+| Codex | from its session file | none: Codex states none |
+| OpenCode | from its database | its own figure |
+| Pi | from our extension | its own figure |
+| Grok, Antigravity | no line: they state neither | |
+
+Where each figure comes from was measured: [acceptance-session-spend](acceptance-session-spend.md).
+
+#### An agent's last answer
+
+On the bot, `⋯ More` → **Last answer** sends what the agent last answered (DEC-234, since 7.4.0). Codex and
+OpenCode are asked for it ([measured](acceptance-last-answer.md)). For Claude, Grok, Pi and Antigravity you get
+the pane's screen, and the message says so. A long answer is cut to 500 lines or 128 KiB, and its end is
+kept. The text is read at your press and kept in no file, log or Feed line on this computer. It does go to
+Telegram, as a screen sent by Inspect does.
+
+"The agent could not be reached" means that Codex's daemon or the session's OpenCode server did not answer
+within five seconds. "It is not certain which conversation this session shows" means that the pane has left
+the conversation the session was proven to hold, as after `/new`. Inspect shows the screen in both cases.
+
+#### Codex questions told by the pane's title
 
 A Codex question that only the pane's title shows is told too when it comes right after one that the
 daemon told. After a daemon-told question the service looks again within ten seconds, until it has seen

@@ -110,3 +110,29 @@ documents, so each end of its turn is a finish. Human review is still required b
   `tests/frontend_contract/test_current_step_surfaces.py`,
   `tests/security/test_current_step_is_never_kept.py` and, with the real Codex, OpenCode, Pi and Claude and
   a stand-in model, `tests/live/test_current_step_live.py`. Antigravity was not run.
+
+## WF-TURN-004 — The page says what the session used
+
+- **Entry:** The owner opens a session's page, on the bot or in the console.
+- **Preconditions:** The agent states what a session used: Claude, Codex, OpenCode and Pi do, Grok and
+  Antigravity do not. Pi does with the extension of 7.4.0 or later.
+- **Steps:**
+  1. The agent's own figures of this conversation are read, with its helper agents'.
+  2. The page shows one line: `Used: 412k in, 38k out · $1.84`.
+  3. Codex states no cost: `Used: 412k in, 38k out`. Claude calls its cost an estimate: `~$1.84`.
+- **Postconditions:** None. The line is a fact of the page and no notice.
+- **Side effects:** None.
+- **Failure states:**
+  - The agent has stated nothing yet, or its figures cannot be read: no line, and the rest of the page is
+    as it was.
+  - For a moment after Claude's `/clear` the old cost can stand beside the new tokens.
+  - Helpers of a Codex conversation older than 30 days are not in its total.
+- **Invariants:**
+  - *In* is what the model read for the first time: cache writes with it, cache reads not. *Out* is all it
+    wrote, reasoning included. That holds for every agent.
+  - A cost is the agent's own figure. None is worked out here, and a cost of zero is not drawn.
+  - Both pages draw the same line.
+- **See also:** DEC-233; WF-TURN-003; the sources in `docs/acceptance-session-spend.md`.
+- **Last verified:** 2027-01-01 on branch `agent-state` (agent-state Sub-plan 3), by
+  `tests/frontend_contract/test_session_spend_surfaces.py` and
+  `tests/provider_contract/test_session_spend_contracts.py`.

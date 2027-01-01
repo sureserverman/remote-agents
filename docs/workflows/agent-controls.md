@@ -319,3 +319,36 @@ still required before these become canonical.
   `tests/unit/adapters/agents/codex/test_compact.py`,
   `tests/unit/adapters/agents/opencode/test_compact.py`, and on the real OpenCode 2.6.7 and Codex
   0.180.0 with a stand-in model, `tests/live/test_compact.py`.
+
+## WF-CTRL-007 — Read an agent's last answer on the bot
+
+- **Entry:** The session's screen on the bot → `⋯ More` → `Last answer`. The console has no such row: the
+  pane is beside its list.
+- **Preconditions:** The session is RUNNING. The row is there for every agent.
+- **Steps:**
+  1. One press acts. No question is asked first (DEC-169).
+  2. Codex is asked on its daemon and OpenCode on the session's server, for five seconds at most. The
+     conversation must be the one the pane has proven and still shows (DEC-207).
+  3. The bot shows the last finished answer. One that does not fit the message is attached as
+     `last-answer.txt`.
+  4. Claude, Grok, Pi and Antigravity cannot be asked. The bot shows the pane's screen, as Inspect does,
+     under "This agent's answer is read from its screen".
+- **Postconditions:** The text is in the chat until the next screen replaces it, and nowhere on this
+  computer.
+- **Side effects:** The agent's words go to Telegram. An attachment cannot be forwarded, and is taken out of
+  the chat when its session leaves the screen.
+- **Failure states:** each has its own sentence, and the last two a button to Inspect:
+  - there is no answer yet;
+  - the agent could not be reached;
+  - it is not certain which conversation the session shows.
+- **Invariants:**
+  - An answer that is still being written is never shown, nor is one of a turn that failed or was
+    interrupted. Thoughts and the output of tools are left out.
+  - 500 lines and 128 KiB at most, as for Inspect. The end is kept, and a line says that the beginning is
+    cut.
+  - The answer is in no file, no log, no Feed line and not in the store.
+  - It is sent on a press alone: a notice that moves the screen down does not send it again.
+- **See also:** DEC-234, DEC-037; `docs/acceptance-last-answer.md`.
+- **Last verified:** 2027-01-01 on branch `agent-state` (agent-state Sub-plan 3), by
+  `tests/unit/adapters/telegram/test_inspection.py`, `tests/security/test_last_answer_is_never_kept.py`
+  and, with the real Codex and OpenCode and a stand-in model, `tests/live/test_last_answer_live.py`.

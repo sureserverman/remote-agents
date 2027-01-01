@@ -141,6 +141,23 @@ def _context(agent: ProviderDescriptor) -> str | None:
     return "yes, from its own files" if agent.usage is not None else None
 
 
+#: What each agent states of a session's use, which its usage reader passes on (DEC-233).
+_STATE_THEIR_SPEND = {
+    "claude": "yes, tokens and an estimated cost",
+    "codex": "yes, tokens; it states no cost",
+    "opencode": "yes, tokens and cost",
+    "pi": "yes, tokens and cost",
+}
+
+
+def _spend(agent: ProviderDescriptor) -> str | None:
+    return None if agent.usage is None else _STATE_THEIR_SPEND.get(str(agent.profile_id))
+
+
+def _last_answer(agent: ProviderDescriptor) -> str:
+    return "yes, its own words" if agent.last_answer else "its pane's screen instead"
+
+
 #: Whose usage reader is a constant "not reported", with no source to switch on instead.
 _PUBLISH_NO_LIMITS = ("pi",)
 
@@ -243,6 +260,8 @@ ROWS = (
     ),
     Row("Answer its folder-trust question", ("trust_dialog",), _has("trust_dialog")),
     Row("See how full its context is", ("usage", "context_screen"), _context),
+    Row("Shows what it used", ("usage",), _spend),
+    Row("Last answer on the bot", ("last_answer",), _last_answer),
     Row("See its account's limits", ("usage", "limits_source"), _limits),
     Row(
         "A provider's key it stores can fill that provider's own limits row",
@@ -328,6 +347,10 @@ GAPS: dict[tuple[str, tuple[str, ...]], tuple[str, str]] = {
     ("Answer its folder-trust question", ("opencode",)): (
         "DEC-079",
         "OpenCode asks no such question.",
+    ),
+    ("Shows what it used", ("cursor-agent", "agy")): (
+        "DEC-233",
+        "It states no tokens and no cost of a session.",
     ),
     (
         "A provider's key it stores can fill that provider's own limits row",

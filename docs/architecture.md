@@ -68,7 +68,7 @@ tests in `tests/architecture/`.
 (DEC-046), in declaration order, as derived from the type on 2026-12-18:
 `sessions`, `permission_presets`, `projects`, `conversations`, `catalogue`,
 `refresh_catalogue`, `profiles`, `capture`, `activity_feed`, `usage`, `git_summary`,
-`shared_server`, `limits`, `account_limits`, `close_usage_readers`, `last_words`, `mark_at`,
+`shared_server`, `limits`, `account_limits`, `close_usage_readers`, `last_words`, `last_answers`, `mark_at`,
 `forget_usage_records`, `pane_reconnect`, `host_pairing`, `host_remote_control`,
 `limit_accounts`, `remote_control_defaults`, `resume_after_limit`, `early_reset_notice`,
 `auto_rollover`, `resume_interrupted`, `state_events`, `schedules`, `rollovers`,
@@ -348,6 +348,15 @@ action on managed panes, and is built so the bot never decides anything about a 
 - How full a Pi session's context is comes from a file its extension writes in the session's inbox
   (`adapters/agents/pi/reported_context.py`, DEC-221), and from Pi's footer where there is none. The
   shared rule is `composition/backend.py: _usage_reader`: an agent's own reader before its screen.
+- What a session used is a `SessionSpend` (`ports/agent_usage.py`) on the same reading: the agent's own
+  tokens and cost, with its helpers', and one meaning of in and out for all (DEC-233). Each vertical's
+  `usage.py` reads it. Claude's cost comes with its context from the status-line hop (`statusline.py`), and
+  Pi's figures from its extension's file. Both pages draw it with `session_views.spend_line`.
+- An agent's last answer is no usage and no activity. `application/last_answer.py: LastAnswers` asks the
+  vertical's `LastAnswerReader` (`ports/last_answer.py`, declared as `ProviderDescriptor.last_answer` by Codex
+  and OpenCode) when the owner presses, and hands the text to the bot. The reader proves the conversation
+  with the looks of the message route. Nothing keeps the text (DEC-234,
+  `tests/security/test_last_answer_is_never_kept.py`).
 - The queue is `queued_prompts` in `ui.sqlite3` (DEC-090), not the watched domain store. The
   service's activity pass retries it on a `COMPLETED` activity only, then sweeps the rows of
   sessions that stopped or ended.
