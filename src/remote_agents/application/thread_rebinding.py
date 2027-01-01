@@ -19,7 +19,8 @@ thread, a restart included. A line nobody answered gives up and is told, like a 
 
 **What no pane claims** is foreign: nobody's to change, interrupt or answer. That is for good, so
 two answers do not say it. A pane that showed the thread and left it may go back, and a pane whose
-question waited long may have shown it meanwhile: each is asked once more when it has a turn.
+question waited long may have shown it meanwhile: each is asked once more when it has a turn. So
+is every other pane that had answered by then, because that turn may be its own by now.
 
 Only `serve` runs this (DEC-115).
 """
@@ -38,7 +39,13 @@ from remote_agents.application.thread_binding import SEEN_PATIENCE_SECONDS
 from remote_agents.domain.models import SessionId, SessionRecord, SessionState
 from remote_agents.ports.loaded_threads import LoadedThread, LoadedThreads
 from remote_agents.ports.terminal import PromptDelivery, PromptOutcome
-from remote_agents.ports.thread_binding import LATE, PendingBinding, ProvenThread, ThreadBindings
+from remote_agents.ports.thread_binding import (
+    LATE,
+    TWICE,
+    PendingBinding,
+    ProvenThread,
+    ThreadBindings,
+)
 
 _LOG = logging.getLogger(__name__)
 
@@ -197,6 +204,7 @@ class ConversationProver:
             }
         await self._sign(profile, panes)
         signs = await self._signs(profile, panes)
+        await self._reopen(panes, signs)
         by_key = {pane.key: pane for pane in panes}
         for pane in panes:
             if pane.starting or pane.record.state is not SessionState.RUNNING:
@@ -236,6 +244,24 @@ class ConversationProver:
                 ):
                     await asyncio.to_thread(self._bindings.sign, thread, filed.key)
                     seen[thread] = datetime.max.replace(tzinfo=UTC)
+
+    async def _reopen(self, panes: list[_Pane], signs: Mapping[str, datetime]) -> None:
+        """Ask every pane once more about a thread used again after one answered late.
+
+        Until then the turns may have been of the pane that had yet to answer, so the others were
+        taken at their word. It has said no since, and any of them may have opened the thread."""
+        for thread, at in signs.items():
+            if not any(thread + LATE in pane.asked and at > pane.since for pane in panes):
+                continue
+            for pane in panes:
+                if thread not in pane.asked or thread + TWICE in pane.asked or at <= pane.since:
+                    continue
+                earlier = await asyncio.to_thread(self._bindings.asked, pane.key)
+                if earlier is not None:
+                    pane.asked = earlier[0] - {thread} | {thread + LATE}
+                    await asyncio.to_thread(
+                        self._bindings.restore_asked, pane.key, (pane.asked, earlier[1])
+                    )
 
     async def _can_answer(self, pane: _Pane, thread: str, at: datetime) -> bool:
         """Whether this pane is being asked about the sign of `at`, or is free to be."""
@@ -375,7 +401,9 @@ class ConversationProver:
             for thread, at in (await asyncio.to_thread(self._bindings.signs, keys)).items()
             if thread in signed
         }
-        asked = {thread for pane in panes for thread in pane.asked if not thread.endswith(LATE)}
+        asked = {
+            thread for pane in panes for thread in pane.asked if not thread.endswith((LATE, TWICE))
+        }
         for thread in unproven | asked | set(signs):
             news = [at for at in (self._created_at(thread), signs.get(thread)) if at is not None]
             shown = self._bindings.left_by(thread) is not None

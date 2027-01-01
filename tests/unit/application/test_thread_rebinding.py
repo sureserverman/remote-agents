@@ -722,7 +722,8 @@ def test_turns_of_one_started_by_hand_do_not_ask_the_free_pane_again(world: Worl
         world.turn(by_hand)
         world.run()
         world.clock += timedelta(minutes=1)
-    assert world.sent.count(free) == 1 and world.sent.count(busy) <= 2
+    # Once the busy pane has said no too, the next turn may be the free pane's own (BL-203).
+    assert world.sent.count(free) <= 2 and world.sent.count(busy) <= 2
     assert world.bindings.aside(by_hand) == "foreign"
 
 
@@ -744,3 +745,77 @@ def test_a_question_taken_back_is_no_answer_from_a_pane_that_gave_none(world: Wo
     assert thread_of(world.spool, first) == thread
     assert world.bindings.state(second) is PendingBinding.GAVE_UP
     assert world.bindings.aside(world.shows[second]) is None
+
+
+def _left_while_its_question_was_owed(world: World, *, turns: int = 1) -> tuple[str, str, str]:
+    """BL-203: the first pane works in an older conversation and leaves it before its own line
+    can be typed, over ten seconds later. The second was asked at once and said no."""
+    first, _ = world.session()
+    second, _ = world.session()
+    older = world.opens(_thread(time.time() - 3600))
+    world.refuses[first] = PromptReason.BUSY
+    world.resume(first, older)
+    world.run()
+    for _ in range(turns - 1):
+        world.turn(older)
+        world.run()
+    assert world.sent == [second], "asked once, however many turns the other pane takes"
+    world.clock += timedelta(minutes=1)
+    world.new(first)
+    del world.refuses[first]
+    world.run()
+    assert thread_of(world.spool, first) == world.shows[first] != older
+    return first, second, older
+
+
+@pytest.mark.parametrize("turns", [1, 3])
+@pytest.mark.parametrize("busy", [False, True])
+def test_a_conversation_left_unproven_is_asked_about_again_when_the_other_pane_opens_it(
+    world: World, turns: int, busy: bool
+) -> None:
+    first, second, older = _left_while_its_question_was_owed(world, turns=turns)
+    kept = world.shows[first]
+    lines = world.sent.count(second)
+    if busy:
+        world.refuses[second] = PromptReason.BUSY
+    world.resume(second, older)
+    world.run()
+    if busy:
+        assert world.bindings.aside(older) is None, "the pane that shows it has yet to answer"
+        del world.refuses[second]
+        world.run()
+    assert thread_of(world.spool, second) == older, "bound, not recorded as foreign"
+    assert thread_of(world.spool, first) == kept
+    assert world.sent.count(second) == lines + 1, "one more question"
+    assert world.bindings.aside(older) is None
+
+
+def test_a_conversation_left_unproven_and_continued_by_hand_becomes_foreign(world: World) -> None:
+    first, second, older = _left_while_its_question_was_owed(world)
+    shown = {first: world.shows[first], second: world.shows[second]}
+    for _ in range(4):
+        world.turn(older)
+        world.run()
+        world.clock += timedelta(minutes=1)
+    assert world.bindings.aside(older) == "foreign"
+    assert bound_session(world.spool, older) is None
+    assert {key: thread_of(world.spool, key) for key in shown} == shown
+
+
+def test_one_started_by_hand_beside_two_busy_panes_costs_each_two_lines_at_most(
+    world: World,
+) -> None:
+    """Each late answer could otherwise open the free pane's question once more."""
+    panes = [world.session()[0] for _ in range(3)]
+    for key in panes[1:]:
+        world.refuses[key] = PromptReason.BUSY
+    by_hand = world.opens(_thread())
+    for freed in (None, panes[1], None, panes[2], None, None):
+        if freed is not None:
+            del world.refuses[freed]
+        for _ in range(2):
+            world.turn(by_hand)
+            world.run()
+            world.clock += timedelta(minutes=1)
+    assert max(world.sent.count(key) for key in panes) <= 2
+    assert world.bindings.aside(by_hand) == "foreign"

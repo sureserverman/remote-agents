@@ -13,6 +13,8 @@ FOREIGN = "foreign"
 #: Ends a thread in what a pane was asked about when its question waited long for the pane. The
 #: pane may have shown it in between, so its answer does not say the thread was never its own.
 LATE = "?"
+#: Ends a second entry beside a thread its pane was asked about twice. There is no third question.
+TWICE = "!"
 
 
 class PendingBinding(StrEnum):
@@ -68,7 +70,8 @@ class ThreadBindings(Protocol):
     def asked(self, session_id: str) -> tuple[frozenset[str], datetime] | None:
         """The threads its pane was asked about, and when last; None when never since launch.
 
-        One it may be asked about once more ends in `LATE`."""
+        One it may be asked about once more ends in `LATE`; one asked about twice is there
+        again, ending in `TWICE`."""
         ...
 
     def record_asked(

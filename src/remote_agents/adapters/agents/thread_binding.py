@@ -44,7 +44,13 @@ from pathlib import Path
 
 from remote_agents.ports.private_directory import open_private_directory
 from remote_agents.ports.session_identity import safe_session_id
-from remote_agents.ports.thread_binding import FOREIGN, LATE, PendingBinding, ProvenThread
+from remote_agents.ports.thread_binding import (
+    FOREIGN,
+    LATE,
+    TWICE,
+    PendingBinding,
+    ProvenThread,
+)
 
 BINDING_DIRECTORY = "thread-binding"
 _PENDING = "pending"
@@ -261,11 +267,15 @@ def record_asked(
         raise UntrustedBinding("cannot make the binding directory")
     with _transaction(asked):
         recorded = (_read_private(asked / session_id, _MAXIMUM_ASKED_BYTES) or "").split()
-        kept = [name for name in recorded if name.removesuffix(LATE) not in threads]
-        added = [
-            name + LATE if late and name + LATE not in recorded else name
-            for name in sorted(threads)
+        kept = [
+            name for name in recorded if name.removesuffix(LATE).removesuffix(TWICE) not in threads
         ]
+        added = []
+        for name in sorted(threads):
+            if name + LATE in recorded:
+                added += [name, name + TWICE]
+            else:
+                added.append(name + LATE if late else name)
         _replace(asked / session_id, "\n".join([*kept, *added][-_MAXIMUM_ASKED:]))
 
 
@@ -757,8 +767,9 @@ def _leave(activity_directory: Path, session: str, thread: str) -> None:
             except UntrustedBinding:
                 # Another session's file must not stop this pane's proof.
                 continue
-            if earlier is not None and earlier[0] & {thread, thread + LATE}:
-                kept = earlier[0] - {thread, thread + LATE}
+            about = {thread, thread + LATE, thread + TWICE}
+            if earlier is not None and earlier[0] & about:
+                kept = earlier[0] - about
                 restore_asked(activity_directory, name, (kept, earlier[1]))
     aside_directory = _directory(activity_directory, _ASIDE, create=True)
     if aside_directory is not None:
