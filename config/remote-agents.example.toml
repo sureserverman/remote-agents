@@ -93,6 +93,8 @@ agy_start_connected = false
 # The port, 1024 to 65535, on which the service hears what Claude sessions it launched export about
 # themselves: when they were last active, the tool they run, their tokens and cost. Never a prompt or
 # an answer. It listens on 127.0.0.1 only. Without a port it listens nowhere, which is the default.
+# Leave it unset where people you do not trust have an account on this computer: while the service is
+# stopped, another user's program could take the port and hear what running sessions send.
 # Restart the service after a change; a session started before keeps what it was started with.
 # Versions below 7.5.0 refuse a file with this table: delete it before going back to one.
 # port = 4318

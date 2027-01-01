@@ -2701,6 +2701,49 @@ after its start, and a session that could not bind its thread has none either.
 
 Where each figure comes from was measured: [acceptance-session-spend](acceptance-session-spend.md).
 
+#### When a Claude session was last active
+
+`Active 4 s ago` on the page of a busy or paused Claude session says that Claude told the service something
+four seconds ago (DEC-235, since 7.5.0). It is off until you set a port. To switch it on:
+
+1. Put this into `~/.config/remote-agents/config.toml`. Any free port from 1024 to 65535 will do.
+
+   ```toml
+   [telemetry]
+   port = 4318
+   ```
+2. Restart the service, and re-enter the console.
+3. Close and relaunch each Claude session that should have the line. A running one keeps what it was
+   started with.
+
+`remote-agents doctor` says under `telemetry` whether the service listens, and names a port that another
+program holds. In that case the service runs on without it, and sessions launch as if no port was set. To
+switch it off, remove the table and restart. Versions below 7.5.0 refuse a config file that has it.
+
+The service listens on 127.0.0.1 only, and hears only sessions that it or the console launched, each by a
+token of its own. It keeps the last event's name and time, the tool's name, and the sums of tokens and cost,
+in `activity/telemetry/<session id>` in the state folder, mode 0600. That file goes with the session.
+Prompts, answers, commands and file names are not asked for and not kept. Any program that runs as you can
+read a session's token, and could make that session's last-active, step and spend lines wrong. It can do
+nothing else with it.
+
+**Do not set a port where people you do not trust have an account on this computer.** A running session
+keeps sending to the port it was started with. While the service is stopped or restarts, a program of
+another user can take that port. It would get the session's token and Claude's raw events, and for a
+signed-in account Anthropic says these carry the e-mail address and the account's ids. Another user can also
+keep the service's connections busy, and then events are lost.
+
+An old time is no proof of a stuck session: a long command or a long answer sends nothing until it ends.
+After ten minutes without an event the line goes. With the export on, the `Used:` line takes the export's
+figures, unless they are lower than the transcript's.
+
+If you already send Claude's events to a collector of your own, the service sets nothing and you keep yours.
+
+What Claude exports, and what it costs a turn, was measured:
+[acceptance-claude-telemetry](acceptance-claude-telemetry.md). So were Claude's own background sessions
+(`claude --bg`), which this project does not use:
+[acceptance-claude-background-sessions](acceptance-claude-background-sessions.md).
+
 #### An agent's last answer
 
 On the bot, `⋯ More` → **Last answer** sends what the agent last answered (DEC-234, since 7.4.0). Codex and

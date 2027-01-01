@@ -191,7 +191,7 @@ def test_a_launch_gains_exactly_the_variables_of_the_record(tmp_path: Path) -> N
         "OTEL_LOGS_EXPORT_INTERVAL": "1000",
     }
     record = Path("docs/acceptance-claude-telemetry.md").read_text(encoding="utf-8")
-    for name in (*launch.environment, *CONTENT):
+    for name in (*launch.environment, *CONTENT, "OTEL_EXPORTER_OTLP_LOGS_COMPRESSION"):
         assert f"`{name}`" in record, name
 
 
@@ -204,7 +204,9 @@ def test_what_exports_words_is_off_on_the_command_line_and_the_token_is_not_ther
 
     flag, settings = launch.arguments
     assert flag == "--settings"
-    assert json.loads(settings) == {"env": dict.fromkeys(CONTENT, "0")}
+    assert json.loads(settings) == {
+        "env": {**dict.fromkeys(CONTENT, "0"), "OTEL_EXPORTER_OTLP_LOGS_COMPRESSION": "none"}
+    }
     assert not set(CONTENT) & set(launch.environment)
     assert context.token not in settings and "a" * 64 not in settings
     assert context.token not in repr(launch) and context.token not in repr(context)
@@ -232,3 +234,25 @@ def test_other_settings_stop_nothing(tmp_path: Path, document: object) -> None:
     (context.home / ".claude" / "settings.json").write_text(json.dumps(document))
 
     assert telemetry_launch(context) is not None
+
+
+@pytest.mark.parametrize("special", ["fifo", "endless"])
+def test_a_special_file_for_settings_does_not_hold_the_launch(tmp_path: Path, special: str) -> None:
+    """A project that was cloned can carry a link to anything."""
+    context = _context(tmp_path)
+    settings = context.folder / ".claude" / "settings.json"
+    if special == "fifo":
+        os.mkfifo(settings)
+    else:
+        settings.symlink_to("/dev/zero")
+
+    assert telemetry_launch(context) is not None
+
+
+def test_settings_kept_elsewhere_behind_a_link_are_read(tmp_path: Path) -> None:
+    context = _context(tmp_path)
+    kept = tmp_path / "dotfiles.json"
+    kept.write_text(json.dumps({"env": {"OTEL_LOGS_EXPORTER": "otlp"}}))
+    (context.home / ".claude" / "settings.json").symlink_to(kept)
+
+    assert telemetry_launch(context) is None

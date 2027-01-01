@@ -157,3 +157,13 @@ def test_a_step_that_says_more_is_left_alone(tmp_path: Path, kind: StepKind) -> 
     assert take(begins("t2")) == said
     assert take(ends("t2")) == said
     assert take(ends("t1")) is None
+
+
+def test_a_tools_name_from_the_hook_stays_for_its_own_call(tmp_path: Path) -> None:
+    """The export calls every tool of a server the owner added `mcp_tool`."""
+    take = Taken(tmp_path)
+    said = CurrentStep(StepKind.TOOL, "mcp__docs__query", NOW, "t1")
+    take.steps.put("s1", said)
+    assert take(begins("t1", "mcp_tool", after=1)) == said
+    assert take(begins("t0", "mcp_tool", after=-1)) == said, "an older call took its place"
+    assert take(begins("t2", "Read", after=2)).text == "Read"

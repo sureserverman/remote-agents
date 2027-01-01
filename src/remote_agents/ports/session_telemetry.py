@@ -149,6 +149,7 @@ def make_key(path: Path) -> bytes | None:
             try:
                 os.fchmod(file, 0o600)
                 os.write(file, os.urandom(_KEY_BYTES))
+                os.fsync(file)
             finally:
                 os.close(file)
             # A link, not a rename: a key another process made meanwhile stays.

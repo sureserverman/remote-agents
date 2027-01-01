@@ -48,16 +48,19 @@ def take_events(
 ) -> None:
     """Keep what a session's export said, and make a call that runs the session's step.
 
-    An agent's own hook names the command or the file, and the export only the tool. So a step that
-    says more stays, and one that ended before its events came is never begun."""
+    An agent's own hook names the command or the file, and the export only the tool, or `mcp_tool`
+    for any tool of a server the owner added. So a step that says more stays, and so does the step
+    of this call or of a newer one. One that ended before its events came is never begun."""
     records.add(session_id, events)
     over = {event.ends for event in events if event.ends}
     for event in events:
         if event.ends:
             steps.clear(session_id, call=event.ends)
         elif event.begins and event.begins not in over:
-            now = steps.read(session_id)
-            if now is None or now.step is None or now.step.kind is StepKind.TOOL:
+            work = steps.read(session_id)
+            now = None if work is None else work.step
+            older = now is None or (now.call != event.begins and now.began_at <= event.at)
+            if older and (now is None or now.kind is StepKind.TOOL):
                 step = CurrentStep(StepKind.TOOL, event.tool, event.at, event.begins)
                 steps.put(session_id, step)
 

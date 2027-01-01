@@ -2,9 +2,9 @@
 
 Opt-in (`REMOTE_AGENTS_LIVE_ACCEPTANCE=1`). The installed Claude in a private home, launched by the
 product's own terminal on a tmux server of this test, with a stand-in model, in a sandbox with no
-network but loopback and no process that outlives it: no login, no quota. Its settings ask for the
-export of prompts, as an owner's may, and hold our hooks and the stand-in's address: the launch must
-undo the first and keep the others.
+network but loopback and no process that outlives it: no login, no quota.
+Its settings ask for the export of prompts and for compression, as an owner's may, and hold our
+hooks and the stand-in's address: the launch must undo the first two and keep the others.
 """
 
 from __future__ import annotations
@@ -147,6 +147,7 @@ def _home(home: Path, workspace: Path, activity: Path, port: int) -> None:
         "DISABLE_AUTOUPDATER": "1",
         "OTEL_LOG_USER_PROMPTS": "1",
         "OTEL_LOG_TOOL_DETAILS": "1",
+        "OTEL_EXPORTER_OTLP_COMPRESSION": "gzip",
     }
     written = {
         "env": environment,

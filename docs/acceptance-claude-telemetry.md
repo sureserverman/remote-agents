@@ -223,6 +223,19 @@ the median over all rounds is not, and its 95% range for "on" was +0.5% to +1.9%
   word of it: no error, no warning, no name of the export. Nor did it after 41 turns. `/exit` was as
   fast as with the export off, except as above.
 
+## The owner's own compression and proxy
+
+Measured on 2027-01-01 by `tests/live/test_claude_telemetry_live.py`, and by a copy of it with a proxy.
+
+- With `OTEL_EXPORTER_OTLP_COMPRESSION` at `gzip` in the owner's settings Claude compresses this export too.
+  The service does not read it, and the page said nothing. `OTEL_EXPORTER_OTLP_LOGS_COMPRESSION` at `none` in
+  `--settings` is the way round.
+- With `HTTP_PROXY` in the owner's settings and no `NO_PROXY`, the requests to the model went to the proxy.
+  The export did not, and neither did its token.
+
 ## Limits
 
-Not measured: a signed-in account, for which the page says events also carry the e-mail address and the account and organization ids, so the receiver must not keep them; a real model, and whether a real provider's error text ever quotes a prompt; MCP tools and third-party plugins and skills; auto mode; agent teams; `--resume`; `claude --bg`; compaction; a proxy variable in the owner's environment; managed settings; the time to start; a busy or slow host; macOS; any version other than 2.1.358.
+Not measured: a signed-in account, for which the page says events also carry the e-mail address and the account and organization ids, so the receiver must not keep them; a real model, and whether a real provider's error text ever quotes a prompt; MCP tools (Anthropic's page says that a tool of a server the owner added is named `mcp_tool`) and third-party plugins and skills; auto mode; agent teams; `claude --bg`; compaction; a proxy variable in the environment rather than the settings, or `HTTPS_PROXY`; managed settings; the time to start; a busy or slow host; macOS; any version other than 2.1.358.
+
+A session keeps the address and the token it was started with. While the service is stopped, any user of this
+computer can listen on that port and take what the session sends.
