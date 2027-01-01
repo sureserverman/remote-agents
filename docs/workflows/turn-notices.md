@@ -139,3 +139,35 @@ documents, so each end of its turn is a finish. Human review is still required b
 - **Last verified:** 2027-01-01 on branch `agent-state` (agent-state Sub-plan 3), by
   `tests/frontend_contract/test_session_spend_surfaces.py` and
   `tests/provider_contract/test_session_spend_contracts.py`.
+
+## WF-TURN-005 — The page says when a Claude session was last active
+
+- **Entry:** The owner opens a Claude session's page, on the bot or in the console.
+- **Preconditions:** `[telemetry] port` is set, the service listens on it, and the session was launched or
+  resumed after that. The owner's own settings send Claude's events nowhere else.
+- **Steps:**
+  1. Claude tells the service on this computer of each tool call, request and answer.
+  2. The service keeps the last event's name and time, the tool's name, and the sums of tokens and cost.
+  3. The page of a busy or paused session shows one line: `Active 4 s ago`.
+  4. Where our hook has named no step, an allowed tool call is the step: `Now: using Grep (1 s)`.
+  5. The `Used:` line takes the export's figures, unless they are lower than the transcript's.
+- **Postconditions:** What is kept goes when the session ends.
+- **Side effects:** On the bot the line is part of the message that Telegram holds, until the page is drawn
+  again.
+- **Failure states:**
+  - No port is set, or the service does not run: sessions launch without the export, and there is no line.
+  - Another program holds the port: the same, one line in the service's log, and `doctor` names the port.
+  - The service restarts during a turn: the line is old until the next event.
+  - One long command or answer: nothing is sent while it runs, so the time grows. After ten minutes the line
+    goes.
+- **Invariants:**
+  - The service listens on 127.0.0.1 alone, and nowhere without a port.
+  - A request without the token of a live session changes nothing.
+  - No prompt, answer, command, path or account id is kept or logged.
+  - A session that waits for the owner, or that stands idle, has no such line.
+  - The line is no notice and decides nothing.
+- **See also:** DEC-235; WF-TURN-003 and WF-TURN-004; the measurements in
+  `docs/acceptance-claude-telemetry.md`.
+- **Last verified:** 2027-01-01 on branch `agent-state` (agent-state Sub-plan 4), by
+  `tests/frontend_contract/test_last_active_surfaces.py`, `tests/security/test_telemetry_receiver.py` and,
+  with the real Claude and a stand-in model, `tests/live/test_claude_telemetry_live.py`.

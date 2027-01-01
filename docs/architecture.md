@@ -352,6 +352,13 @@ action on managed panes, and is built so the bot never decides anything about a 
   tokens and cost, with its helpers', and one meaning of in and out for all (DEC-233). Each vertical's
   `usage.py` reads it. Claude's cost comes with its context from the status-line hop (`statusline.py`), and
   Pi's figures from its extension's file. Both pages draw it with `session_views.spend_line`.
+- What a Claude session exports about itself reaches the service over HTTP on 127.0.0.1, only where
+  `[telemetry] port` is set (`adapters/telemetry/receiver.py`, DEC-235). The launch adds the environment and
+  the arguments that `ProviderDescriptor.telemetry` declares, and only while the service holds
+  `<state>/telemetry.port`: a lock on that file tells the console that it listens. The vertical reads an event
+  (`claude/telemetry_events.py`), and `adapters/agents/session_telemetry.py` keeps numbers and a tool's name in
+  one file for each session, `activity/telemetry/`. Both pages draw `session_views.active_lines` from it.
+  Claude's usage reader takes its sums where they are not lower than the transcript's.
 - An agent's last answer is no usage and no activity. `application/last_answer.py: LastAnswers` asks the
   vertical's `LastAnswerReader` (`ports/last_answer.py`, declared as `ProviderDescriptor.last_answer` by Codex
   and OpenCode) when the owner presses, and hands the text to the bot. The reader proves the conversation
