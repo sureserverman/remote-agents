@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -480,8 +481,13 @@ def _emptied(tmp_path: Path, workspace: Path) -> Path:
     return path
 
 
+def _named(workspace: Path) -> UsageQuery:
+    """The session with the conversation its hook named: `_transcript`'s."""
+    return replace(_query(workspace), resume_source_id="11111111-1111-4111-8111-111111111111")
+
+
 def _spend(reader: ClaudeUsageReader, workspace: Path) -> SessionSpend | None:
-    usage = reader.read(_query(workspace))
+    usage = reader.read(_named(workspace))
     assert usage is not None and usage.context is not None
     return usage.spend
 
@@ -569,7 +575,7 @@ def test_an_idle_sessions_cost_is_still_its_cost(tmp_path: Path, workspace: Path
     _add(_emptied(tmp_path, workspace), _answer("msg_1"))
     _record(tmp_path / "claude-context", age=timedelta(hours=3), cost_usd=1.84)
 
-    usage = _reader(tmp_path).read(_query(workspace))
+    usage = _reader(tmp_path).read(_named(workspace))
 
     assert usage is not None and usage.context is not None
     assert not usage.context.provider_reported
@@ -582,8 +588,23 @@ def test_a_cost_with_no_tokens_yet_costs_the_spend_and_not_the_context(
     _emptied(tmp_path, workspace)
     _record(tmp_path / "claude-context", cost_usd=0.01)
 
-    usage = _reader(tmp_path).read(_query(workspace))
+    usage = _reader(tmp_path).read(_named(workspace))
 
     assert usage is not None and usage.context is not None
     assert usage.context.reported_percent == 41.5
+    assert usage.spend is None
+
+
+@pytest.mark.parametrize("age", [timedelta(0), timedelta(hours=3)], ids=["reported", "estimated"])
+def test_a_transcript_guessed_by_its_folder_states_no_spend(
+    tmp_path: Path, workspace: Path, age: timedelta
+) -> None:
+    """Claude's hook names the conversation at its first prompt. Before that the folder's newest
+    transcript is another session's, and its tokens beside this one's cost are nobody's."""
+    _add(_emptied(tmp_path, workspace), _answer("msg_1"))
+    _record(tmp_path / "claude-context", age=age, cost_usd=1.84)
+
+    usage = _reader(tmp_path).read(_query(workspace))
+
+    assert usage is not None and usage.context is not None
     assert usage.spend is None

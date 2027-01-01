@@ -2695,6 +2695,10 @@ cache. *Out* is all it wrote. Helper agents are counted in.
 | Pi | from our extension | its own figure |
 | Grok, Antigravity | no line: they state neither | |
 
+The line is there once it is known which conversation the session holds. Claude's hooks say so at the first
+prompt, so without them a Claude session that was not resumed has no such line. A Codex pane is asked soon
+after its start, and a session that could not bind its thread has none either.
+
 Where each figure comes from was measured: [acceptance-session-spend](acceptance-session-spend.md).
 
 #### An agent's last answer

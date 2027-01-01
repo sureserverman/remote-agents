@@ -46,7 +46,7 @@ def _query(profile: str, workspace: Path) -> UsageQuery:
 
 
 def _codex_wrote(folder: Path) -> tuple[object, UsageQuery, SessionSpend]:
-    query = _query("codex", folder / "project")
+    query = replace(_query("codex", folder / "project"), resume_source_id="c")
     day = folder / "sessions" / f"{query.started_at:%Y/%m/%d}"
     day.mkdir(parents=True)
     total = {"input_tokens": 1413, "cached_input_tokens": 307, "output_tokens": 264}

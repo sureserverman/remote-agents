@@ -88,7 +88,8 @@ class CodexUsageReader:
         record = _last_json_line(rollout, _is_codex_token_count)
         if record is None:
             return AgentUsage()
-        spend = self._spend(rollout)
+        # Only of a conversation that is known: the folder's newest may be another session's.
+        spend = None if query.resume_source_id is None else self._spend(rollout)
         payload = record.get("payload")
         payload = payload if isinstance(payload, dict) else {}
         return AgentUsage(

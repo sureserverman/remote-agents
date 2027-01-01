@@ -765,7 +765,19 @@ def test_a_fresh_codex_session_is_never_matched_to_a_helpers_rollout(
 
     assert usage is not None and usage.context is not None
     assert usage.context.used_tokens == 1_100
-    assert usage.spend == SessionSpend(1_007, 103)
+
+
+def test_a_codex_rollout_guessed_by_its_folder_states_no_spend(
+    tmp_path: Path, workspace: Path
+) -> None:
+    """Until its pane has named its thread, the folder's newest may be another session's."""
+    _codex_thread(tmp_path, workspace, _MAIN, [_codex_total(1_000, 0, 100)])
+    reader = CodexUsageReader(sessions_root=tmp_path / "codex-sessions")
+
+    guessed = reader.read(_query("codex", workspace))
+
+    assert guessed is not None and guessed.context is not None and guessed.spend is None
+    assert _codex_spend(reader, workspace) == SessionSpend(1_000, 100)
 
 
 @pytest.mark.parametrize(

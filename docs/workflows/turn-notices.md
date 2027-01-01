@@ -124,6 +124,8 @@ documents, so each end of its turn is a finish. Human review is still required b
 - **Side effects:** None.
 - **Failure states:**
   - The agent has stated nothing yet, or the session never started: no line.
+  - It is not known which conversation the session holds: no line, since the folder's newest may be another
+    session's. Claude's hook names it at the first prompt, Codex's pane soon after the start.
   - Its figures cannot be read: no line, and the rest of the page is as it was. For Codex and OpenCode the
     context line comes from the same file, and goes with it.
   - For a moment after Claude's `/clear` the old cost can stand beside the new tokens.

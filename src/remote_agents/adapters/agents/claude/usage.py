@@ -230,7 +230,10 @@ class ClaudeUsageReader:
         recorded = self._recorded(query.session_id)
         reported = self._reported_context(recorded)
         transcript = self._transcript_for(query)
-        spend = None if transcript is None else self._spend(transcript, recorded.get("cost_usd"))
+        spend = None
+        if transcript is not None and query.resume_source_id is not None:
+            # Only of a conversation that is known: the folder's newest may be another session's.
+            spend = self._spend(transcript, recorded.get("cost_usd"))
         if reported is not None:
             windows, stale, _ = self._limits()
             return AgentUsage(
