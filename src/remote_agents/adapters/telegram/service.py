@@ -48,6 +48,11 @@ from remote_agents.adapters.telegram.grammar import pending as pending_line
 from remote_agents.adapters.telegram.grammar import result as result_line
 from remote_agents.adapters.telegram.inspection import (
     HEADING_UNITS,
+    MAX_BYTES,
+    MAX_LINES,
+    InspectionResult,
+    answer_capture,
+    answer_text,
     inspect_capture,
     inspection_text,
 )
@@ -123,6 +128,7 @@ from remote_agents.application.host_remote_control import (
     pair_available,
     pairing_link_is_local,
 )
+from remote_agents.application.last_answer import READ_FROM_SCREEN, no_answer_sentence
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_catalog import (
     CatalogProject,
@@ -168,6 +174,7 @@ from remote_agents.ports.callback_state import CallbackStatePort
 from remote_agents.ports.chat_view import ChatViewPort
 from remote_agents.ports.chat_view import GuidedEntry as _TextEntry
 from remote_agents.ports.host_pairing import PairingFailure
+from remote_agents.ports.last_answer import AnswerState
 from remote_agents.ports.limit_account import AccountId
 from remote_agents.ports.message_relay import (
     MessageRelay,
@@ -303,6 +310,8 @@ _PENDING_NOTICES = {
     # cleared spinner with no words. It was absent while `session.decline` was present, which
     # is the asymmetry rather than a decision; found by the second Tier-2 pass on this task.
     "session.trust": ("Answering the trust question", "waiting for the agent to take it"),
+    # Up to `last_answer.READ_BOUND` seconds.
+    "session.answer": ("Reading the last answer", "waiting for the agent"),
     "launch.profile": ("Launching", "waiting for the agent to become ready"),
     "launch.mode": ("Launching", "waiting for the agent to become ready"),
     "resume.confirm": ("Resuming", "waiting for the agent to become ready"),
@@ -1459,6 +1468,9 @@ class PrivateBotBoundary:
             if state.action == "session.inspect":
                 await self._send_inspection(query, state.entity_id)
                 return
+            if state.action == "session.answer":
+                await self._send_last_answer(query, state.entity_id)
+                return
             # Beside `session.inspect` and for the same reason: this one cannot be an *edit*
             # of the live view. `protect_content` is a parameter of `sendMessage` and not of
             # `editMessageText`, so routing the code through `_render` raised
@@ -2464,16 +2476,63 @@ class PrivateBotBoundary:
                 ),
             )
             return
+        about = "" if record is None else session_label(record)
+        await self._render(
+            query,
+            _reply_arguments(
+                self._message(inspection_text(about, result), back=back, back_label=up)
+            ),
+        )
+        await self._attach(query, session_value, result)
+
+    async def _send_last_answer(self, query, session_value: str) -> None:
+        """The agent's last answer, or its screen where the agent cannot be asked for one."""
+        record = await self._record(session_value)
+        if record is None:
+            await self._render(query, _reply_arguments(await self.sessions._ended_reply()))
+            return
+        answers, about = self.backend.last_answers, session_label(record)
+        rows: tuple[tuple[Button, ...], ...] = ()
+        result: InspectionResult | None = None
+        words = False
+        if answers is None or not answers.reads(record.profile_id):
+            result = await self._inspection_result(session_value)
+            text = (
+                answer_text(about, "Inspection is unavailable on this machine.")
+                if result is None
+                else answer_text(about, result, lead=READ_FROM_SCREEN)
+            )
+        else:
+            answer = await answers.read(record.session_id, max_lines=MAX_LINES, max_bytes=MAX_BYTES)
+            if words := answer.state is AnswerState.ANSWERED:
+                result = answer_capture(
+                    answer, telegram_limit=MAX_TELEGRAM_TEXT_UNITS - HEADING_UNITS
+                )
+                text = answer_text(about, result)
+            else:
+                text = answer_text(about, no_answer_sentence(answer.state))
+                if answer.state is not AnswerState.NONE:
+                    inspect = self._callback("session.inspect", session_value)
+                    rows = ((button("session.inspect", "Inspect", inspect),),)
         await self._render(
             query,
             _reply_arguments(
                 self._message(
-                    inspection_text("" if record is None else session_label(record), result),
-                    back=back,
-                    back_label=up,
+                    text,
+                    rows,
+                    back=self._callback("session.detail", session_value),
+                    back_label=back_label(about),
                 )
             ),
+            # The agent's own words go to Telegram on a press alone, and a remembered screen is
+            # sent again when a notification moves it down.
+            remember=not words,
         )
+        if result is not None:
+            await self._attach(query, session_value, result)
+
+    async def _attach(self, query, session_value: str, result: InspectionResult) -> None:
+        """The document of a text too long for the message, where there is one."""
         if result.attachment is not None and result.filename is not None:
             # Captured panes carry whatever the agent printed — credentials, paths, whole
             # conversations — so the document is marked unforwardable rather than left

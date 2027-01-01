@@ -46,6 +46,7 @@ MARKS: dict[str, Mark] = {
     "session.interrupt": Mark("\u270b"),  # ✋
     "session.interrupt_all": Mark("\u270b"),
     "session.inspect": Mark("\U0001f4c4"),  # 📄
+    "session.answer": Mark("\U0001f4ac"),  # 💬
     "session.attach": Mark("\U0001f4ce"),  # 📎
     "session.rename": Mark("\u270f\ufe0f"),  # ✏️
     "session.permissions": Mark("\U0001f6e1\ufe0f"),  # 🛡️

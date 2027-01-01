@@ -1,6 +1,7 @@
-✏️ Rename | 🛡️ Permissions
-📡 Remote Control | 🗜️ Compact
-🔁 Rollover now | 🆕 Fresh session
+💬 Last answer | ✏️ Rename
+🛡️ Permissions | 📡 Remote Control
+🗜️ Compact | 🔁 Rollover now
+🆕 Fresh session
 📝 Rollover with a note
 ⛔ Force stop {danger}
 ‹ #7 remote-agents

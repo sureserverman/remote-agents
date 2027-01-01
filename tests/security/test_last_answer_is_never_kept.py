@@ -12,11 +12,12 @@ import logging
 import threading
 from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
 import pytest
 from codex_daemon import THREAD, AnsweringDaemon, _client, refused, said, turn
+from loopback_http import ThreadingLoopbackServer
 
 from remote_agents.adapters.agents.codex.last_answer import CodexLastAnswer
 from remote_agents.adapters.agents.opencode.control import OpenCodeControl
@@ -89,7 +90,7 @@ async def _opencode(*, refuses: bool) -> AsyncIterator[LastAnswerReader]:
     async def title(_session: SessionId) -> str:
         return "OC | Fix the tabs"
 
-    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+    with ThreadingLoopbackServer(("127.0.0.1", 0), Handler) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             yield OpenCodeLastAnswer(OpenCodeControl(Servers()), title)

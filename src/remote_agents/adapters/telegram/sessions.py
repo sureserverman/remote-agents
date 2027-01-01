@@ -61,6 +61,7 @@ from remote_agents.application.commands import (
     RemoteControlCommand,
 )
 from remote_agents.application.errors import SessionNotFoundError, StopNotPermittedError
+from remote_agents.application.last_answer import LAST_ANSWER_LABEL, last_answer_offered
 from remote_agents.application.pane_reconnect import (
     RECONNECT_WARNING,
     STUCK_PANE,
@@ -1076,10 +1077,19 @@ class SessionScreens(ScreenActions):
     ) -> tuple[tuple[Button, ...], ...]:
         """The card's second keyboard: what is done now and then, and Force stop last."""
         session_value = str(record.session_id)
+        paired = []
+        if last_answer_offered(record.state):
+            paired.append(
+                button(
+                    "session.answer",
+                    LAST_ANSWER_LABEL,
+                    self._callback("session.answer", session_value),
+                )
+            )
         # Renaming changes what the session is called and nothing about what it is doing.
-        paired = [
+        paired.append(
             button("session.rename", "Rename", self._callback("session.rename", session_value))
-        ]
+        )
         # Permissions (DEC-033): one action, then one pick, as on the console. Offered where a
         # change could be asked for at all; the use case refuses the rest by name.
         if self._live_permissions_offered(record):

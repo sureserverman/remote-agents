@@ -24,6 +24,28 @@ _LOG = logging.getLogger(__name__)
 READ_BOUND = 5.0
 """Seconds an agent has to answer: the owner waits for it."""
 
+LAST_ANSWER_LABEL = "Last answer"
+
+READ_FROM_SCREEN = "This agent's answer is read from its screen"
+
+_SENTENCES = {
+    AnswerState.NONE: "There is no answer yet.",
+    AnswerState.UNREACHABLE: "The agent could not be reached, so its last answer was not read.",
+    AnswerState.UNPROVEN: (
+        "It is not certain which conversation this session shows, so no answer was read."
+    ),
+}
+
+
+def last_answer_offered(state: SessionState) -> bool:
+    """Whether a surface offers it: on a running session, whichever its agent is."""
+    return state is SessionState.RUNNING
+
+
+def no_answer_sentence(state: AnswerState) -> str:
+    """Why there is no answer to show."""
+    return _SENTENCES[state]
+
 
 @dataclass(frozen=True, slots=True)
 class ShownAnswer:

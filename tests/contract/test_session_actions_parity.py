@@ -25,6 +25,9 @@ docstring as the file's inventory would not know that check lives in it — the 
 predates the shared-use-cases sub-plan and survived its Task 2.4 re-read, and was found by
 the Stage 2 gate's evaluator.
 
+**Last answer is the bot's alone, on purpose.** The console draws a session's own pane beside its
+list, so the answer is already on that screen; `test_only_the_bot_offers_the_last_answer` holds it.
+
 **And a third, at the end of the file:** the Rollover now / Cancel rollover rows, compared
 against `rollover_actions` over a real `RolloverBook`, plus what pressing each does -- one row
 written or cancelled, nothing stopped, the same outcome words on both surfaces.
@@ -43,6 +46,7 @@ from __future__ import annotations
 import html
 from dataclasses import replace
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 from backends import CODEX_HOST, SessionUseCaseDouble, backend_for, codex_host
@@ -277,6 +281,22 @@ async def test_both_surfaces_offer_the_same_remote_control_directions(
     record = replace(_record(SessionState.RUNNING), remote_control_state=observed)
 
     assert await rows(record) == ["Remote Control"], f"{surface} disagrees for observed={observed}"
+
+
+async def test_only_the_bot_offers_the_last_answer() -> None:
+    """The console has no such row: the pane that shows the answer is beside it."""
+    from remote_agents.adapters.tui import screens
+    from remote_agents.application.last_answer import LAST_ANSWER_LABEL
+
+    record = _record(SessionState.RUNNING)
+    boundary = build_private_bot(7, 11, backend=backend_for(sessions=_Launcher(record)))
+    rows = await card_rows(boundary, record.session_id)
+    console = Path(screens.__file__).parents[1]
+
+    assert LAST_ANSWER_LABEL in {unmarked(button.text) for row in rows for button in row}
+    assert [
+        str(path) for path in console.rglob("*.py") if "LAST_ANSWER_LABEL" in path.read_text()
+    ] == []
 
 
 # --- The host action -------------------------------------------------------------------
