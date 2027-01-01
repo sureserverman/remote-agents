@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from remote_agents.adapters.agents.opencode.containment import (
@@ -250,6 +251,104 @@ async def test_a_process_started_before_the_server_stays() -> None:
     await containment.run_once(managed_roots=(90,))
 
     assert calls.argv == []
+
+
+async def test_a_pane_younger_than_the_server_is_never_its_origin(tmp_path) -> None:
+    """BL-205: the client of a pane opened later was moved under the shared cap."""
+    calls = _Calls()
+    origin_file = tmp_path / "origins.json"
+    processes = (
+        _server(_SCOPE, started=1000),
+        _pane_root(91, _PANE_B, started=3000),
+        _child(92, 91, _PANE_B, started=3001),
+        _detached(200, _PANE_B, started=3500),
+    )
+    containment = SharedServerContainment(
+        _HOME, processes=lambda: processes, run=calls, origin_file=origin_file
+    )
+
+    await containment.run_once(managed_roots=(91,))
+
+    assert calls.argv == []
+    assert not origin_file.exists()
+
+
+async def test_a_pane_with_nothing_but_its_own_processes_is_no_origin(tmp_path) -> None:
+    calls = _Calls()
+    origin_file = tmp_path / "origins.json"
+    processes = (
+        _pane_root(started=500),
+        _child(92, 90, started=1500),
+        _server(_SCOPE, started=1000),
+    )
+    containment = SharedServerContainment(
+        _HOME, processes=lambda: processes, run=calls, origin_file=origin_file
+    )
+
+    await containment.run_once(managed_roots=(90,))
+
+    assert calls.argv == []
+    assert not origin_file.exists()
+
+
+async def test_the_panes_own_processes_stay_when_detached_ones_are_swept() -> None:
+    """The client that started the server, and what that client runs itself, are the pane's."""
+    calls = _Calls()
+    state = {"processes": (_pane_root(50), _server(started=1000), _child(101, 100))}
+    containment = SharedServerContainment(_HOME, processes=lambda: state["processes"], run=calls)
+    await containment.run_once(managed_roots=(50,))
+    calls.argv.clear()
+
+    state["processes"] = (
+        _pane_root(50),
+        _child(51, 50, started=2000),
+        _child(52, 51, started=2001),
+        _server(_SCOPE, started=1000),
+        _child(101, 100, _SCOPE),
+        _child(104, 101, started=2000),
+        _detached(200, _PANE, started=1500),
+    )
+    await containment.run_once(managed_roots=(50,))
+
+    (argv,) = calls.argv
+    assert "AttachProcessesToUnit" in argv and argv[-4:] == ("", "2", "104", "200")
+
+
+async def test_a_wrong_origin_already_saved_is_dropped_and_not_followed(tmp_path) -> None:
+    calls = _Calls()
+    origin_file = tmp_path / "origins.json"
+    origin_file.write_text(json.dumps({"100": {"started": 1000, "origin": _PANE_B}}))
+    processes = (
+        _server(_SCOPE, started=1000),
+        _child(101, 100, _SCOPE),
+        _pane_root(91, _PANE_B, started=3000),
+        _child(92, 91, _PANE_B, started=3001),
+        _detached(200, _PANE_B, started=3500),
+    )
+    containment = SharedServerContainment(
+        _HOME, processes=lambda: processes, run=calls, origin_file=origin_file
+    )
+
+    await containment.run_once(managed_roots=(91,))
+
+    assert calls.argv == []
+    assert json.loads(origin_file.read_text()) == {}
+
+
+async def test_a_straggler_goes_to_the_group_its_server_sits_in() -> None:
+    """A scope divided into groups refuses a process at its root: "Device or resource busy"."""
+    calls = _Calls()
+    state = {"processes": (_server(), _child(101, 100))}
+    containment = SharedServerContainment(_HOME, processes=lambda: state["processes"], run=calls)
+    await containment.run_once()
+    calls.argv.clear()
+
+    inside = f"{_SCOPE}/init.scope"
+    state["processes"] = (_server(inside), _child(101, 100, inside), _child(104, 101))
+    await containment.run_once()
+
+    (argv,) = calls.argv
+    assert "AttachProcessesToUnit" in argv and argv[-3:] == ("/init.scope", "1", "104")
 
 
 async def test_nothing_is_moved_from_the_services_own_group() -> None:

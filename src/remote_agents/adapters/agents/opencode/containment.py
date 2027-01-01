@@ -192,7 +192,14 @@ def start_scope_argv(unit: str, pids: Sequence[int], memory_max: int) -> tuple[s
     )
 
 
-def attach_argv(unit: str, pids: Sequence[int]) -> tuple[str, ...]:
+def _group_inside(process: ProcessInfo, unit: str) -> str:
+    """The group of `unit` the process sits in: empty for the unit itself, else `/init.scope`."""
+    return process.cgroup.partition(f"/{unit}")[2]
+
+
+def attach_argv(unit: str, pids: Sequence[int], group: str = "") -> tuple[str, ...]:
+    """Move `pids` into `unit`, or into the `group` inside it. A scope that was divided into
+    groups refuses a process at its root with "Device or resource busy"."""
     return (
         "busctl",
         "--user",
@@ -203,7 +210,7 @@ def attach_argv(unit: str, pids: Sequence[int]) -> tuple[str, ...]:
         "AttachProcessesToUnit",
         "ssau",
         unit,
-        "",
+        group,
         str(len(pids)),
         *(str(pid) for pid in pids),
     )
@@ -320,6 +327,11 @@ class SharedServerContainment:
         managed_scopes = {
             p.cgroup for p in processes if p.pid in managed_pids and _PANE_SCOPE.search(p.cgroup)
         }
+        # A pane's client and whatever that client runs are the pane's, under its own limit. A
+        # server it started is among them, and is told apart below as the server's family.
+        pane_pids = managed_pids.union(
+            *({p.pid for p in descendants(processes, root)} for root in managed_pids)
+        )
         origins_changed = False
         for server in (p for p in processes if is_shared_server(p, self._home)):
             unit = unit_name(server.pid)
@@ -388,23 +400,30 @@ class SharedServerContainment:
                 continue
             self._warned.discard(server.pid)
             self._refused.pop(server.pid, None)
+            # A server cannot have been started in a pane that is younger than it is (BL-205).
+            younger_scopes = {
+                p.cgroup for p in processes if p.pid in managed_pids and p.started > server.started
+            }
             adopted = self._origins.get(server.pid)
             origin = adopted[1] if adopted is not None and adopted[0] == server.started else None
+            if origin in younger_scopes:
+                origin = None
             if adopted is not None and origin is None:
                 del self._origins[server.pid]
                 origins_changed = True
             if origin is None:
                 # An older release contained a server without recording its origin. If exactly
-                # one managed OpenCode pane scope holds a non-descendant started after it, that
-                # scope is its origin; record it so later passes and restarts keep following.
+                # one managed OpenCode pane scope older than it holds a process started after it
+                # that is neither's descendant, that scope is its origin; record it so later
+                # passes and restarts keep following.
                 family_pids = {p.pid for p in family}
                 scopes = {
                     p.cgroup
                     for p in processes
-                    if p.cgroup in managed_scopes
+                    if p.cgroup in managed_scopes - younger_scopes
                     and p.cgroup != self._own_group
                     and p.pid != server.pid
-                    and p.pid not in managed_pids
+                    and p.pid not in pane_pids
                     and p.pid not in family_pids
                     and p.started > server.started
                 }
@@ -426,6 +445,7 @@ class SharedServerContainment:
                     for p in processes
                     if p.cgroup == origin
                     and p.pid != server.pid
+                    and p.pid not in pane_pids
                     and p.pid not in family_pids
                     and p.started > server.started
                 )
@@ -434,7 +454,7 @@ class SharedServerContainment:
                 if retry_at is not None and self._clock() < retry_at:
                     continue
                 try:
-                    await self._run(attach_argv(unit, stragglers))
+                    await self._run(attach_argv(unit, stragglers, _group_inside(server, unit)))
                 except (RuntimeError, OSError) as error:
                     self._attach_refused[server.pid] = self._clock() + _RETRY_SECONDS
                     _LOG.warning(
