@@ -604,3 +604,54 @@ async def test_back_says_what_it_drops_and_asks_nothing() -> None:
         step = position(app)
     assert step == "SESSION_DETAIL"
     assert sessions.answers == [] and sessions.cancelled == []
+
+
+def _numbered(length: int) -> str:
+    """A question of *length* characters in which every word is different."""
+    return " ".join(f"word{index:03}" for index in range(length // 8 + 1))[:length].rstrip()
+
+
+async def _read_row(app: RemoteAgentsTui, pilot, key: str) -> tuple[set[str], int]:
+    """Press *key* until the cursor leaves the row it is on: the words drawn, and the presses."""
+    from tui_feedback import drawn
+
+    choices = app.screen.query_one("#choices", OptionList)
+    row, words, presses = choices.highlighted, set(), 0
+    while choices.highlighted == row:
+        words |= {word for word in drawn(app, "#choices").split() if word.startswith("word")}
+        await pilot.press(key)
+        await pilot.pause()
+        presses += 1
+        assert presses < 20, "the cursor never leaves the row"
+    return words, presses
+
+
+@pytest.mark.parametrize("down, up", [("down", "up"), ("j", "k")])
+async def test_a_question_taller_than_the_list_is_paged_with_the_keys(down, up) -> None:
+    form = _two_fields()
+    asked = _numbered(800)
+    first = replace(form.fields[0], description=asked)
+    app = _app(_Sessions(form=replace(form, fields=(first, *form.fields[1:]))))
+    async with app.run_test(size=(50, 20)) as pilot:
+        await _open(app, pilot)
+        choices = app.screen.query_one("#choices", OptionList)
+        assert choices.highlighted == 0
+        read, presses = await _read_row(app, pilot, down)
+        assert read == set(asked.split())
+        assert presses > 1 and choices.highlighted == 1
+        await pilot.press(up)
+        await pilot.pause()
+        read, _ = await _read_row(app, pilot, up)
+        assert read == set(asked.split())
+
+
+async def test_a_row_that_fits_is_left_with_one_press() -> None:
+    app = _app(_Sessions(form=_two_fields()))
+    async with app.run_test(size=(50, 20)) as pilot:
+        await _open(app, pilot)
+        choices = app.screen.query_one("#choices", OptionList)
+        for expected in range(1, choices.option_count):
+            await pilot.press("down")
+            assert choices.highlighted == expected
+        await pilot.press("down")
+        assert choices.highlighted == 0

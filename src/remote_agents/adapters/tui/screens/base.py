@@ -280,6 +280,67 @@ def footer_key_words(screen: Screen[object]) -> str:
     return " · ".join(words)
 
 
+class PagedRows(OptionList):
+    """A list in which a row taller than the list is read to its end before it is left.
+
+    `OptionList` moves from row to row, so the lines between the first and the last screen of a
+    long question were passed over. Here Down shows the next page of such a row until its end is
+    on screen, and only then moves on; Up does the same backwards. A row that fits is left with
+    one press, as before. j and k come through these same actions, and the page keys turn the
+    pages of a tall row too.
+    """
+
+    def _turn(self, direction: Literal[-1, 1]) -> bool:
+        """Show the next page of the highlighted row that way, or False if it has none."""
+        place = self._tall_row()
+        if place is None:
+            return False
+        first, last = place
+        at = self.scroll_offset.y
+        if at >= last if direction > 0 else at <= first:
+            return False
+        # One line of the page before stays, so the reader keeps the place.
+        step = max(1, self.scrollable_content_region.height - 1)
+        self._show_line(min(max(at + direction * step, first), last))
+        return True
+
+    def _tall_row(self) -> tuple[int, int] | None:
+        """The scroll offsets of the highlighted row's first and last page, if it has several."""
+        row, view = self.highlighted, self.scrollable_content_region.height
+        if row is None or view <= 0:
+            return None
+        self._update_lines()
+        if row not in self._index_to_line or self._heights[row] <= view:
+            return None
+        first = self._index_to_line[row]
+        return first, first + self._heights[row] - view
+
+    def _show_line(self, line: int) -> None:
+        self.scroll_to(y=line, animate=False, force=True, immediate=True)
+
+    def action_cursor_down(self) -> None:
+        if self._turn(1):
+            return
+        super().action_cursor_down()
+        if (place := self._tall_row()) is not None:
+            self._show_line(place[0])
+
+    def action_cursor_up(self) -> None:
+        if self._turn(-1):
+            return
+        super().action_cursor_up()
+        if (place := self._tall_row()) is not None:
+            self._show_line(place[1])
+
+    def action_page_down(self) -> None:
+        if not self._turn(1):
+            super().action_page_down()
+
+    def action_page_up(self) -> None:
+        if not self._turn(-1):
+            super().action_page_up()
+
+
 class ChoiceScreen(Screen[None]):
     """A status line, an optional filter, a list of choices, and an output pane.
 
@@ -331,7 +392,7 @@ class ChoiceScreen(Screen[None]):
     #: a list of the four screens someone thought of: adding a screen forces the question.
     empty_state: str | None = None
     #: The widget its rows are drawn in.
-    choices_list: type[OptionList] = OptionList
+    choices_list: type[OptionList] = PagedRows
     #: The widget its text is typed into.
     entry_input: type[Input] = Input
     #: What this position is called in the header's breadcrumb. A screen whose name depends on
