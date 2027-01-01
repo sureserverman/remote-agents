@@ -128,7 +128,11 @@ from remote_agents.application.host_remote_control import (
     pair_available,
     pairing_link_is_local,
 )
-from remote_agents.application.last_answer import READ_FROM_SCREEN, no_answer_sentence
+from remote_agents.application.last_answer import (
+    READ_FROM_SCREEN,
+    last_answer_offered,
+    no_answer_sentence,
+)
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_catalog import (
     CatalogProject,
@@ -2490,6 +2494,11 @@ class PrivateBotBoundary:
         record = await self._record(session_value)
         if record is None:
             await self._render(query, _reply_arguments(await self.sessions._ended_reply()))
+            return
+        if not last_answer_offered(record.state):
+            # It has stopped since the button was drawn, and the card says what it is now.
+            stale = await self.sessions._stale_reply(session_value)
+            await self._render(query, _reply_arguments(stale))
             return
         answers, about = self.backend.last_answers, session_label(record)
         rows: tuple[tuple[Button, ...], ...] = ()

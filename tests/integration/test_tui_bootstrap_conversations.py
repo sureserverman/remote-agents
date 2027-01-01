@@ -395,6 +395,9 @@ def test_no_further_capability_leaked_into_the_context() -> None:
         # Each session's last finished-turn words, one store read per listing (BL-122); both
         # surfaces draw it as `agent said: ...`, and a host without it draws no such line.
         "last_words",
+        # An agent's last answer, read at a press (DEC-234). The bot alone draws it: the console
+        # has the pane beside its list.
+        "last_answers",
         # The sessions whose turn is over while their own work still runs: both surfaces say it.
         "paused_turns",
         # What a session's agent is doing now: both surfaces' session pages say it.

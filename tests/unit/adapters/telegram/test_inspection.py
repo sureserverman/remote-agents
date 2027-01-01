@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import html
 import re
+from dataclasses import replace
 from datetime import UTC, datetime
 
 import pytest
@@ -10,6 +11,7 @@ from bot_screens import card_buttons, named
 from fake_telegram import FakeChat
 
 from remote_agents.adapters.agents.registry import provider_descriptors
+from remote_agents.adapters.telegram.grammar import STALE
 from remote_agents.adapters.telegram.inspection import inspect_capture
 from remote_agents.adapters.telegram.service import PrivateBotBoundary, build_private_bot
 from remote_agents.application.last_answer import (
@@ -167,6 +169,18 @@ async def test_a_session_that_does_not_run_offers_no_last_answer() -> None:
     chat, boundary, anchor = await _card(_Sessions("codex", SessionState.PRESERVED), None)
 
     assert LAST_ANSWER_LABEL not in await card_buttons(chat, boundary, anchor)
+
+
+async def test_a_press_after_the_session_stopped_shows_the_card_as_it_is_now() -> None:
+    sessions, reader = _Sessions("codex"), _Reader(LastAnswer.of("said"))
+    chat, boundary, anchor = await _card(sessions, reader)
+    buttons = await card_buttons(chat, boundary, anchor)
+    sessions.record = replace(sessions.record, state=SessionState.PRESERVED)
+
+    await boundary.callback(chat.press(buttons[LAST_ANSWER_LABEL]), None)
+
+    assert reader.asked == 0
+    assert html.escape(STALE) in chat.messages[anchor].text or STALE in chat.messages[anchor].text
 
 
 @pytest.mark.parametrize("agent", _ASKED)

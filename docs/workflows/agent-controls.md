@@ -336,14 +336,14 @@ still required before these become canonical.
 - **Postconditions:** The text is in the chat until the next screen replaces it, and nowhere on this
   computer.
 - **Side effects:** The agent's words go to Telegram. An attachment cannot be forwarded, and is taken out of
-  the chat when its session leaves the screen.
+  the chat when its session leaves the screen, unless the service was restarted meanwhile.
 - **Failure states:** each has its own sentence, and the last two a button to Inspect:
   - there is no answer yet;
   - the agent could not be reached;
   - it is not certain which conversation the session shows.
 - **Invariants:**
   - An answer that is still being written is never shown, nor is one of a turn that failed or was
-    interrupted. Thoughts and the output of tools are left out.
+    interrupted. The one of the turn before is shown then. Thoughts and the output of tools are left out.
   - 500 lines and 128 KiB at most, as for Inspect. The end is kept, and a line says that the beginning is
     cut.
   - The answer is in no file, no log, no Feed line and not in the store.

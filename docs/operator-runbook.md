@@ -2705,9 +2705,13 @@ the pane's screen, and the message says so. A long answer is cut to 500 lines or
 kept. The text is read at your press and kept in no file, log or Feed line on this computer. It does go to
 Telegram, as a screen sent by Inspect does.
 
+It is the last *finished* answer. While a new turn runs, or after one that failed or was interrupted, it is
+the answer of the turn before.
+
 "The agent could not be reached" means that Codex's daemon or the session's OpenCode server did not answer
-within five seconds. "It is not certain which conversation this session shows" means that the pane has left
-the conversation the session was proven to hold, as after `/new`. Inspect shows the screen in both cases.
+within five seconds, or refused, as an old version may. "It is not certain which conversation this session
+shows" means that the pane has left the conversation the session was proven to hold, as after `/new`, or that
+none is proven yet. Inspect shows the screen in both cases.
 
 #### Codex questions told by the pane's title
 
