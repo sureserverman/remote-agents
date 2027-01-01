@@ -372,6 +372,26 @@ def together(root, repos):
                 rc == 0 and has(home)["claude"] == (versions[NEW], NEW), (rc, text)))
     rc, text = switch(home, "--host", "claude", "--to", "new", "--apply", path=bin_dir, alone=True)
     out.append(("and after that it is already there", rc == 0 and "already there" in text, text))
+    # A host that is at the address and one release behind: nothing is removed to bring it there.
+    for host, seeds in (("claude", claude), ("codex", codex),
+                        ("grok", (own[0], "grok install planning@remote-agents --trust"))):
+        home = home_of(f"behind-{host}", at=NEW)
+        (home / "versions.json").write_text(json.dumps({**versions, NEW: "7.0.0"}))
+        for line in seeds:
+            pub.run([str(bin_dir / host), "plugin", *line.replace("<at>", NEW).split()[1:]], home)
+        (home / "versions.json").write_text(json.dumps(versions))
+        rc, text = switch(home, "--host", host, "--to", "new", "--apply", path=bin_dir, alone=True)
+        out.append((f"{host}: one release behind at the right address, it is brought up to date",
+                    rc == 0 and has(home)[host] == (versions[NEW], NEW), (rc, text)))
+        out.append((f"{host}: and nothing is removed on the way",
+                    not any(w in text for w in (" remove ", " uninstall ")), text))
+    # Grok's copy of an address it already reads from Claude Code may be older than the address.
+    home = home_of("old-copy", *claude, *shared)
+    (home / ".grok/copies.json").write_text(json.dumps({OLD: "6.2.0", NEW: "7.0.0"}))
+    ran = [switch(home, "--host", h, "--to", "new", "--apply", path=bin_dir, alone=True)
+           for h in ("claude", "grok")]
+    out.append(("grok: an old copy of the new address is fetched again before the install",
+                ran[1][0] == 0 and has(home)["grok"] == (versions[NEW], NEW), ran))
     for host, seeds in (("claude", claude), ("codex", codex), ("grok", own)):
         home = home_of(f"stuck-{host}", *seeds)
         (home / f"stuck-{host}").touch()

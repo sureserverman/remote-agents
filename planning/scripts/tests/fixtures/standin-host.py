@@ -6,6 +6,8 @@ It keeps what the real programs were measured to do in one HOME on 2027-01-01 (C
   * `claude plugin marketplace remove` uninstalls the marketplace's plugin; `claude plugin install`
     of a plugin that is installed keeps its version; `claude plugin update` brings it to the
     marketplace's;
+  * an install takes the version the host's copy of a source held when it was last fetched: by an
+    `add`, or by `marketplace update` (`upgrade` on Codex);
   * Grok lists Claude's marketplaces as its own, one row for an address both have; it refuses to
     add an address it lists; removing one that only Claude has deletes it from Claude's files and
     leaves Claude's plugin; a name two sources share is refused, and <owner>/<repo> is not.
@@ -23,6 +25,7 @@ HOME = Path(os.environ["HOME"])
 NAME, ID = "staged-planning", "planning@staged-planning"
 CLAUDE = HOME / ".claude/plugins/known_marketplaces.json"
 STORE = HOME / f".{HOST}" / "standin.json"
+COPIES = HOME / f".{HOST}" / "copies.json"
 CONFIG = HOME / ".grok/config.toml"
 REGISTRY = HOME / ".grok/installed-plugins/registry.json"
 
@@ -48,11 +51,17 @@ def slug_of(address):
     return re.sub(r"^https://github\.com/|\.git$", "", address)
 
 
+def fetch(slug):
+    save(COPIES, {**load(COPIES), slug: load(HOME / "versions.json")[slug]})
+
+
 def held(slug, have):
     """The version an install from `slug` leaves."""
     if (HOME / f"stuck-{HOST}").exists() and have:
         return have
-    return load(HOME / "versions.json")[slug]
+    if slug not in load(COPIES):
+        fetch(slug)
+    return load(COPIES)[slug]
 
 
 def claude(args):
@@ -63,6 +72,9 @@ def claude(args):
             print(json.dumps([{"name": n} for n in markets], indent=2))
         case ["marketplace", "add", slug]:
             markets[NAME] = {"source": {"source": "github", "repo": slug}}
+            fetch(slug)
+        case ["marketplace", "update", name] if name in markets:
+            fetch(at)
         case ["marketplace", "remove", name]:
             markets.pop(name, None) or refuse(f"no marketplace {name}")
             mine = {}
@@ -86,6 +98,9 @@ def codex(args):
             print(json.dumps([{"name": NAME}] if at else [], indent=2))
         case ["marketplace", "add", slug]:
             mine["market"] = slug
+            fetch(slug)
+        case ["marketplace", "upgrade", _] if at:
+            fetch(at)
         case ["marketplace", "remove", _] if at:
             del mine["market"]
         case ["add", plugin] if plugin == ID and at:
@@ -118,6 +133,9 @@ def grok(args):
         case ["marketplace", "add", slug]:
             slug in dict(rows).values() and refuse(f"source already configured: {url(slug)}")
             own.append(slug)
+            fetch(slug)
+        case ["marketplace", "update", word]:
+            [fetch(s) for s in named(word)] or refuse(f"no marketplace {word}")
         case ["marketplace", "remove", word]:
             found = named(word)
             len(found) == 1 or refuse(f"{len(found)} marketplaces match {word}")
@@ -132,6 +150,11 @@ def grok(args):
             version = held(found[0], had)
             repos = {"k": {"version": version, "marketplace": {"source_url_or_path": url(found[0])}}}
             save(STORE, {"version": version})
+        case ["update", "planning"] if repos:
+            for row in repos.values():
+                at = slug_of(row["marketplace"]["source_url_or_path"])
+                row["version"] = held(at, row["version"])
+                save(STORE, {"version": row["version"]})
         case ["uninstall", "planning"]:
             repos or refuse("not found")
             repos = {}

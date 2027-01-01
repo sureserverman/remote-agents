@@ -23,7 +23,7 @@
 # Codex refuse a second source under the same marketplace name, so there the old one goes
 # first; if the host then fails to install, the old address is put back. Grok also reads Claude
 # Code's marketplaces, so only a source in Grok's own config is removed there. A host at the
-# address asked for with another version than that address holds is moved too. A host the plugin is
+# address asked for with another version than that address holds is updated there. A host the plugin is
 # not installed on is left alone, unless --host names it: then it is installed. Moved by hand
 # only: a plugin that is disabled or not installed for the user, and another plugin of the
 # same name. Codex may ask you to review the plugin's hooks again.
@@ -338,7 +338,10 @@ move() {
             # Grok names a marketplace after its repo, so both can be registered at once: the
             # new one is there before the old plugin goes. <owner>/<repo> names one source even
             # where Claude Code's marketplace has the same short name.
-            if ! grok_knows "$SLUG"; then
+            # An `add` fetches it; for an address it knows, Grok installs from the copy it has.
+            if grok_knows "$SLUG"; then
+                step grok plugin marketplace update "$SLUG" || return 1
+            else
                 step grok plugin marketplace add "$SLUG" || return 1
             fi
             if [ -n "$2" ]; then step grok plugin uninstall planning || return 1; fi
@@ -366,6 +369,17 @@ move() {
         antigravity)
             # Antigravity copies a folder and keeps no address: install over the copy it has.
             step agy plugin install "$SOURCE/${SUB}plugins/antigravity/planning" ;;
+    esac
+}
+
+# For a host at the right address and on another version: nothing is removed.
+update() {
+    case "$1" in
+        claude) step claude plugin marketplace update staged-planning \
+            && step claude plugin update "$ID" ;;
+        codex) step codex plugin marketplace upgrade staged-planning \
+            && step codex plugin add "$ID" ;;
+        grok) step grok plugin marketplace update "$SLUG" && step grok plugin update planning ;;
     esac
 }
 
@@ -413,7 +427,7 @@ put_back() {
 report() { printf '%-12s planning %-8s %s\n' "$1" "${NOW%%|*}" "${NOW#*|}"; }
 
 one_host() {
-    local host="$1" was half=0 WANT=""
+    local host="$1" was half=0 how=move WANT=""
     if ! command -v "$(binary "$host")" >/dev/null 2>&1; then
         printf '%-12s not on this machine\n' "$host"; return 0
     fi
@@ -433,13 +447,14 @@ one_host() {
         case "$host" in claude|codex|grok) fetched "$host" || return 1 ;; esac
         if settled "$host"; then echo "  already there"; return 0; fi
         echo "  at the right address, which holds $WANT"
+        how=update
     fi
     SOURCE="<clone of $SLUG at $REF>"
-    if [ "$APPLY" = 0 ]; then move "$host" "${NOW#*|}"; return; fi
+    if [ "$APPLY" = 0 ]; then "$how" "$host" "${NOW#*|}"; return; fi
     fetched "$host" || return 1
     backup "$host" || { echo "  its config could not be copied: nothing was changed"; return 1; }
     moving set "$host" || { echo "  ~/.config/staged-planning cannot be written: nothing was changed"; return 1; }
-    if ! move "$host" "${NOW#*|}"; then put_back "$host" "$was"; return 1; fi
+    if ! "$how" "$host" "${NOW#*|}"; then put_back "$host" "$was"; return 1; fi
     read_state "$host" || { echo "  moved, and could not be read again"; return 1; }
     [ -n "$NOW" ] || { echo "  the host no longer lists the plugin"; put_back "$host" "$was"; return 1; }
     printf '  now: '; report "$host"
