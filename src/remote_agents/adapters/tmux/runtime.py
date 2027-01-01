@@ -2594,7 +2594,9 @@ class TmuxTerminal:
             if named:
                 return named.names
         if descriptor.action_required_title and descriptor.action_required_title.match(title):
-            return "Approval requested"
+            # The title says that the agent waits and not for what: a question of its own reads the
+            # same there as an approval (BL-232).
+            return "Waiting for your answer"
         return "Waiting for your answer" if state is PaneState.DIALOG else None
 
     async def screen_context(self, session_id: SessionId) -> ContextWindow | None:

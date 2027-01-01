@@ -16,6 +16,7 @@ from __future__ import annotations
 import logging
 import re
 import textwrap
+from functools import partial
 
 from textual import events
 from textual.app import ComposeResult
@@ -338,7 +339,8 @@ def feed_rows(
         seen[key] = occurrence + 1
         if occurrence:
             key = f"{key}:{occurrence}"
-        row = feed_row_content(
+        draw = partial(
+            feed_row_content,
             activity.kind,
             words,
             identity,
@@ -349,9 +351,14 @@ def feed_rows(
             width=max(1, width - 2) if width and opens_sessions else width,
             kind_width=FEED_KIND_WIDTH,
             age_width=FEED_AGE_WIDTH,
-            ask_words=ask_words,
             inferred=activity.confidence is ActivityConfidence.INFERRED,
         )
+        row = draw(ask_words=ask_words)
+        # What the agent waits for is the news of such a row, and nothing else on it says it. Where
+        # the pane is too narrow for it beside the session, it goes on a line of its own (BL-232).
+        wrapped = f"{words} {ask_words}" if ask_words and ask_words not in row.plain else None
+        if wrapped:
+            row = draw()
         if opens_sessions:
             disclosure = Content("  ")
             if activity.detail:
@@ -360,6 +367,8 @@ def feed_rows(
                 )
             row = disclosure + row
         rows.append((key, row, False))
+        if wrapped:
+            rows.extend(_continuation_rows(key, wrapped, width))
         if opened == key and said and activity.detail:
             rows.extend(_continuation_rows(key, said, width))
     return rows

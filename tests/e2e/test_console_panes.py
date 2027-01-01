@@ -730,7 +730,9 @@ async def test_waiting_to_fresh_with_live_panes_and_no_conversation_handoff(cons
         )
         async with app.run_test() as pilot:
             await pilot.press("f4")
-            assert app.screen._waiting_reasons == {str(source.session_id): "Approval requested"}
+            assert app.screen._waiting_reasons == {
+                str(source.session_id): "Waiting for your answer"
+            }
             await pilot.press("enter")
             assert await view.displayed_session() == source.session_id
             await gateway.send_keys(source.session_id, ("yes", "Enter"))

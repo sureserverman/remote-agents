@@ -21,10 +21,12 @@ import re
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import pytest
 from backends import SessionUseCaseDouble, backend_for
 from textual.widgets import OptionList
+from tui_feedback import drawn
 
 from remote_agents.adapters.tui.app import RemoteAgentsTui
 from remote_agents.adapters.tui.context import TuiContext
@@ -1975,3 +1977,80 @@ async def test_console_feed_click_space_and_enter_follow_the_notification() -> N
         entries.insert(0, replace(newer, observed_at=datetime.now(UTC)))
         await app.screen._reload_feed()
         assert pane.highlighted == 0 and app.screen.opened_notification is None
+
+
+def _words(app: FeedPane) -> str:
+    """What the pane shows, without its frame."""
+    return " ".join(drawn(app, "#feed-pane").replace("│", " ").split())
+
+
+@pytest.mark.parametrize("columns", [110, 130, 160])
+@pytest.mark.parametrize(
+    "token, asked", [("access", "about wider permissions"), ("question", "to a question")]
+)
+async def test_what_a_wait_is_about_is_drawn_whole_in_the_console(columns, token, asked) -> None:
+    """The feed has two fifths of the console's columns (`CONSOLE_LAYOUT`), and a row whose words
+    for the wait do not fit beside the session says them on a line of their own."""
+    from remote_agents.application.console import CONSOLE_LAYOUT, ConsolePaneSlot
+
+    share = next(pane.percent for pane in CONSOLE_LAYOUT if pane.slot is ConsolePaneSlot.SESSIONS)
+    waits = replace(_activity(ActivityKind.NEEDS_ANSWER, minutes_ago=3), ask=token)
+
+    async def feed():
+        return (waits,)
+
+    context, _ = _index_context(feed, (_session_record(waits.session_id),))
+    app = FeedPane(
+        replace(
+            context,
+            console_hosted=True,
+            open_in_console=AsyncMock(return_value=None),
+            console_focus_session=AsyncMock(return_value=True),
+        )
+    )
+    async with app.run_test(size=(columns * share // 100, 20)) as pilot:
+        await pilot.pause()
+        shown = _words(app)
+        pane = _feed_pane(app)
+        assert asked in shown, shown
+        assert pane.highlighted == 0
+        await pilot.press("down")
+        assert pane.highlighted == 0, "the second line is no row of its own"
+
+
+def test_a_wait_that_fits_keeps_one_line() -> None:
+    from remote_agents.adapters.tui.screens.feed import feed_rows
+
+    waits = replace(_activity(ActivityKind.NEEDS_ANSWER, minutes_ago=3), ask="access")
+    names = {waits.session_id: ("existing · codex", 1)}
+    wide = feed_rows((waits,), names, width=100)
+    assert len(wide) == 1 and "(about wider permissions)" in wide[0][1].plain
+
+
+async def test_space_shows_the_whole_of_a_cut_entry_and_enter_opens_its_session() -> None:
+    """The keys of DEC-101: on the console Enter belongs to the session."""
+    said = "Shall I delete the old reports folder and everything that is still in it, or keep it?"
+    waits = _activity(ActivityKind.NEEDS_ANSWER, minutes_ago=3, detail=said)
+    opener = AsyncMock(return_value=None)
+
+    async def feed():
+        return (waits,)
+
+    context, _ = _index_context(feed, (_session_record(waits.session_id),))
+    app = FeedPane(
+        replace(
+            context,
+            open_in_console=opener,
+            console_focus_session=AsyncMock(return_value=True),
+        )
+    )
+    async with app.run_test(size=(44, 20)) as pilot:
+        await pilot.pause()
+        assert said not in _words(app)
+        await pilot.press("space")
+        await pilot.pause()
+        assert said in _words(app)
+        opener.assert_not_awaited()
+        await pilot.press("enter")
+        await pilot.pause()
+        opener.assert_awaited_once()

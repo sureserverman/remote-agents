@@ -1881,3 +1881,48 @@ async def test_the_agent_s_words_in_the_subtitle_are_text_not_markup() -> None:
 
     # The getter hands the subtitle back as markup, escaped; what it draws is its plain text.
     assert Content.from_markup(str(subtitle)).plain == f"agent said: {words}"
+
+
+async def test_a_row_leaves_running_when_its_wait_is_stored() -> None:
+    """Also where the wait is stored while the list is being read (BL-232): that change came too
+    late for the read under way, and nothing else would read again for a minute."""
+    from backends import FakeStateEvents
+
+    events, asks = FakeStateEvents(), {}
+    gate = asyncio.Event()
+    gate.set()
+
+    async def waiting_reason(session_id: SessionId) -> str | None:
+        reason = asks.get(session_id)
+        await gate.wait()
+        return reason
+
+    app = SessionsPane(_context((_record(),), state_events=events, waiting_reason=waiting_reason))
+
+    def row() -> str:
+        return str(app.screen.query_one("#choices", OptionList).options[0].prompt)
+
+    async with app.run_test(size=(70, 20)) as pilot:
+        await pilot.pause()
+        assert "running" in row()
+        asks[_SESSION] = "Waiting for your answer"
+        events.publish()
+        await pilot.pause()
+        await pilot.pause()
+        assert "running" not in row()
+
+        asks.clear()
+        await app.screen._auto_reload()
+        assert "running" in row()
+        gate.clear()
+        tick = asyncio.ensure_future(app.screen._auto_reload())
+        await asyncio.sleep(0)
+        await pilot.pause()
+        asks[_SESSION] = "Waiting for your answer"
+        events.publish()
+        await pilot.pause()
+        gate.set()
+        await asyncio.wait_for(tick, timeout=5)
+        for _ in range(3):
+            await pilot.pause()
+        assert "running" not in row()

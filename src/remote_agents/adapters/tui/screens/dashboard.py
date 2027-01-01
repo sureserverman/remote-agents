@@ -1301,6 +1301,7 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
         #: listening. Held because `Unsubscribe` is the only handle the port returns.
         self._store_watch: Unsubscribe | None = None
         self._reloading_sessions = False
+        self._missed_change = False
         self._resumed_before = False
         #: The rows last drawn, so a resize re-measures the columns without a store read.
         self._session_records: tuple[SessionRecord, ...] = ()
@@ -1732,7 +1733,11 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
         self._stop_watching_the_store()
 
     async def _auto_reload_sessions(self) -> None:
-        if not self.showing or self.tui.busy or self._reloading_sessions:
+        if self._reloading_sessions:
+            # Too late for the read under way, which would leave the change unread for a minute.
+            self._missed_change = True
+            return
+        if not self.showing or self.tui.busy:
             return
         await self._reload_sessions_pane()
 
@@ -1765,6 +1770,9 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
             return None
         finally:
             self._reloading_sessions = False
+            if self._missed_change:
+                self._missed_change = False
+                self.app.call_next(self._auto_reload_sessions)
         # The feed and the limits pane ride the same cadence: one schedule, three panes, so
         # the right column cannot drift out of step with itself.
         await self._reload_limits()

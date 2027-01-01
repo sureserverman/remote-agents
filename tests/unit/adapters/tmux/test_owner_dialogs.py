@@ -166,3 +166,12 @@ def test_waiting_picker_reads_current_native_dialogs_and_ignores_idle_panes():
     ):
         assert asyncio.run(_terminal(pane).waiting_reason(pane.session_id)) is None
         assert not pane.typed
+
+
+def test_a_wait_known_only_from_the_title_is_not_called_an_approval() -> None:
+    """Codex's title says the same for a question of its own as for an approval (BL-232)."""
+    pane = PromptPane([IDLE], profile="codex", title="[ ! ] Action Required | multitor")
+
+    reason = asyncio.run(_terminal(pane).waiting_reason(pane.session_id))
+
+    assert reason == "Waiting for your answer"
