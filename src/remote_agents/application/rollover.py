@@ -1854,8 +1854,8 @@ class RolloverPass:
 
         A stop that names no reset holds until it is no longer the session's undecided news, and
         for `UNDATED_PATIENCE` at most. Nothing decides such a stop at a lift, so after a hold of
-        this state one holds again only when it came after a second typing, and a reset already
-        named is kept."""
+        this state one holds only when it came after that hold, and once: again only after a
+        second typing. A reset already named is kept."""
         if self._limit_reset is None:
             return False
         events = await self._store.events(rollover.id)
@@ -1875,7 +1875,8 @@ class RolloverPass:
             if ahead:
                 return True
             if hold is not None and (
-                hold.outcome_at is None or until.stopped_at <= hold.outcome_at
+                until.stopped_at <= hold.over_at
+                or (hold.outcome_at is None and _held_undated(events))
             ):
                 return False
         elif until is None or until <= self._now():
@@ -2386,6 +2387,21 @@ def _standing_holds(events: Sequence[RolloverEvent]) -> set[str]:
         if detail == LIMIT_HOLD_UNDATED or detail.startswith(LIMIT_HOLD):
             noted.add(detail)
     return noted
+
+
+def _held_undated(events: Sequence[RolloverEvent]) -> bool:
+    """Whether a stop with no reset was held since the state's last move or second typing."""
+    for event in reversed(events):
+        detail = event.detail or ""
+        if (
+            event.from_state is not event.to_state
+            or detail == TYPED_AGAIN
+            or detail.startswith(NOT_TYPED_AGAIN)
+        ):
+            return False
+        if detail == LIMIT_HOLD_UNDATED:
+            return True
+    return False
 
 
 def _recorded_note_folder(events: Sequence[RolloverEvent]) -> Path | None:

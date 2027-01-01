@@ -913,6 +913,61 @@ async def test_a_second_undated_stop_does_not_hold_a_request_again(rig: Rig) -> 
     assert row.failure_code == code
 
 
+async def test_an_undated_stop_after_a_dated_hold_holds_a_request_once(rig: Rig) -> None:
+    """The dated hold was taken for this stop's own, so the wait ran out while the second limit
+    stood (BL-239). Once: a later stop with no reset holds nothing more (DEC-223)."""
+    patience, code = _answer_wait(rig)
+    reset = rig.clock + timedelta(hours=3)
+    await _asked_and_stopped(rig, reset)
+    await rig.run_at(reset + MINUTE)
+    rig.limits[rig.predecessor] = UndatedStop(rig.clock)
+    noted = rig.clock + MINUTE
+    await rig.run_at(noted)
+
+    row = await rig.run_at(noted + UNDATED_PATIENCE - MINUTE)
+    assert row.state is S.REQUESTED, (row.failure_code, row.failure_detail)
+    assert "rollover waits for the usage limit" in await rig.row_note()
+    assert (await rig.details()).count("waiting: usage limit") == 1
+
+    over = noted + UNDATED_PATIENCE
+    rig.limits[rig.predecessor] = UndatedStop(over + MINUTE)
+    row = await rig.run_at(over + 2 * MINUTE)
+    assert row.state is S.REQUESTED, (row.failure_code, row.failure_detail)
+    assert (await rig.details()).count("waiting: usage limit") == 1, "once"
+    row = await rig.run_at(over + patience + MINUTE)
+    assert row.failure_code == code, "the wait counts from the one hold"
+
+
+async def test_an_undated_stop_from_before_the_reset_holds_nothing_after_it(rig: Rig) -> None:
+    """Nothing decides a stop with no reset, so the one the reset ended still stands behind it."""
+    patience, code = _answer_wait(rig)
+    stop = UndatedStop(rig.clock)
+    reset = rig.clock + timedelta(hours=3)
+    await _asked_and_stopped(rig, reset)
+    rig.limits[rig.predecessor] = stop
+
+    await rig.run_at(reset + MINUTE)
+    row = await rig.run_at(reset + patience + MINUTE)
+    assert row.failure_code == code
+
+
+async def test_a_second_undated_stop_holds_nothing_though_a_dated_hold_came_between(
+    rig: Rig,
+) -> None:
+    patience, code = _answer_wait(rig)
+    await _asked_and_stopped(rig, UndatedStop(rig.clock))
+    rig.lifts_early(rig.predecessor)
+    await rig.run_at(rig.clock + MINUTE)
+    reset = rig.clock + timedelta(hours=1)
+    rig.limits[rig.predecessor] = reset
+    await rig.run_at(rig.clock + MINUTE)
+    rig.limits[rig.predecessor] = UndatedStop(reset + MINUTE)
+
+    await rig.run_at(reset + 2 * MINUTE)
+    row = await rig.run_at(reset + patience + MINUTE)
+    assert row.failure_code == code
+
+
 async def test_a_second_undated_stop_does_not_keep_the_owed_typing_back(rig: Rig) -> None:
     """The same second stop, met while a busy successor kept the message from being typed."""
     await _stopped_with_no_reset(rig)
