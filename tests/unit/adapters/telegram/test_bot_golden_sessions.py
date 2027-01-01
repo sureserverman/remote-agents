@@ -29,7 +29,7 @@ from remote_agents.domain.models import (
 )
 from remote_agents.domain.remote_control import RemoteControlState
 from remote_agents.ports.agent_control import PendingPermission
-from remote_agents.ports.agent_usage import AgentUsage, ContextWindow
+from remote_agents.ports.agent_usage import AgentUsage, ContextWindow, SessionSpend
 from remote_agents.ports.chat_view import GuidedEntry
 from remote_agents.ports.git_checkout import GitSummary
 
@@ -173,6 +173,18 @@ def _bot(monkeypatch, sessions: _Sessions | None = None, limits=LIMITS, **backen
     monkeypatch.setattr(SessionScreens, "_attach_row_is_offered", attachable)
     monkeypatch.setattr(sessions_module, "read_time", lambda: READ_AT)
     return bot
+
+
+async def test_a_card_with_a_spend_is_the_golden_and_one_line(monkeypatch) -> None:
+    async def usage(session_id):
+        return replace(await _usage(session_id), spend=SessionSpend(412_000, 38_000, 1.84))
+
+    screen = await _bot(monkeypatch, usage=usage).sessions._detail_reply(str(CARD.session_id))
+
+    above = "<code>         124k / 200k declared</code>\n"
+    used = "<code>Used: 412k in, 38k out · $1.84</code>\n"
+    assert screen.text == golden_text("session-card").replace(above, above + used)
+    assert keys(screen.keyboard) == golden_keys("session-card")
 
 
 async def test_the_sessions_list_is_the_golden(monkeypatch) -> None:

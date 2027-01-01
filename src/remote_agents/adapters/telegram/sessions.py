@@ -145,6 +145,7 @@ from remote_agents.application.session_views import (
     server_line,
     session_generation,
     session_row_parts,
+    spend_line,
     state_emoji,
     state_group,
     steered_sentence,
@@ -390,9 +391,11 @@ def session_words(
 
 
 def fact_lines(label: str, value: str) -> list[str]:
-    """One fact as the lines a phone shows whole: it breaks at a ` · ` and goes on under itself."""
+    """One fact as the lines a phone shows whole: it breaks at a ` · ` and goes on under itself.
+
+    With no label the value is a line of its own words, and starts at the edge."""
     lines: list[str] = []
-    line = label.ljust(_FACT_LABEL_WIDTH) + " "
+    line = label.ljust(_FACT_LABEL_WIDTH) + " " if label else ""
     begun = False
     for part in value.split(" · "):
         if begun and len(line) + 3 + len(part) > WIDTH:
@@ -898,6 +901,9 @@ class SessionScreens(ScreenActions):
         )
         if at_mark is not None:
             facts.append(("context", at_mark))
+        spent = spend_line(None if usage is None else usage.spend)
+        if spent is not None:
+            facts.append(("", spent))
         facts.extend(git_facts(await self._git_read(record)))
         server = server_line(self._shared_server(record))
         if server is not None:

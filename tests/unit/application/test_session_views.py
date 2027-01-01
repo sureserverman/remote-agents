@@ -66,6 +66,7 @@ from remote_agents.application.session_views import (
     session_lines,
     session_row,
     session_row_parts,
+    spend_line,
     state_emoji,
     state_group,
     summary_label,
@@ -90,6 +91,7 @@ from remote_agents.ports.agent_usage import (
     LimitsNote,
     ResetGrant,
     ResetInventory,
+    SessionSpend,
     UsagePart,
     UsageWindow,
 )
@@ -2346,3 +2348,29 @@ def test_a_plan_is_said_as_how_much_is_done(done: int, total: int, line: str) ->
     from remote_agents.ports.current_step import PlanProgress
 
     assert plan_line(PlanProgress(done, total)) == line
+
+
+@pytest.mark.parametrize(
+    ("spend", "line"),
+    [
+        (SessionSpend(412_000, 38_000, 1.84), "Used: 412k in, 38k out · $1.84"),
+        (SessionSpend(24_349, 950), "Used: 24.3k in, 950 out"),
+        (SessionSpend(1_000_000, 99_960), "Used: 1M in, 100k out"),
+        (SessionSpend(2_810_000, 120_400, 123.4), "Used: 2.8M in, 120k out · $123"),
+        (
+            SessionSpend(412_000, 38_000, 1.84, cost_estimated=True),
+            "Used: 412k in, 38k out · ~$1.84",
+        ),
+        (SessionSpend(900, 40, 0.0), "Used: 900 in, 40 out"),
+        (SessionSpend(900, 40, 0.0, cost_estimated=True), "Used: 900 in, 40 out"),
+        (SessionSpend(900, 40, 0.004), "Used: 900 in, 40 out · <$0.01"),
+        (SessionSpend(900, 40, 0.005), "Used: 900 in, 40 out · $0.01"),
+    ],
+)
+def test_what_a_session_used_is_one_line(spend: SessionSpend, line: str) -> None:
+    assert spend_line(spend) == line
+
+
+def test_a_session_that_used_nothing_has_no_line() -> None:
+    assert spend_line(None) is None
+    assert spend_line(SessionSpend(0, 0)) is None

@@ -26,6 +26,7 @@ from __future__ import annotations
 from dataclasses import KW_ONLY, dataclass
 from datetime import datetime
 from enum import Enum
+from math import isfinite
 from pathlib import Path
 
 from remote_agents.domain.models import ProfileId
@@ -101,6 +102,34 @@ class ContextWindow:
         if self.limit_tokens is None or self.used_tokens is None:
             return None
         return self.used_tokens / self.limit_tokens
+
+
+@dataclass(frozen=True, slots=True)
+class SessionSpend:
+    """What one session used from its start, in the agent's own figures. Numbers only.
+
+    One meaning for every agent (docs/acceptance-session-spend.md): **in** is what the model read
+    for the first time, cache writes with it and cache reads not, since each request reads the
+    whole conversation again. **Out** is all it wrote, reasoning included. Helpers are counted.
+    """
+
+    tokens_in: int
+    tokens_out: int
+    cost_usd: float | None = None
+    """In US dollars, or None for an agent that states no cost. It is never worked out here."""
+
+    cost_estimated: bool = False
+    """The agent itself calls its cost an estimate, not what anybody is billed."""
+
+    def __post_init__(self) -> None:
+        if self.tokens_in < 0 or self.tokens_out < 0:
+            raise ValueError("a session cannot have used negative tokens")
+        if self.cost_usd is None:
+            return
+        if not isfinite(self.cost_usd) or self.cost_usd < 0:
+            raise ValueError("a session's cost is a finite amount, not below zero")
+        if self.cost_usd and not (self.tokens_in or self.tokens_out):
+            raise ValueError("a session with a cost has used tokens")
 
 
 @dataclass(frozen=True, slots=True)
@@ -194,10 +223,13 @@ class AgentUsage:
     Not `None`, which says no conversation was matched, and not an empty answer, which says the
     agent publishes nothing: the figures come with a screen that draws them."""
 
+    spend: SessionSpend | None = None
+    """What the session used so far, or None for an agent that states none."""
+
     @property
     def is_empty(self) -> bool:
         """Whether this carries nothing worth rendering a line for."""
-        return self.context is None and not self.windows
+        return self.context is None and self.spend is None and not self.windows
 
 
 class LimitsAbsence(Enum):

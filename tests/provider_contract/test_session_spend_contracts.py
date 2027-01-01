@@ -1,0 +1,90 @@
+"""An agent that states what a session used is read here, over files it would have written itself.
+
+What each agent states, in which unit, and what "in" and "out" count, was measured in
+docs/acceptance-session-spend.md.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Callable
+from datetime import UTC, datetime
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from remote_agents.adapters.agents import agy, claude, codex, cursor, opencode, pi
+from remote_agents.domain.models import ProfileId, SessionId
+from remote_agents.ports.agent_usage import AgentUsage, SessionSpend, UsageQuery
+from remote_agents.ports.provider_descriptor import ProviderDescriptor
+
+#: What builds a spend: a package that names it states one, and is driven below.
+_STATES = "SessionSpend("
+
+#: Each agent that states a spend: its reader over a session written under a folder, the query
+#: that names the session, and what the record says that session used.
+Written = Callable[[Path], tuple[object, UsageQuery, SessionSpend]]
+_WRITTEN: dict[str, Written] = {}
+
+
+def _query(profile: str, workspace: Path) -> UsageQuery:
+    session = str(SessionId.new())
+    return UsageQuery(ProfileId(profile), workspace, datetime.now(UTC), session_id=session)
+
+
+def _spend(reader: object, query: UsageQuery) -> SessionSpend | None:
+    """What a reader says a session used, refused where no session can have used it."""
+    usage: AgentUsage | None = reader.read(query)  # type: ignore[attr-defined]
+    spend = None if usage is None else usage.spend
+    if spend is not None:
+        assert spend.tokens_in >= 0 and spend.tokens_out >= 0
+        if spend.cost_usd is not None:
+            assert math.isfinite(spend.cost_usd) and spend.cost_usd >= 0
+            assert not spend.cost_usd or spend.tokens_in or spend.tokens_out
+    return spend
+
+
+def _states_a_spend(package: Path) -> bool:
+    return any(_STATES in path.read_text(encoding="utf-8") for path in package.rglob("*.py"))
+
+
+def test_an_agent_that_states_a_spend_is_driven_here(descriptor: ProviderDescriptor) -> None:
+    (package,) = [
+        Path(vertical.__file__).parent
+        for vertical in (agy, claude, codex, cursor, opencode, pi)
+        if vertical.descriptor().profile_id == descriptor.profile_id
+    ]
+    assert _states_a_spend(package) is (str(descriptor.profile_id) in _WRITTEN)
+
+
+@pytest.mark.parametrize("profile", sorted(_WRITTEN))
+def test_a_session_used_what_its_agent_wrote(tmp_path: Path, profile: str) -> None:
+    reader, query, expected = _WRITTEN[profile](tmp_path)
+    assert _spend(reader, query) == expected
+
+
+@pytest.mark.parametrize(
+    "stated",
+    [
+        (-1, 5, None),
+        (5, -1, None),
+        (5, 5, -0.01),
+        (5, 5, math.nan),
+        (5, 5, math.inf),
+        (0, 0, 1.84),
+    ],
+    ids=["in", "out", "cost", "no number", "no end", "a cost with no tokens"],
+)
+def test_a_reader_that_states_an_impossible_spend_fails(
+    tmp_path: Path, stated: tuple[int, int, float | None]
+) -> None:
+    reader = SimpleNamespace(read=lambda _query: AgentUsage(spend=SessionSpend(*stated)))
+    with pytest.raises((ValueError, AssertionError)):
+        _spend(reader, _query("pi", tmp_path))
+
+
+def test_a_reader_that_states_none_passes(tmp_path: Path) -> None:
+    for usage in (None, AgentUsage()):
+        reader = SimpleNamespace(read=lambda _query, usage=usage: usage)
+        assert _spend(reader, _query("pi", tmp_path)) is None

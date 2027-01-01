@@ -351,7 +351,8 @@ def _usage_reader(
     disk during a render. The store lookup ahead of it is already `async` and stays on the
     loop, because that is how every other caller drives it and it is a single indexed row.
 
-    A profile `on_screen` draws its context, and its agent may report it too. A read of a running
+    A profile `on_screen` draws its context, and its agent may report it too. What the session
+    used is only ever reported, and stands beside either. A read of a running
     session whose agent reported none costs one look at its pane. A look that finds no figures
     leaves the last ones standing with the time they were seen, in this process only and only for
     the conversation they were seen in: a new one starts on a screen that draws none, and the last
@@ -383,7 +384,8 @@ def _usage_reader(
         draws = str(record.profile_id) in on_screen and record.state is SessionState.RUNNING
         usage = await filed(record)
         if draws and (usage is None or usage.context is None):
-            return await drawn(session_id)
+            looked = await drawn(session_id)
+            return looked if usage is None else replace(looked, spend=usage.spend)
         # What was seen before the agent reported is older, and does not come back after it.
         seen.pop(session_id, None)
         return usage

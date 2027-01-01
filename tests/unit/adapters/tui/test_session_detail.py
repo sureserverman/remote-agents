@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
 import pytest
@@ -28,6 +28,7 @@ from remote_agents.domain.models import (
     SessionState,
 )
 from remote_agents.domain.remote_control import RemoteControlState
+from remote_agents.ports.agent_usage import AgentUsage, SessionSpend
 
 _EXISTING = CatalogProject("opaque-existing", "existing", "infra", "Registered")
 
@@ -501,3 +502,22 @@ async def test_no_stop_key_opens_a_detail(action: str) -> None:
     assert not opened_a_detail, (
         f"the {action!r} key pushed a session detail the owner did not ask for"
     )
+
+
+async def test_the_cursor_does_not_rest_on_what_the_session_used() -> None:
+    """It is a fact row: a first Enter still copies the attach command."""
+    record = _record()
+
+    async def usage(_session_id: SessionId) -> AgentUsage:
+        return AgentUsage(spend=SessionSpend(412_000, 38_000, 1.84, cost_estimated=True))
+
+    context = _context(_Listing((record,)))
+    app = RemoteAgentsTui(replace(context, backend=replace(context.backend, usage=usage)))
+    async with app.run_test() as pilot:
+        await app.show_detail(str(record.session_id))
+        await pilot.pause()
+        choices = app.screen.query_one("#choices", OptionList)
+        rows = [str(option.prompt) for option in choices.options]
+
+        assert "Used: 412k in, 38k out · ~$1.84" in rows
+        assert rows[choices.highlighted] == "Copy attach"

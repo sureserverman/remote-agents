@@ -5,6 +5,7 @@ stand-in model on 127.0.0.1: no login, no real turn. Request number n was answer
 set of counts, so each sum names the requests in it. Where a model has a price it was set, or is
 Claude's own. "On this host" marks sums over the owner's own files, read only, for numbers only.
 Grok 2.0.31's file was read. Antigravity was not run.
+How an agent's last answer is read was measured beside it: `acceptance-last-answer.md`.
 
 ## Verdicts
 

@@ -48,6 +48,7 @@ from remote_agents.ports.agent_usage import (
     LimitsAbsence,
     LimitsNote,
     ResetInventory,
+    SessionSpend,
     UsageWindow,
 )
 from remote_agents.ports.current_step import CurrentStep, CurrentWork, PlanProgress, StepKind
@@ -1131,6 +1132,9 @@ def usage_lines(usage: AgentUsage | None) -> tuple[str, ...]:
         return ("not seen on its screen yet",)
     if usage.is_empty:
         return ("not reported by this agent",)
+    if usage.context is None and usage.spend is not None:
+        # The conversation is matched: its own figures stand under this (`spend_line`).
+        return ()
     if usage.context is None:
         # Not the sentence above, and the difference is the point. `is_empty` means the provider
         # matched and publishes nothing -- permanent, and worded so. *This* is a reading that
@@ -1142,6 +1146,22 @@ def usage_lines(usage: AgentUsage | None) -> tuple[str, ...]:
         # than left to one adapter's discipline.
         return ("no conversation matched yet",)
     return (_context_phrase(usage.context),)
+
+
+def spend_line(spend: SessionSpend | None) -> str | None:
+    """What a session used so far: "Used: 412k in, 38k out · $1.84", or nothing.
+
+    The cost is the agent's own figure, and `~` marks one it calls an estimate. An agent that
+    states none, or zero, has the tokens alone: "$0.00" would say that the session was free."""
+    if spend is None or not (spend.tokens_in or spend.tokens_out):
+        return None
+    counts = (_tokens(count).replace(".0", "") for count in (spend.tokens_in, spend.tokens_out))
+    used = "Used: {} in, {} out".format(*counts)
+    if not spend.cost_usd:
+        return used
+    cost = dollars(spend.cost_usd)
+    mark = "~" if spend.cost_estimated else ""
+    return f"{used} · {mark}{'<$0.01' if cost == '$0.00' else cost}"
 
 
 _STALE_READING_AGE = timedelta(minutes=30)
