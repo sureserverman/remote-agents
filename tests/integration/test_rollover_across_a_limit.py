@@ -1040,6 +1040,51 @@ async def test_a_limit_is_not_read_as_a_wait_for_the_checkout_s_request(rig: Rig
     assert "another" not in await rig.row_note()
 
 
+@pytest.mark.parametrize("rig", [WORKFLOW], indirect=True, ids=["workflow"])
+async def test_a_request_queued_behind_a_limited_session_waits_from_its_own_turn(
+    rig: Rig,
+) -> None:
+    """A checkout has one `request.json`. Its holder was stopped for days, and the request behind
+    it failed `request-unanswered` 24 hours after its press, never asked (BL-237)."""
+    held = await rig.asked()
+    await rig.run()
+    reset = rig.clock + timedelta(days=4)
+    rig.limits[rig.predecessor] = reset
+    rig.clock += MINUTE
+    queued = SessionId.new()
+    rig._starts(queued)
+    asked = await rig.store.request(
+        queued, project_id=PROJECT, profile_id=CODEX, at=rig.clock, kind=rig.kind
+    )
+    assert asked is not None
+
+    async def state() -> tuple[RolloverState, str | None]:
+        row = await rig.store.get(asked.id)
+        return row.state, row.failure_code
+
+    async def at(moment: datetime) -> tuple[RolloverState, str | None]:
+        rig.clock = moment
+        assert rig._pass is not None
+        await rig._pass.run_once()
+        return await state()
+
+    for moment in (rig.clock + MINUTE, rig.clock + timedelta(days=2), reset + REQUEST_PATIENCE):
+        assert await at(moment) == (S.REQUESTED, None)
+        marks = await rollover_marks(RolloverBook(rig.store), [rig.sessions[queued]], now=rig.clock)
+        assert [rollover_note(mark) for mark in marks.values()] == [
+            "rollover pending · waiting for another session's request"
+        ]
+    assert rig.envelopes.request == str(rig.predecessor)
+
+    turn = reset + REQUEST_PATIENCE + MINUTE
+    assert await at(turn) == (S.REQUESTED, None)
+    assert (await rig.store.get(held.id)).failure_code == "request-unanswered"
+    assert rig.envelopes.request == str(queued), "asked when the slot is free"
+    rig.restart()
+    assert await at(turn + REQUEST_PATIENCE - MINUTE) == (S.REQUESTED, None)
+    assert await at(turn + REQUEST_PATIENCE + MINUTE) == (S.FAILED, "request-unanswered")
+
+
 # --- every step that waits, and none that runs out behind a limit ----------------------------
 
 

@@ -1664,7 +1664,8 @@ Each is recorded on the rollover as `FAILED: <code>`. None of them touches the o
 plan reads a request only at a gate. So press **Rollover now**, then tell the old session to
 carry on with its plan. At its next gate it hands off again, and the pending rollover picks up
 that new handoff. Until then the row reads *rollover pending · waiting for workflow boundary*,
-for up to 24 hours from when you asked, not counting time a usage limit stopped the old session
+for up to 24 hours from when you asked, or from its own turn where another session's request
+held the checkout, not counting time a usage limit stopped the old session
 (5 hours at most when no reset is known). A session the limit stopped before it handed off goes on
 only when something resumes it: "resume after a limit" does; with that off, or for an agent whose
 limit stops are not read, tell it to carry on yourself. After that the request is given up as
@@ -1747,9 +1748,10 @@ closes out instead, so cancel the pending rollover then.
   at the checkout's top level is writable, then ask again.
 - **`request-lost`** — the written request was gone, or named another session, before the
   workflow answered. It is never written again. Ask again.
-- **`request-unanswered`** — no workflow handoff answered the request within 24 hours of asking, so it
-  was given up and the checkout is free for another request. The old session is untouched. If
-  its plan is still running, ask again and tell it to carry on.
+- **`request-unanswered`** — no workflow handoff answered the request within 24 hours of asking, or
+  of its turn where it waited behind another session's request, so it was given up and the
+  checkout is free for another request. The old session is untouched. If its plan is still
+  running, ask again and tell it to carry on.
 
 **`STOP_FAILED`** means the successor accepted and holds the work, and the graceful stop of the
 old session was not sent or did not verify. Stop the old session when it is done, or force stop

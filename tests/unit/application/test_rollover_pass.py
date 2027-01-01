@@ -1148,6 +1148,32 @@ async def test_a_request_unanswered_for_24_hours_fails_and_frees_the_checkout(ri
     assert rig.launches == [] and rig.stops == []
 
 
+async def test_a_queued_request_counts_its_24_hours_from_its_turn(rig: Rig) -> None:
+    """Asked at the same hour as the one before it, which is withdrawn 30 hours later (BL-237)."""
+    other = SessionId.new()
+    rig.sessions[other] = _record(other)
+    first = await rig.store.request(rig.predecessor, project_id=PROJECT, profile_id=CLAUDE, at=NOW)
+    second = await rig.store.request(
+        other, project_id=PROJECT, profile_id=CLAUDE, at=NOW + timedelta(seconds=1)
+    )
+    assert first is not None and second is not None
+    await rig.run()
+    rig.later(timedelta(hours=30))
+    await rig.store.advance(first.id, RolloverState.CANCELLED, at=NOW + timedelta(hours=30))
+
+    await rig.run()
+    assert (await rig.store.get(second.id)).state is RolloverState.REQUESTED
+    assert rig.envelopes.request == str(other)
+    rig.later(timedelta(hours=23, minutes=59))
+    await rig.run()
+    assert (await rig.store.get(second.id)).state is RolloverState.REQUESTED
+
+    rig.later(timedelta(minutes=2))
+    await rig.run()
+    ended = await rig.store.get(second.id)
+    assert (ended.state, ended.failure_code) == (RolloverState.FAILED, "request-unanswered")
+
+
 async def test_a_request_23_hours_59_minutes_old_keeps_waiting(rig: Rig) -> None:
     await rig.store.request(rig.predecessor, project_id=PROJECT, profile_id=CLAUDE, at=NOW)
     await rig.run()

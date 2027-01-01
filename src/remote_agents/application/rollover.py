@@ -59,7 +59,7 @@ code it is recorded under:
 - `FAILED: request-lost` -- the written request is gone, or names another session, before the
   workflow answered it; it is never written again (DEC-004)
 - `FAILED: request-unanswered` -- no `ready` answered the owner's request within
-  `REQUEST_PATIENCE` of asking (DEC-119)
+  `REQUEST_PATIENCE` of asking, or of its turn where it was queued (DEC-119)
 - `FAILED: request-stale` -- a note rollover's press found no idle pane to type into within
   `NOT_IDLE_PATIENCE` because the pass was not running, and it is never typed later; or its
   note was written but first found, on an idle pane, past `NOTE_PATIENCE` (the pass was not
@@ -87,8 +87,8 @@ failure holds waits for the owner's Rollover now instead of expiring.
 
 `request.json` is one file per checkout, so at most one owner's request per checkout is out at
 a time: the oldest open owner-asked rollover holds it until it ends, and later ones wait. A
-request waits at most `REQUEST_PATIENCE`, so a plan that never reaches another gate does not hold
-the checkout for ever.
+request waits at most `REQUEST_PATIENCE` from its turn, so a plan that never reaches another
+gate does not hold the checkout for ever.
 """
 
 from __future__ import annotations
@@ -210,7 +210,8 @@ TRUSTED_TYPING = "trusted; typing once"
 """The detail on the ADOPTING move persisted just before typing into a trusted successor."""
 
 REQUEST_PATIENCE = timedelta(hours=24)
-"""How long an owner's request waits for the workflow's `ready`, counted from the asking (DEC-119).
+"""How long an owner's request waits for the workflow's `ready`, counted from the asking, or from
+its turn where another session's request held the checkout (DEC-119).
 
 A request is answered at the plan's next stage gate, which can be hours away, so the wait is long.
 It is bounded because a plan that closes out, or is abandoned, never answers: unbounded, the row
@@ -249,6 +250,8 @@ NO_HANDOFF_ROOT = "no-handoff-root"
 REQUEST_UNWRITTEN = "request-unwritten"
 REQUEST_LOST = "request-lost"
 REQUEST_UNANSWERED = "request-unanswered"
+_HOLDS_THE_SLOT = "'s request holds this checkout"
+"""How the note of a request queued behind another session's ends, after that session's id."""
 NOTE_UNWRITTEN = "note-unwritten"
 NOTE_REFUSED = "note-refused"
 REQUEST_STALE = "request-stale"
@@ -1070,19 +1073,19 @@ class RolloverPass:
             return
         if rollover.source_root is None:
             rollover = await self._store.freeze(rollover.id, root, None, at=self._now())
+        holder = await self._request_slot_holder(root, seen)
+        if holder is not None and holder.id != rollover.id:
+            await self._note_waiting(rollover, holder)
+            return
         if (
             not await self._limit_held(rollover, rollover.predecessor_session_id)
-            and self._now() - await self._waited_from(rollover, rollover.requested_at)
+            and self._now() - await self._waited_from(rollover, await self._asked_from(rollover))
             > REQUEST_PATIENCE
         ):
             # Given up, which frees the checkout's slot; `_finish` withdraws the request.
             await self._fail(
                 rollover, seen, REQUEST_UNANSWERED, f"no ready within {_span(REQUEST_PATIENCE)}"
             )
-            return
-        holder = await self._request_slot_holder(root, seen)
-        if holder is not None and holder.id != rollover.id:
-            await self._note_waiting(rollover, holder)
             return
         wanted = str(rollover.predecessor_session_id)
         versions = (
@@ -1340,10 +1343,19 @@ class RolloverPass:
                 return other
         return None
 
+    async def _asked_from(self, rollover: Rollover) -> datetime:
+        """Where a request's wait starts: its asking, or its own turn if it waited for one. A
+        turn is taken by writing the request, so one not written yet is taken now."""
+        events = await self._store.events(rollover.id)
+        if not any((event.detail or "").endswith(_HOLDS_THE_SLOT) for event in events):
+            return rollover.requested_at
+        written = (event.created_at for event in events if event.detail == REQUEST_WRITTEN)
+        return next(written, self._now())
+
     async def _note_waiting(self, rollover: Rollover, holder: Rollover) -> None:
-        """Say once, on the waiting row, whose request it waits behind -- a wait nothing else
-        would show until `REQUEST_PATIENCE`, 24 hours from the asking, gives the request up."""
-        detail = f"waiting: {holder.predecessor_session_id}'s request holds this checkout"
+        """Say once, on the waiting row, whose request it waits behind: nothing else shows that
+        wait, and `REQUEST_PATIENCE` counts only from its end."""
+        detail = f"waiting: {holder.predecessor_session_id}{_HOLDS_THE_SLOT}"
         if any(event.detail == detail for event in await self._store.events(rollover.id)):
             return
         await self._store.note(rollover.id, detail, at=self._now())
