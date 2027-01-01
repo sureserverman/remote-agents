@@ -440,3 +440,167 @@ async def test_a_review_row_returns_to_the_field_it_names_without_sending() -> N
     assert "Question 1 of 2" in status
     assert chosen == ["✓ Local machine · this host only"], "the answer gathered is still shown"
     assert sessions.answers == []
+
+
+def _typed_fields() -> PendingForm:
+    """A field with an option and a typed route, then one that is only typed."""
+    return replace(
+        _two_fields(),
+        fields=(
+            FormField(
+                key="q0",
+                type="string",
+                title="Target",
+                options=(FormOption("local", "Local machine"),),
+                custom=True,
+            ),
+            FormField(key="q1", type="string", title="Mode", custom=True),
+        ),
+    )
+
+
+async def _enter_on(app: RemoteAgentsTui, pilot, key: str) -> None:
+    """Put the cursor on the row *key* and press Enter, as the owner does."""
+    choices = app.screen.query_one("#choices", OptionList)
+    assert choices.has_focus
+    choices.highlighted = choices.get_option_index(key)
+    await pilot.press("enter")
+    await pilot.pause()
+
+
+async def _type_words(app: RemoteAgentsTui, pilot, words: str) -> None:
+    await app.screen.choose("type")
+    await pilot.pause()
+    await pilot.press(*(("space" if letter == " " else letter) for letter in words))
+
+
+async def test_words_left_with_tab_are_the_fields_answer() -> None:
+    sessions = _Sessions(form=_typed_fields())
+    app = _app(sessions)
+    async with app.run_test() as pilot:
+        await _open(app, pilot)
+        await _type_words(app, pilot, "both hosts")
+        await pilot.press("tab")
+        await pilot.pause()
+        assert "✓ Your own answer: both hosts" in _rows(app)
+        await _enter_on(app, pilot, "next")
+        await _type_words(app, pilot, "careful")
+        await pilot.press("tab")
+        await pilot.pause()
+        await _enter_on(app, pilot, "review")
+        assert "submit" in _keys(app), _rows(app)
+        await app.screen.choose("submit")
+        await pilot.pause()
+    assert sessions.answers == [("frm_tui", {"q0": "both hosts", "q1": "careful"})]
+
+
+async def test_words_left_with_the_mouse_are_kept_for_their_own_field() -> None:
+    """The press that leaves the box also leaves the field: the words belong to the one typed in."""
+    sessions = _Sessions(form=_typed_fields())
+    app = _app(sessions)
+    async with app.run_test() as pilot:
+        await _open(app, pilot)
+        await _type_words(app, pilot, "both hosts")
+        at = _keys(app).index("next")
+        await pilot.click("#choices", offset=(6, at + 1))
+        await pilot.pause()
+        assert "Question 2 of 2" in str(app.screen.query_one("#status").content)
+        assert app.screen.query_one("#filter", Input).value == ""
+        await app.screen.choose("previous")
+        await pilot.pause()
+        assert app.screen.query_one("#filter", Input).value == "both hosts"
+
+
+async def test_an_option_chosen_after_typing_replaces_the_words() -> None:
+    sessions = _Sessions(form=_typed_fields())
+    app = _app(sessions)
+    async with app.run_test() as pilot:
+        await _open(app, pilot)
+        await _type_words(app, pilot, "both hosts")
+        await pilot.press("tab")
+        await pilot.pause()
+        await _enter_on(app, pilot, "pick.0")
+        await app.screen.choose("previous")
+        await pilot.pause()
+        rows, box = _rows(app), app.screen.query_one("#filter", Input).value
+    assert "✓ Local machine" in rows and "Type your own answer" in rows
+    assert box == ""
+
+
+async def test_words_deleted_again_are_no_answer() -> None:
+    sessions = _Sessions(form=_typed_fields())
+    app = _app(sessions)
+    async with app.run_test() as pilot:
+        await _open(app, pilot)
+        await _type_words(app, pilot, "no")
+        await pilot.press("tab")
+        await pilot.pause()
+        await app.screen.choose("type")
+        await pilot.pause()
+        await pilot.press("end", "backspace", "backspace", "tab")
+        await pilot.pause()
+        rows = _rows(app)
+    assert "Type your own answer" in rows
+    assert "Back to session" in rows
+
+
+async def test_words_too_long_to_send_stay_in_the_box_and_hold_the_field() -> None:
+    sessions = _Sessions(form=_typed_fields())
+    app = _app(sessions)
+    async with app.run_test() as pilot:
+        await _open(app, pilot)
+        await app.screen.choose("type")
+        await pilot.pause()
+        entry = app.screen.query_one("#filter", Input)
+        entry.value = "x" * 1001
+        await pilot.press("enter")
+        await pilot.pause()
+        assert len(entry.value) == 1001
+        await pilot.press("tab")
+        await pilot.pause()
+        await _enter_on(app, pilot, "next")
+        warned = announcements(app, severity="warning")
+        status = str(app.screen.query_one("#status").content)
+    assert len(entry.value) == 1001
+    assert "Question 1 of 2" in status
+    assert sum("up to 1000 characters" in said for said in warned) == 2, warned
+
+
+async def test_review_with_a_field_open_names_the_question_without_an_answer() -> None:
+    sessions = _Sessions(form=_typed_fields())
+    app = _app(sessions)
+    async with app.run_test() as pilot:
+        await _open(app, pilot)
+        await app.screen.choose("next")
+        await pilot.pause()
+        await app.screen.choose("review")
+        await pilot.pause()
+        first = str(app.screen.query_one("#status").content)
+        await app.screen.choose("pick.0")
+        await pilot.pause()
+        await app.screen.choose("review")
+        await pilot.pause()
+        second = str(app.screen.query_one("#status").content)
+    assert first == "No answer yet: Question 1 of 2 · Target"
+    # The field already on screen is the one missing, where the press looked dead.
+    assert second == "No answer yet: Question 2 of 2 · Mode"
+
+
+async def test_back_says_what_it_drops_and_asks_nothing() -> None:
+    sessions = _Sessions(form=_typed_fields())
+    app = _app(sessions)
+    dropping = "Back to session · the answers chosen so far will be dropped"
+    async with app.run_test() as pilot:
+        await _open(app, pilot)
+        assert "Back to session" in _rows(app)
+        await app.screen.choose("pick.0")
+        await pilot.pause()
+        assert dropping in _rows(app)
+        await _type_words(app, pilot, "slow")
+        await pilot.press("enter")
+        await pilot.pause()
+        assert "submit" in _keys(app) and dropping in _rows(app)
+        await _enter_on(app, pilot, _keys(app)[-1])
+        step = position(app)
+    assert step == "SESSION_DETAIL"
+    assert sessions.answers == [] and sessions.cancelled == []

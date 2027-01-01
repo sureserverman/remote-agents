@@ -20,7 +20,7 @@ which of several the owner meant.
 from __future__ import annotations
 
 from textual.content import Content
-from textual.widgets import Input
+from textual.widgets import Input, OptionList
 
 from remote_agents.adapters.tui.model import _BACK
 from remote_agents.adapters.tui.screens.base import NEVER_EMPTY, ChoiceScreen
@@ -65,12 +65,13 @@ class SessionFormScreen(ChoiceScreen):
         """
         super().__init__()
         self.session_value = session_value
+        self._form = form
         self._exact = form_exact(form)
         self._answers: dict[str, str] = {}
         self._index = 0
-        #: The field index a typed answer is being collected for, or None when the entry is not
-        #: open. Kept beside the answers rather than in the widget: the value the entry holds
-        #: is the owner's, and this is which field it would be sent for.
+        #: The field the words in the entry are an answer for, or None where they answer none.
+        #: Set together with the entry's value and never apart from it, so a late read of the
+        #: box cannot give one field's words to another.
         self._typing: int | None = None
 
     about_one_session = True
@@ -115,7 +116,8 @@ class SessionFormScreen(ChoiceScreen):
 
     # -- rendering -------------------------------------------------------------------------
 
-    async def _render_field(self) -> None:
+    async def _render_field(self, *, unanswered: bool = False) -> None:
+        """Draw one field; *unanswered* says it is shown because the review still lacks it."""
         form = await self._current()
         if form is None:
             return
@@ -129,12 +131,25 @@ class SessionFormScreen(ChoiceScreen):
             return
         self._index = max(0, min(self._index, len(form.fields) - 1))
         field = form.fields[self._index]
-        self.set_status(self._question_line(form, self._index))
+        line = self._question_line(form, self._index)
+        if unanswered:
+            self.set_status(f"No answer yet: {line}", severity="warning")
+        else:
+            self.set_status(line)
         self._reset_entry(
             f"Your answer for {field.title or field.key}"
             if field.custom
-            else "This field takes no typed answer"
+            else "This field takes no typed answer",
+            self._typed_answer(field),
         )
+        if field.custom:
+            self._typing = self._index
+        self.show_choices(self._field_rows(), trailing=(self._back_row(),), highlight=0)
+
+    def _field_rows(self) -> tuple[tuple[str, str | Content], ...]:
+        """The rows of the field on screen, marked with the answer it has so far."""
+        fields = self._form.fields
+        field = fields[self._index]
         chosen = self._answers.get(field.key)
         entries: list[tuple[str, str | Content]] = []
         if field.description:
@@ -150,18 +165,28 @@ class SessionFormScreen(ChoiceScreen):
                 words = f"{words} · {option.description}"
             entries.append((f"pick.{position}", f"{mark}{words}"))
         if field.custom:
-            entries.append(("type", "Type your own answer"))
+            typed = self._typed_answer(field)
+            entries.append(
+                ("type", f"✓ Your own answer: {typed}" if typed else "Type your own answer")
+            )
         if self._index > 0:
             entries.append(("previous", "‹ Previous field"))
-        if self._index + 1 < len(form.fields):
+        if self._index + 1 < len(fields):
             entries.append(("next", "Next field ›"))
         else:
             entries.append(("review", "Review answers"))
         entries.append(("dismiss", "Dismiss question"))
-        self.show_choices(tuple(entries), trailing=((_BACK, "Back to session"),), highlight=0)
-        if not entries:
-            # Nothing selectable is wrong here. Said plainly rather than drawing an empty list.
-            self._settle("That question can only be answered in its pane.")
+        return tuple(entries)
+
+    def _back_row(self) -> tuple[str, str]:
+        """Leaving drops what was gathered, so the row says so; it asks nothing (DEC-169)."""
+        drops = " · the answers chosen so far will be dropped" if self._answers else ""
+        return (_BACK, f"Back to session{drops}")
+
+    def _typed_answer(self, field: FormField) -> str:
+        """The answer kept for *field* when the owner wrote it, or "" when it is an option's."""
+        answer = self._answers.get(field.key, "")
+        return "" if any(option.value == answer for option in field.options) else answer
 
     async def _render_review(self) -> None:
         form = await self._current()
@@ -175,7 +200,7 @@ class SessionFormScreen(ChoiceScreen):
         missing = [field for field in form.fields if field.key not in self._answers]
         if missing:
             self._index = form.fields.index(missing[0])
-            await self._render_field()
+            await self._render_field(unanswered=True)
             return
         self.set_status("Review your answers, then submit them together.")
         entries = [
@@ -186,14 +211,14 @@ class SessionFormScreen(ChoiceScreen):
         entries.append(("dismiss", "Dismiss question"))
         self.show_choices(
             tuple(entries),
-            trailing=((_BACK, "Back to session"),),
+            trailing=(self._back_row(),),
             highlight=0,  # on the answers, not on what sends them
         )
 
-    def _reset_entry(self, placeholder: str) -> None:
-        """Keep the box drawn but empty, so nothing typed for one field can answer another.
+    def _reset_entry(self, placeholder: str, value: str) -> None:
+        """Keep the box drawn and holding only this field's words, so no other field gets them.
 
-        Cleared on every field change for exactly that reason: the entry stays on screen while
+        Written on every field change for exactly that reason: the entry stays on screen while
         the owner moves between fields, and text left in it would otherwise be submitted against
         whichever field happened to be current when they pressed enter.
         """
@@ -202,7 +227,7 @@ class SessionFormScreen(ChoiceScreen):
         entry = self.query_one("#filter", Input)
         entry.display = True
         entry.placeholder = placeholder
-        entry.value = ""
+        entry.value = value
 
     @staticmethod
     def _question_line(form: PendingForm, index: int) -> str:
@@ -221,6 +246,11 @@ class SessionFormScreen(ChoiceScreen):
     async def choose(self, key: str) -> None:
         if key == _BACK:
             await self.tui.go_back()
+            return
+        # Here as well as on the box losing focus: a mouse press leaves the box and chooses a
+        # row at once, and either may be told first.
+        if not self._keep_typed() and key in {"previous", "next", "review"}:
+            self._say_too_long()
             return
         if key.startswith("pick."):
             await self._pick(int(key.rsplit(".", 1)[-1]))
@@ -270,12 +300,46 @@ class SessionFormScreen(ChoiceScreen):
         else:
             await self._render_review()
 
+    def _keep_typed(self) -> bool:
+        """Take the words in the box as their field's answer; False if they are too long to be one.
+
+        An empty box withdraws words kept before, and leaves a chosen option alone. The rows are
+        reworded in place rather than filled again, so the cursor stays where it is.
+        """
+        if self._typing is None or not self.showing:
+            return True
+        field = self._form.fields[self._typing]
+        answer = self.query_one("#filter", Input).value.strip()
+        if len(answer) > MAX_ANSWER_CHARS:
+            return False
+        if answer == self._typed_answer(field):
+            return True
+        if answer:
+            self._answers[field.key] = answer
+        else:
+            del self._answers[field.key]
+        choices = self.query_one("#choices", OptionList)
+        for key, prompt in (*self._field_rows(), self._back_row()):
+            choices.replace_option_prompt(key, prompt)
+        return True
+
+    def _say_too_long(self) -> None:
+        self.announce(
+            f"Use an answer of up to {MAX_ANSWER_CHARS} characters. Nothing was sent.",
+            severity="warning",
+        )
+
+    def on_input_blurred(self, event: Input.Blurred) -> None:
+        """Leaving the box keeps what was typed in it, as Enter does, and moves nowhere."""
+        event.stop()
+        self._keep_typed()
+
     async def _begin_typing(self) -> None:
         """Hand the keyboard to the entry for *this* field, and nothing else can come out of it.
 
         The rows stay drawn: the field is in the status line, its question in the first row, and
-        the placeholder names the field the answer is for. `_typing` records which field that was,
-        and a field change clears both the record and the box.
+        the placeholder names the field the answer is for. The box already holds the words kept
+        for this field, if any, so they are edited rather than typed again.
         """
         form = await self._current()
         if form is None:
@@ -284,48 +348,33 @@ class SessionFormScreen(ChoiceScreen):
         if not field.custom:
             await self._render_field()
             return
-        self._typing = self._index
-        entry = self.query_one("#filter", Input)
-        entry.display = True
-        entry.placeholder = f"Your answer for {field.title or field.key}"
-        entry.value = ""
-        entry.focus()
+        if self.showing:
+            self.query_one("#filter", Input).focus()
 
     async def on_input_submitted(self, event: Input.Submitted) -> None:
         event.stop()
         await self.submit(event.value)
 
-    async def submit(self, value: str) -> None:
-        """Send the typed sentence as the answer for the field the entry was opened for."""
+    async def submit(self, _value: str) -> None:
+        """Keep the typed sentence as its field's answer, and go on to what comes next.
+
+        The box is read, not the message: a second Enter of one read carries the words of the
+        field the first one has already left.
+        """
+        if not self.showing:
+            return
         if self._typing is None:
             self.announce("That field takes no typed answer. Nothing was sent.", severity="warning")
             return
-        index, self._typing = self._typing, None
-        form = await self._current()
-        if form is None:
+        if not self._keep_typed():
+            self._say_too_long()
             return
-        if index != self._index or index >= len(form.fields):
-            self._settle("That field is no longer the one on screen. Nothing was sent.")
-            return
-        field = form.fields[index]
-        if not field.custom:
-            self._settle("That field does not take a typed answer. Nothing was sent.")
-            return
-        answer = value.strip()
-        if not answer:
+        if not self.query_one("#filter", Input).value.strip():
             self.announce("An empty answer was not sent.", severity="warning")
             await self._render_field()
             return
-        if len(answer) > MAX_ANSWER_CHARS:
-            self.announce(
-                f"Use an answer of up to {MAX_ANSWER_CHARS} characters. Nothing was sent.",
-                severity="warning",
-            )
-            await self._render_field()
-            return
-        self._answers[field.key] = answer
-        if index + 1 < len(form.fields):
-            self._index = index + 1
+        if self._typing + 1 < len(self._form.fields):
+            self._index = self._typing + 1
             await self._render_field()
         else:
             await self._render_review()
