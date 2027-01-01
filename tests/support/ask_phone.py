@@ -199,6 +199,9 @@ class AskSessions(SessionUseCaseDouble):
     async def pending_form(self, session_id):
         return await self.asking.read_form(session_id)
 
+    async def waiting_form(self, session_id):
+        return await self.asking.look_for_form(session_id)
+
     async def answer_form(self, session_id, _form_id, answer, *, expected=None):
         return await self.asking.answer_form(session_id, expected, answer) is AskOutcome.ANSWERED
 

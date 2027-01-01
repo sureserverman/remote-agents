@@ -80,6 +80,11 @@ def _validate_callback(callback: str) -> None:
         raise ValueError("Telegram navigation callbacks must be opaque c1_ tokens")
 
 
+WHOLE_LABEL_LIMIT = 40
+"""The longest label that a phone shows whole on a row of its own. It cuts a longer one, so those
+words stand in the message too."""
+
+
 def _utf16_units(text: str) -> int:
     # Total, because `encodable_text` has already removed everything an encoder would refuse.
     # Without it a lone surrogate — from a hook payload or from an undecodable directory name

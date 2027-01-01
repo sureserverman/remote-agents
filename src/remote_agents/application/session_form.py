@@ -53,6 +53,10 @@ QUESTION_GONE = (
 """The same, when no form is there any more."""
 
 
+FORM_IN_ITS_PANE = "That question can only be answered in its pane."
+"""What the bot says of a form that `answerable_form` refuses."""
+
+
 def form_exact(form: PendingForm) -> tuple:
     """Everything about a form that an answer is an answer to.
 

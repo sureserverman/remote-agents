@@ -17,7 +17,7 @@ from typing import Protocol
 from remote_agents.adapters.telegram.grammar import expandable
 from remote_agents.adapters.telegram.labels import button
 from remote_agents.adapters.telegram.navigation import paired_rows
-from remote_agents.adapters.telegram.presenters import Button, _utf16_units
+from remote_agents.adapters.telegram.presenters import WHOLE_LABEL_LIMIT, Button, _utf16_units
 from remote_agents.application.ask_answers import (
     AskOutcome,
     AskReading,
@@ -37,6 +37,7 @@ from remote_agents.application.ask_text import (
     whole_request,
 )
 from remote_agents.application.session_form import (
+    FORM_IN_ITS_PANE,
     QUESTION_GONE,
     answerable_form,
     form_exact,
@@ -87,9 +88,8 @@ NOT_ANSWERED = {
 
 #: What the request may take of a message, once escaped. The rest is the notice's own words.
 _REQUEST_UNITS = 2800
-#: The most options a notice offers, and the longest label a phone shows whole on a full row.
+#: The most options a notice offers.
 _MOST_OPTIONS = 8
-_OPTION_LABEL_LIMIT = 40
 
 #: How soon a waiting ask is looked at again: at once while it is new, and a minute apart in the
 #: end. A look at Codex's opens a connection, and an ask can wait all night.
@@ -175,7 +175,7 @@ def _question_parts(form: PendingForm) -> tuple[str, bool]:
         and answerable_form(form)
         and first.whole
         and len(first.options) <= _MOST_OPTIONS
-        and all(len(option.label) <= _OPTION_LABEL_LIMIT for option in first.options)
+        and all(len(option.label) <= WHOLE_LABEL_LIMIT for option in first.options)
         and _utf16_units(quoted + meant) <= _REQUEST_UNITS
     )
     return (quoted + meant if offered else quoted), offered
@@ -198,7 +198,7 @@ def _question_view(form: PendingForm, tokens: dict[str, Choice]) -> AskView:
         "Waiting for an answer",
         clause="" if count < 2 else f"question 1 of {count}",
         content=content,
-        unanswered=ANSWER_ON_THE_PAGE,
+        unanswered=ANSWER_ON_THE_PAGE if answerable_form(form) else FORM_IN_ITS_PANE,
         rows=rows,
         waiting=True,
     )

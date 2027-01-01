@@ -170,10 +170,14 @@ class AskAnswering:
 
     async def read_form(self, session_id: SessionId) -> PendingForm | None:
         """The agent's own question that waits now. None for one that could not be read, too."""
+        return (await self.look_for_form(session_id)).question
+
+    async def look_for_form(self, session_id: SessionId) -> AskReading:
+        """`read_form`, and whether it could be read at all."""
         try:
-            return await self._form(session_id)
+            return AskReading(None, question=await self._form(session_id))
         except Exception:
-            return None
+            return AskReading(None, readable=False)
 
     async def _form(self, session_id: SessionId) -> PendingForm | None:
         try:

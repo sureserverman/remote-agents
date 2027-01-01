@@ -433,10 +433,11 @@ async def test_a_field_that_needs_typing_is_answered_in_the_pane() -> None:
 
     anchor = await _detail(chat, boundary)
 
-    labels = _labels(chat.messages[anchor])
-    assert "Answer question" in labels
-    await boundary.callback(chat.press(_token(chat.messages[anchor], "Answer question")), None)
-    assert "answer it in the pane" in unescape(chat.messages[anchor].text)
+    assert "Answer question" not in _labels(chat.messages[anchor])
+    assert "only be answered in its pane" in unescape(chat.messages[anchor].text)
+    # A button drawn by an earlier version still says why.
+    page = await boundary.sessions._form_open(str(_SESSION))
+    assert "answer it in the pane" in unescape(page.text)
 
 
 def _custom_form() -> PendingForm:
@@ -616,10 +617,11 @@ async def test_a_field_type_this_project_has_not_measured_is_answered_in_the_pan
     boundary = _boundary(_Sessions(_record(), None, form))
 
     anchor = await _detail(chat, boundary)
-    labels = _labels(chat.messages[anchor])
-    assert "Answer question" in labels
-    await boundary.callback(chat.press(_token(chat.messages[anchor], "Answer question")), None)
-    assert "answer it in the pane" in unescape(chat.messages[anchor].text)
+    assert "Answer question" not in _labels(chat.messages[anchor])
+    assert "only be answered in its pane" in unescape(chat.messages[anchor].text)
+    # A button drawn by an earlier version still says why.
+    page = await boundary.sessions._form_open(str(_SESSION))
+    assert "answer it in the pane" in unescape(page.text)
 
 
 async def test_a_question_whose_wording_changed_is_not_answered_by_old_buttons() -> None:

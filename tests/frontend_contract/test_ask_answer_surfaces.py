@@ -40,6 +40,7 @@ from remote_agents.adapters.tui.screens.sessions import PERMISSION_ENTRY
 from remote_agents.application.ask_answers import AskOutcome, shown_whole
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.ports.agent_control import (
+    FormField,
     FormOption,
     PendingPermission,
     PermissionAnswer,
@@ -453,3 +454,99 @@ async def test_a_press_on_a_helpers_ask_is_not_dropped_for_a_newer_helpers(
 
     assert agent.told == ([] if over else [("r1", PermissionAnswer.ONCE)])
     assert ("Answered: Allow once" in said) is not over
+
+
+LONG_LABEL = "Keep the old reports folder and everything that is still in it"
+
+
+def _asks_in_words(*fields: FormField) -> AskSessions:
+    sessions = AskSessions("opencode", AskingAgent())
+    sessions.agent.pending = None
+    sessions.agent.form = replace(QUESTION, fields=fields)
+    return sessions
+
+
+def _choice(key: str, *labels: str, **more) -> FormField:
+    options = tuple(FormOption(label, label) for label in labels)
+    return FormField(key, "string", description=f"Which {key}?", options=options, **more)
+
+
+async def test_an_option_too_long_for_its_button_stands_in_the_message() -> None:
+    """On the page of a question with more to ask, and on the card where one press answers."""
+    sessions = _asks_in_words(_choice("q0", LONG_LABEL, "No"), _choice("q1", "Yes"))
+    page = await AskPhone(sessions).boundary.sessions._form_open(str(sessions.record.session_id))
+    assert f"<b>{LONG_LABEL}</b>" in page.text and "<b>No</b>" not in page.text
+
+    _, text, buttons = await _bot_page(_asks_in_words(_choice("q0", LONG_LABEL, "No")))
+    assert LONG_LABEL in buttons, "one press still answers it"
+    assert LONG_LABEL in text
+
+
+def _drawn_rows(page) -> dict[str, str]:
+    return {unmarked(unpadded(one.text)): one.callback_data for row in page.keyboard for one in row}
+
+
+async def test_a_read_that_fails_keeps_the_answers_given_so_far() -> None:
+    sessions = _asks_in_words(
+        _choice("q0", "Red", "Blue"), _choice("q1", "Loud", "Quiet", custom=True)
+    )
+    agent, pages = sessions.agent, AskPhone(sessions).boundary.sessions
+    await pages._form_open(str(sessions.record.session_id))
+    (handle,) = pages.form_progress
+    await pages._form_pick(handle, 1)
+
+    agent.reachable = False
+    once = await pages._form_typed(f"{handle}:1", "very quiet")
+    assert "could not be read" in once.text and "answers so far are kept" in once.text
+    assert "gone" not in once.text and "Try again" in _drawn_rows(once)
+    twice = await pages._form_review(handle)
+    assert "may be gone" in twice.text and "Try again" in _drawn_rows(twice)
+
+    agent.reachable = True
+    review = await pages._form_review(handle)
+    assert "<b>Blue</b>" in review.text and "<b>very quiet</b>" in review.text
+    agent.reachable = False
+    for press in (pages._form_submit, pages._form_dismiss):
+        held = await press(handle)
+        assert "could not be read" in held.text or "may be gone" in held.text
+    assert agent.told == []
+    agent.reachable = True
+    await pages._form_submit(handle)
+    assert [answer for _, answer in agent.told] == [{"q0": "Blue", "q1": "very quiet"}]
+
+
+async def test_a_question_that_cannot_be_read_at_first_is_not_called_answered() -> None:
+    sessions = _asks_in_words(_choice("q0", "Red"), _choice("q1", "Loud"))
+    sessions.agent.reachable = False
+    pages = AskPhone(sessions).boundary.sessions
+    page = await pages._form_open(str(sessions.record.session_id))
+    assert "could not be read" in page.text
+
+
+@pytest.mark.parametrize("count", (2, 9, 400))
+async def test_a_review_of_long_answers_fits_one_message_and_says_what_it_cut(count) -> None:
+    fields = tuple(_choice(f"q{n}", "Yes", custom=True) for n in range(count))
+    sessions = _asks_in_words(*fields)
+    pages = AskPhone(sessions).boundary.sessions
+    await pages._form_open(str(sessions.record.session_id))
+    (handle,) = pages.form_progress
+    given = {field.key: "&" * 1000 for field in fields}
+    pages.form_progress[handle] = pages.form_progress[handle].advanced(answers=given)
+    page = await pages._form_review(handle)
+    assert len(page.text.encode("utf-16-le")) // 2 <= 4096
+    assert "…" in page.text and "sent whole" in page.text
+    assert page.text.count("<b>") == page.text.count("</b>") and "&am…" not in page.text
+    assert ("more answers" in page.text) == (count == 400)
+    await pages._form_submit(handle)
+    assert [answer for _, answer in sessions.agent.told] == [given]
+
+
+async def test_a_question_no_page_can_answer_names_the_pane() -> None:
+    sessions = _asks_in_words(_choice("q0", "Red", "Blue", multiple=True))
+    phone = AskPhone(sessions)
+    await phone.notice()
+    assert "only be answered in its pane" in phone.text
+    assert "Open the session to answer" not in phone.text
+
+    _, text, buttons = await _bot_page(_asks_in_words(_choice("q0", "Red", multiple=True)))
+    assert "only be answered in its pane" in text and "Answer question" not in buttons

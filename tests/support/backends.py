@@ -337,6 +337,9 @@ class SessionUseCaseDouble:
         )
         return AskOutcome.ANSWERED if taken else AskOutcome.UNCONFIRMED
 
+    async def waiting_form(self, session_id: object) -> AskReading:
+        return AskReading(None, question=await self.pending_form(session_id))
+
     async def pending_form(self, session_id: object) -> None:
         del session_id
         return None

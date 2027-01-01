@@ -2153,6 +2153,10 @@ class SessionService:
         """The form this session is blocked on, when it can be answered from outside its pane."""
         return await self._asking.read_form(session_id)
 
+    async def waiting_form(self, session_id: SessionId) -> AskReading:
+        """`pending_form`, and whether it could be read at all."""
+        return await self._asking.look_for_form(session_id)
+
     async def answer_form(
         self,
         session_id: SessionId,

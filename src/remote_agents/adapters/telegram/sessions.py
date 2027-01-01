@@ -37,8 +37,11 @@ from remote_agents.adapters.telegram.navigation import (
     paired_rows,
 )
 from remote_agents.adapters.telegram.presenters import (
+    MAX_TELEGRAM_TEXT_UNITS,
+    WHOLE_LABEL_LIMIT,
     Button,
     RenderedMessage,
+    _utf16_units,
     bounded_text,
 )
 from remote_agents.adapters.telegram.screen import ScreenActions
@@ -115,6 +118,7 @@ from remote_agents.application.session_actions import (
 )
 from remote_agents.application.session_folders import fresh_sentence
 from remote_agents.application.session_form import (
+    FORM_IN_ITS_PANE,
     MAX_ANSWER_CHARS,
     answerable_form,
     form_exact,
@@ -200,11 +204,14 @@ class FormProgress:
     owner_user_id: int
     session_value: str
     form_id: str
-    exact: tuple
+    form: PendingForm
+    """The form as it was shown: what the answers are answers to."""
     answers: dict[str, str]
     index: int
     page: int = 0
     revision: int = 0
+    misses: int = 0
+    """How many reads of the form failed since the last one that did not."""
 
     def advanced(self, *, answers=None, index=None, page=None) -> FormProgress:
         return replace(
@@ -224,6 +231,46 @@ def _queue_preview(text: str) -> str:
     """
     line = " ".join(str(text).split())
     return line if len(line) <= 24 else line[:23] + "…"
+
+
+def _one_press_settles(form: PendingForm) -> bool:
+    """Whether the card draws the options themselves. Four is what fits it legibly; a fifth would
+    be hidden there with no sign it exists, so a wider field opens the paged flow instead."""
+    return (
+        len(form.fields) == 1
+        and settles_inline(form.fields[0])
+        and len(form.fields[0].options) <= 4
+    )
+
+
+def _review_text(form: PendingForm, answers: Mapping[str, str]) -> str:
+    """Every answer under its question's name, in one message. Where they do not fit, the long ones
+    are cut, each with a mark, and the message says that they are sent whole."""
+    heading = marked("session.form.review", "<b>Review your answers</b>")
+    said = []
+    for field in form.fields:
+        value = answers[field.key]
+        label = next((option.label for option in field.options if option.value == value), value)
+        said.append((field.title or field.key, label))
+
+    def drawn(limit: int, count: int) -> str:
+        lines = [heading]
+        for title, answer in said[:count]:
+            title, answer = bounded_text(title, limit=limit), bounded_text(answer, limit=limit)
+            lines.append(f"{escape(title)}: <b>{escape(answer)}</b>")
+        if count < len(said):
+            lines.append(f"And {len(said) - count} more answers.")
+        if limit < MAX_TELEGRAM_TEXT_UNITS:
+            lines.append("<i>Long answers are cut here. They are sent whole.</i>")
+        return "\n".join(lines)
+
+    limit, count = MAX_TELEGRAM_TEXT_UNITS, len(said)
+    while _utf16_units(text := drawn(limit, count)) > MAX_TELEGRAM_TEXT_UNITS:
+        if limit > _SHORTEST_CUT:
+            limit //= 2
+        else:
+            count -= 1
+    return text
 
 
 @dataclass(frozen=True)
@@ -257,6 +304,9 @@ _ASK_BINDINGS_MAX = 256
 
 #: How many options one page of a form field shows.
 _FORM_OPTIONS_PER_PAGE = 8
+#: The fewest characters of an answer that a review cuts it to, before it leaves answers out.
+_SHORTEST_CUT = 16
+_FORM_UNREAD = "The question could not be read just now."
 _OPTIONS_LEFT_OUT = "Some options do not fit here. Answer in the pane to choose one of them."
 
 #: What each answer is called on its button and in the sentence that replaces it -- one word for
@@ -799,11 +849,19 @@ class SessionScreens(ScreenActions):
             # **A form is answered as a whole.** One field that a button can settle keeps its
             # inline row; anything else opens the paged flow, because a field the owner never
             # saw must not be settled by the first one.
+            asked_in = [marked("session.form.open", "<b>Question</b>")]
             if pending_form.question is not None:
-                ask_block = (
-                    f"\n\n{marked('session.form.open', '<b>Question</b>')}\n"
-                    f"{escape(pending_form.question)}"
+                asked_in.append(escape(pending_form.question))
+            if not answerable_form(pending_form):
+                asked_in.append(FORM_IN_ITS_PANE)
+            elif not more and _one_press_settles(pending_form):
+                asked_in.extend(
+                    f"<b>{escape(option.label)}</b>"
+                    for option in pending_form.fields[0].options
+                    if len(option.label) > WHOLE_LABEL_LIMIT
                 )
+            if len(asked_in) > 1:
+                ask_block = "\n".join(("", "", *asked_in))
             if not more:
                 *options, dismiss = self._form_buttons(session_value, pending_form)
                 answers.extend(options)
@@ -1197,15 +1255,10 @@ class SessionScreens(ScreenActions):
 
     def _form_buttons(self, session_value: str, form: PendingForm) -> list[Button]:
         """A pending question's buttons: its options where one press settles it, else the way into
-        the paged flow, and the way to dismiss it."""
+        the paged flow where that can answer it, and the way to dismiss it."""
         exact = form_exact(form)
-        # Four is what fits the card legibly; a fifth option would be hidden there
-        # with no sign it exists, so a wider field opens the paged flow instead.
-        if (
-            len(form.fields) == 1
-            and settles_inline(form.fields[0])
-            and len(form.fields[0].options) <= 4
-        ):
+        buttons: list[Button] = []
+        if _one_press_settles(form):
             buttons = [
                 Button(
                     option.label,
@@ -1223,7 +1276,7 @@ class SessionScreens(ScreenActions):
                 )
                 for index, option in enumerate(form.fields[0].options)
             ]
-        else:
+        elif answerable_form(form):
             buttons = [
                 button(
                     "session.form.open",
@@ -1727,7 +1780,12 @@ class SessionScreens(ScreenActions):
             session_id = SessionId.parse(session_value)
         except ValueError:
             return await self._stale_reply()
-        form = await self.backend.sessions.pending_form(session_id)
+        reading = await self.backend.sessions.waiting_form(session_id)
+        if not reading.readable:
+            return await self._outcome_reply(
+                session_value, "Not opened", f"{_FORM_UNREAD} Try again.", worked=False
+            )
+        form = reading.question
         if form is None:
             return await self._stale_reply(session_value)
         if not answerable_form(form):
@@ -1757,7 +1815,7 @@ class SessionScreens(ScreenActions):
             owner_user_id=self.owner_user_id,
             session_value=session_value,
             form_id=form.form_id,
-            exact=form_exact(form),
+            form=form,
             answers={},
             index=0,
         )
@@ -1768,14 +1826,11 @@ class SessionScreens(ScreenActions):
         progress = self.form_progress.get(handle)
         if progress is None:
             return await self._stale_reply()
-        try:
-            session_id = SessionId.parse(progress.session_value)
-        except ValueError:
-            return await self._stale_reply()
-        form = await self.backend.sessions.pending_form(session_id)
-        if form is None or form_exact(form) != progress.exact:
-            self.form_progress.pop(handle, None)
-            return await self._not_answered(progress.session_value, not_the_one_shown(form))
+        form = await self._form_now(handle, progress)
+        if isinstance(form, RenderedMessage):
+            return form
+        if form is None:
+            return await self._form_unread(handle)
         index = max(0, min(progress.index, len(form.fields) - 1))
         field = form.fields[index]
         lines = [
@@ -1804,9 +1859,12 @@ class SessionScreens(ScreenActions):
                 # to the choice the owner is about to make, and a line separated from its
                 # button is one the owner can pair with the wrong one.
                 words = f"{words} — {option.description}"
+            if option.description or len(option.label) > WHOLE_LABEL_LIMIT:
                 # And whole in the message: a phone cuts a long button. One with no room there
                 # is not offered, since only what is shown whole is answered.
-                meant = f"<b>{escape(option.label)}</b>: {escape(option.description)}"
+                meant = f"<b>{escape(option.label)}</b>"
+                if option.description:
+                    meant += f": {escape(option.description)}"
                 body = "\n".join((*lines, meant, _OPTIONS_LEFT_OUT))
                 if bounded_text(body) != body:
                     left_out = True
@@ -1865,19 +1923,58 @@ class SessionScreens(ScreenActions):
         rows.append((self._dismiss_button(handle),))
         return await self._form_screen(progress.session_value, "\n".join(lines), tuple(rows))
 
+    async def _form_now(
+        self, handle: str, progress: FormProgress
+    ) -> PendingForm | RenderedMessage | None:
+        """The form as it waits now, None where it could not be read. Where it is no longer the
+        one that is being answered, what to say of that."""
+        try:
+            session_id = SessionId.parse(progress.session_value)
+        except ValueError:
+            return await self._stale_reply()
+        reading = await self.backend.sessions.waiting_form(session_id)
+        if not reading.readable:
+            return None
+        form = reading.question
+        if form is None or form_exact(form) != form_exact(progress.form):
+            self.form_progress.pop(handle, None)
+            return await self._not_answered(progress.session_value, not_the_one_shown(form))
+        if progress.misses and handle in self.form_progress:
+            self.form_progress[handle] = replace(self.form_progress[handle], misses=0)
+        return form
+
+    async def _form_unread(self, handle: str) -> RenderedMessage:
+        """A read that failed says nothing of the question, so what was answered is kept."""
+        progress = self.form_progress.get(handle)
+        if progress is None:
+            return await self._stale_reply()
+        again = progress.misses > 0
+        self.form_progress[handle] = replace(progress, misses=progress.misses + 1)
+        lines = [f"{_FORM_UNREAD} Nothing was sent."]
+        if again:
+            lines.append("It may be gone. Check the pane.")
+        if progress.answers:
+            lines.append("Your answers so far are kept.")
+        answered = all(field.key in progress.answers for field in progress.form.fields)
+        action = "session.form.review" if answered else "session.form.reviewback"
+        return await self._form_screen(
+            progress.session_value,
+            "\n".join(lines),
+            ((Button("Try again", self._callback(action, handle)),),),
+        )
+
     async def _form_pick(self, handle: str, position: int) -> RenderedMessage:
         """Record one choice for the field on screen, after re-checking the whole form."""
         progress = self.form_progress.get(handle)
         if progress is None:
             return await self._stale_reply()
-        try:
-            session_id = SessionId.parse(progress.session_value)
-        except ValueError:
-            return await self._stale_reply()
-        form = await self.backend.sessions.pending_form(session_id)
-        if form is None or form_exact(form) != progress.exact:
-            self.form_progress.pop(handle, None)
-            return await self._not_answered(progress.session_value, not_the_one_shown(form))
+        form = await self._form_now(handle, progress)
+        if isinstance(form, RenderedMessage):
+            return form
+        unread = form is None
+        # What the owner gave is kept, and is an answer to the form as it was shown to them: the
+        # review and the submission read it again before anything is sent.
+        form = form or progress.form
         field = form.fields[progress.index]
         if position >= len(field.options):
             return await self._form_render(handle)
@@ -1887,6 +1984,8 @@ class SessionScreens(ScreenActions):
         self.form_progress[handle] = progress.advanced(
             answers=answers, index=min(progress.index + 1, len(form.fields) - 1), page=0
         )
+        if unread:
+            return await self._form_unread(handle)
         return await self._form_review(handle) if last else await self._form_render(handle)
 
     async def _form_typed(self, payload: str, value: str) -> RenderedMessage:
@@ -1906,14 +2005,13 @@ class SessionScreens(ScreenActions):
             index = int(position)
         except ValueError:
             return await self._stale_reply()
-        try:
-            session_id = SessionId.parse(progress.session_value)
-        except ValueError:
-            return await self._stale_reply()
-        form = await self.backend.sessions.pending_form(session_id)
-        if form is None or form_exact(form) != progress.exact:
-            self.form_progress.pop(handle, None)
-            return await self._not_answered(progress.session_value, not_the_one_shown(form))
+        form = await self._form_now(handle, progress)
+        if isinstance(form, RenderedMessage):
+            return form
+        unread = form is None
+        # What the owner gave is kept, and is an answer to the form as it was shown to them: the
+        # review and the submission read it again before anything is sent.
+        form = form or progress.form
         if index != progress.index or index >= len(form.fields):
             return await self._not_answered(
                 progress.session_value,
@@ -1938,6 +2036,8 @@ class SessionScreens(ScreenActions):
         self.form_progress[handle] = progress.advanced(
             answers=answers, index=min(index + 1, len(form.fields) - 1)
         )
+        if unread:
+            return await self._form_unread(handle)
         return await self._form_review(handle) if last else await self._form_render(handle)
 
     async def _form_landing(self, payload: str) -> RenderedMessage:
@@ -1952,7 +2052,7 @@ class SessionScreens(ScreenActions):
         if progress is None or not position.isdigit() or self.backend.sessions is None:
             return ""
         form = await self.backend.sessions.pending_form(SessionId.parse(progress.session_value))
-        if form is None or form_exact(form) != progress.exact:
+        if form is None or form_exact(form) != form_exact(progress.form):
             return ""
         return f"question {int(position) + 1} of {len(form.fields)}"
 
@@ -1982,26 +2082,18 @@ class SessionScreens(ScreenActions):
         progress = self.form_progress.get(handle)
         if progress is None:
             return await self._stale_reply()
-        try:
-            session_id = SessionId.parse(progress.session_value)
-        except ValueError:
-            return await self._stale_reply()
-        form = await self.backend.sessions.pending_form(session_id)
-        if form is None or form_exact(form) != progress.exact:
-            self.form_progress.pop(handle, None)
-            return await self._not_answered(progress.session_value, not_the_one_shown(form))
+        form = await self._form_now(handle, progress)
+        if isinstance(form, RenderedMessage):
+            return form
+        if form is None:
+            return await self._form_unread(handle)
         missing = [field for field in form.fields if field.key not in progress.answers]
         if missing:
             self.form_progress[handle] = progress.advanced(index=form.fields.index(missing[0]))
             return await self._form_render(handle)
-        lines = [marked("session.form.review", "<b>Review your answers</b>")]
-        for field in form.fields:
-            value = progress.answers[field.key]
-            label = next((option.label for option in field.options if option.value == value), value)
-            lines.append(f"{escape(field.title or field.key)}: <b>{escape(label)}</b>")
         return await self._form_screen(
             progress.session_value,
-            "\n".join(lines),
+            _review_text(form, progress.answers),
             (
                 (
                     button(
@@ -2071,18 +2163,19 @@ class SessionScreens(ScreenActions):
 
     async def _form_submit(self, handle: str) -> RenderedMessage:
         """Send every answer at once, if the form is still the one that was reviewed."""
-        progress = self.form_progress.pop(handle, None)
+        progress = self.form_progress.get(handle)
         if progress is None:
             return await self._stale_reply()
         if progress.owner_user_id != self.owner_user_id:
             return self._message("That answer is not yours.")
-        try:
-            session_id = SessionId.parse(progress.session_value)
-        except ValueError:
-            return await self._stale_reply()
-        form = await self.backend.sessions.pending_form(session_id)
-        if form is None or form_exact(form) != progress.exact:
-            return await self._not_answered(progress.session_value, not_the_one_shown(form))
+        form = await self._form_now(handle, progress)
+        if isinstance(form, RenderedMessage):
+            return form
+        if form is None:
+            return await self._form_unread(handle)
+        if self.form_progress.pop(handle, None) is None:
+            return await self._stale_reply()  # another press took it while this one read
+        session_id = SessionId.parse(progress.session_value)
         if any(field.key not in progress.answers for field in form.fields):
             return await self._not_answered(
                 progress.session_value, "Some fields were left unanswered. Nothing was sent."
@@ -2093,18 +2186,19 @@ class SessionScreens(ScreenActions):
         return await self._answered(progress.session_value, "Answered" if answered else None)
 
     async def _form_dismiss(self, handle: str) -> RenderedMessage:
-        progress = self.form_progress.pop(handle, None)
+        progress = self.form_progress.get(handle)
         if progress is None:
-            return await self._stale_reply()
-        try:
-            session_id = SessionId.parse(progress.session_value)
-        except ValueError:
             return await self._stale_reply()
         if progress.owner_user_id != self.owner_user_id:
             return self._message("That answer is not yours.")
-        form = await self.backend.sessions.pending_form(session_id)
-        if form is None or form_exact(form) != progress.exact:
-            return await self._not_answered(progress.session_value, not_the_one_shown(form))
+        form = await self._form_now(handle, progress)
+        if isinstance(form, RenderedMessage):
+            return form
+        if form is None:
+            return await self._form_unread(handle)
+        if self.form_progress.pop(handle, None) is None:
+            return await self._stale_reply()  # another press took it while this one read
+        session_id = SessionId.parse(progress.session_value)
         cancelled = await self.backend.sessions.cancel_form(
             session_id, progress.form_id, expected=form
         )
@@ -2156,9 +2250,7 @@ class SessionScreens(ScreenActions):
             return await self._dismissed(binding.session_value, cancelled)
         index, value = binding.chosen
         if pending.field_key is None or index >= len(pending.options):
-            return await self._not_answered(
-                binding.session_value, "That question can only be answered in its pane."
-            )
+            return await self._not_answered(binding.session_value, FORM_IN_ITS_PANE)
         if pending.options[index][0] != value:
             return await self._not_answered(
                 binding.session_value,
