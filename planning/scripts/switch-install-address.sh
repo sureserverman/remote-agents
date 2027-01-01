@@ -287,17 +287,22 @@ fetched() {
     return 1
 }
 
-# Is a marketplace of this name registered with Claude Code or Codex?
-market() {
-    at_home "$1" plugin marketplace list --json </dev/null 2>/dev/null \
-        | grep -q "\"name\": *\"$2\""
+# Does the host's list `<host> plugin <words...> --json` hold this pattern? The list is read to
+# its end first: `grep -q` stops at a match, and a host still writing would then count as failed.
+lists() {
+    local pattern="$1" said
+    shift
+    said="$(at_home "$@" --json </dev/null 2>/dev/null)"
+    printf '%s\n' "$said" | grep -E "$pattern" >/dev/null
 }
+
+# Is a marketplace of this name registered with Claude Code or Codex?
+market() { lists "\"name\": *\"$2\"" "$1" plugin marketplace list; }
 
 # Does Grok list this repo as a marketplace, its own or one it reads from Claude Code? It refuses
 # to add an address it lists.
 grok_knows() {
-    at_home grok plugin marketplace list --json </dev/null 2>/dev/null \
-        | grep -qE "\"[a-zA-Z]+\": *\"[^\"]*[/:]$1(\.git)?\""
+    lists "\"[a-zA-Z]+\": *\"[^\"]*[/:]$1(\.git)?\"" grok plugin marketplace list
 }
 
 # The addresses of this repo in Grok's own config. `grok plugin marketplace remove` of one that
@@ -316,7 +321,7 @@ SH
 }
 
 grok_lists() {  # does `grok plugin list` still name the plugin?
-    at_home grok plugin list --json </dev/null 2>/dev/null | grep -q '"name": *"planning"'
+    lists '"name": *"planning"' grok plugin list
 }
 
 # The host's own commands. $2 is every address `state` said it has stored.

@@ -18,6 +18,7 @@ import json
 import os
 import re
 import sys
+import time
 from pathlib import Path
 
 HOST = Path(sys.argv[0]).name
@@ -37,6 +38,13 @@ def load(path):
 def save(path, doc):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(doc, indent=2))
+
+
+def say(text):
+    """Print a list, and a last line a moment later: a reader that is gone by then breaks the pipe."""
+    print(text, flush=True)
+    time.sleep(0.05)
+    print(flush=True)
 
 
 def refuse(why):
@@ -69,7 +77,7 @@ def claude(args):
     at = (markets.get(NAME) or {}).get("source", {}).get("repo")
     match args:
         case ["marketplace", "list", "--json"]:
-            print(json.dumps([{"name": n} for n in markets], indent=2))
+            say(json.dumps([{"name": n} for n in markets], indent=2))
         case ["marketplace", "add", slug]:
             markets[NAME] = {"source": {"source": "github", "repo": slug}}
             fetch(slug)
@@ -83,7 +91,7 @@ def claude(args):
         case ["update", plugin] if plugin == ID and at and mine:
             mine = {"version": held(at, mine["version"])}
         case ["list", "--json"]:
-            print(json.dumps([{"id": ID, "scope": "user", "enabled": True, **mine}] if mine else []))
+            say(json.dumps([{"id": ID, "scope": "user", "enabled": True, **mine}] if mine else []))
         case _:
             refuse(f"cannot do {args}")
     save(CLAUDE, markets)
@@ -95,7 +103,7 @@ def codex(args):
     at = mine.get("market")
     match args:
         case ["marketplace", "list", "--json"]:
-            print(json.dumps([{"name": NAME}] if at else [], indent=2))
+            say(json.dumps([{"name": NAME}] if at else [], indent=2))
         case ["marketplace", "add", slug]:
             mine["market"] = slug
             fetch(slug)
@@ -106,7 +114,7 @@ def codex(args):
         case ["add", plugin] if plugin == ID and at:
             mine["version"] = held(at, mine.get("version"))
         case ["list", "--marketplace", _, "--json"]:
-            print(json.dumps({"installed": [
+            say(json.dumps({"installed": [
                 {"pluginId": ID, "version": mine["version"], "enabled": True,
                  "marketplaceSource": {"source": url(at) if at else None}}]
                 if "version" in mine else []}))
@@ -127,9 +135,9 @@ def grok(args):
 
     match args:
         case ["marketplace", "list"]:
-            print("\n".join(f"{n}  local   {url(s)}" for n, s in rows))
+            say("\n".join(f"{n}  local   {url(s)}" for n, s in rows))
         case ["marketplace", "list", "--json"]:
-            print(json.dumps([{"name": n, "gitUrl": url(s)} for n, s in rows], indent=2))
+            say(json.dumps([{"name": n, "gitUrl": url(s)} for n, s in rows], indent=2))
         case ["marketplace", "add", slug]:
             slug in dict(rows).values() and refuse(f"source already configured: {url(slug)}")
             own.append(slug)
@@ -159,7 +167,7 @@ def grok(args):
             repos or refuse("not found")
             repos = {}
         case ["list", "--json"]:
-            print(json.dumps([{"name": "planning", "repo_key": k, "version": r["version"]}
+            say(json.dumps([{"name": "planning", "repo_key": k, "version": r["version"]}
                               for k, r in repos.items()], indent=2))
         case _:
             refuse(f"cannot do {args}")
