@@ -136,19 +136,19 @@ PAGES = surface_pairs(telegram=_telegram, tui=_tui)
 
 @pytest.mark.parametrize("surface,page", PAGES)
 @pytest.mark.parametrize(
-    ("step", "line"),
+    ("kind", "text", "line"),
     [
-        (_step(StepKind.COMMAND, "make test"), "Now: running `make test` (12 m)"),
-        (_step(StepKind.FILE, "service.py"), "Now: editing service.py (12 m)"),
-        (_step(StepKind.TOOL, "grep"), "Now: using grep (12 m)"),
-        (_step(StepKind.HELPER), "Now: a helper agent (12 m)"),
+        (StepKind.COMMAND, "make test", "Now: running `make test` (12 m)"),
+        (StepKind.FILE, "service.py", "Now: editing service.py (12 m)"),
+        (StepKind.TOOL, "grep", "Now: using grep (12 m)"),
+        (StepKind.HELPER, "", "Now: a helper agent (12 m)"),
     ],
-    ids=lambda value: value.kind.value if isinstance(value, CurrentStep) else "",
+    ids=lambda value: value.value if isinstance(value, StepKind) else "",
 )
 async def test_a_working_session_says_its_step_and_its_plan(
-    surface: str, page, step: CurrentStep, line: str
+    surface: str, page, kind: StepKind, text: str, line: str
 ) -> None:
-    drawn = await page(_Sessions(_record()), _reads(step, PlanProgress(3, 7)))
+    drawn = await page(_Sessions(_record()), _reads(_step(kind, text), PlanProgress(3, 7)))
 
     assert drawn.count(line) == 1, (surface, drawn)
     assert drawn.count("Plan: 3 of 7 steps done") == 1, (surface, drawn)
