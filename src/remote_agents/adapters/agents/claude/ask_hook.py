@@ -38,6 +38,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from remote_agents.adapters.agents.claude.hooks import ASK_TIMEOUT_SECONDS
+from remote_agents.adapters.agents.current_steps import FileCurrentSteps
 from remote_agents.adapters.agents.turn_markers import FileConversationMarks, FileTurnMarkers
 from remote_agents.ports.ask_spool import (
     ABSENT as _ABSENT,
@@ -101,6 +102,7 @@ class WaitingHook:
         self._token = token
         self._descriptor = descriptor
         self._turns = FileTurnMarkers(directory.parent)
+        self._steps = FileCurrentSteps(directory.parent)
         self._session = session
         self._turn = self._turns.started_at(session)
         self._parent = os.getppid()
@@ -176,6 +178,10 @@ class WaitingHook:
             while time.monotonic() < deadline and self._still_asked():
                 decision = self._taken()
                 if decision is not None:
+                    if decision == "deny" and self._asker is None:
+                        # Claude named the command before it asked, and the turn goes on without
+                        # it: no event of Claude's will say that it is over.
+                        self._steps.clear(self._session)
                     return _printed(decision)
                 time.sleep(_POLL_SECONDS)
             return None

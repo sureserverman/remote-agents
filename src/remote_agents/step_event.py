@@ -2,8 +2,9 @@
 
 Claude runs it before and after every tool call of every session on this computer, and waits for it
 each time (docs/acceptance-claude-live-steps.md). So it costs as little as it can. A session that
-is not ours ends at the first check, before anything is loaded. One that is ours loads `json` and
-nothing of this package: the names it shares with the rest are spelled again here, and
+is not ours ends at the first check, before anything is loaded, but not before the payload is read
+to its end: a hook that leaves early breaks the pipe Claude still writes to. One that is ours loads
+`json` and nothing of this package: the names it shares with the rest are spelled again here, and
 `tests/provider_contract/per_provider/test_claude_quirks.py` holds them to the originals.
 
 It is started as a module of its own, `python -I -m remote_agents.step_event <what happened>`, and
@@ -46,6 +47,9 @@ def default_activity_directory(home: str) -> str:
 
 def main(argv: list[str]) -> int:
     try:
+        payload = sys.stdin.buffer.read(_PAYLOAD_BYTES)
+        while sys.stdin.buffer.read(1024 * 1024):
+            pass
         session = os.environ.get(SESSION_VARIABLE, "")
         if not session or len(session) > 128 or session[0] == "-" or not _ID.issuperset(session):
             return 0
@@ -53,7 +57,7 @@ def main(argv: list[str]) -> int:
             activity = argv[2]
         else:
             activity = default_activity_directory(os.path.expanduser("~"))
-        _tell(argv[0], activity, session, sys.stdin.buffer.read(_PAYLOAD_BYTES))
+        _tell(argv[0], activity, session, payload)
     except Exception:
         # A step that is not shown, and never a word or an exit that Claude would act on.
         pass

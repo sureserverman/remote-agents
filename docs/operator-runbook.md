@@ -3707,6 +3707,12 @@ nothing: an older version opens it, and its `doctor` reports `database_ready` fa
 release that migrated. An older version refuses a config with a key it does not know, so delete
 the keys named below first.
 
+**Rolling back below 7.3.0: take Claude's hooks out first**, while the newer version is still installed:
+`remote-agents install-agent-hooks --provider claude --remove`. An older version does not know the six
+hooks that tell what Claude does now, and neither replaces nor removes them: each tool call of each Claude
+session would then run a command that is not there. No tool is stopped by it, and its `doctor` does not
+tell. Then install the hooks again with the older version, and start every running Claude session again.
+
 **Rolling back below 7.2.0 brings the "finished" two minutes after a pause back**, and an older version skips
 the `paused` rows in the feed. A message in the chat that says "Paused" at the rollback is not removed
 when its session stops; delete it by hand. Nothing has to be undone first.

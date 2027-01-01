@@ -536,6 +536,25 @@ def test_the_lean_hook_spells_every_name_as_the_rest_of_the_project_does(tmp_pat
     )
 
 
+@pytest.mark.parametrize("session", [None, _MANAGED])
+@pytest.mark.parametrize("word", ["tool-ends", "a word of a later release"])
+def test_it_reads_all_it_is_sent_in_any_session(
+    activity: Path, session: str | None, word: str
+) -> None:
+    """An edit's payload holds the whole file. Claude, writing it, must not meet a closed pipe."""
+    environment = {k: v for k, v in os.environ.items() if k != SESSION_ID_VARIABLE}
+    if session is not None:
+        environment[SESSION_ID_VARIABLE] = session
+    hook = subprocess.Popen(
+        [sys.executable, "-I", "-m", "remote_agents.step_event", word, "--activity-dir", activity],
+        stdin=subprocess.PIPE,
+        env=environment,
+    )
+    hook.stdin.write(b"x" * 5_000_000)  # raises BrokenPipeError if nobody reads to the end
+    hook.stdin.close()
+    assert hook.wait(30) == 0
+
+
 def test_it_loads_nothing_that_is_slow_to_load() -> None:
     """The record's 22 ms is of a module that loads `json` and no more."""
     code = (

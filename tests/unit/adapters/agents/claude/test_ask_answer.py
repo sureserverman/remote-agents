@@ -9,6 +9,7 @@ import signal
 import stat
 import time
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -27,10 +28,12 @@ from remote_agents.adapters.agents.claude.ask_hook import (
     asked_for,
     asker_name,
 )
+from remote_agents.adapters.agents.current_steps import FileCurrentSteps
 from remote_agents.adapters.agents.turn_markers import FileConversationMarks, FileTurnMarkers
 from remote_agents.domain.models import SessionId
 from remote_agents.ports.agent_control import PermissionAnswer
 from remote_agents.ports.ask_answer import AskAnswerContext, AskDelivery, AskUnreadable
+from remote_agents.ports.current_step import CurrentStep, StepKind
 
 SESSION = SessionId.new()
 
@@ -103,6 +106,22 @@ async def test_the_owners_press_reaches_the_hook_and_it_prints_that_decision(
     assert printed["hookEventName"] == "PermissionRequest"
     assert printed["decision"]["behavior"] == behaviour
     assert _files(activity) == [], "the ask and the answer are removed once read"
+
+
+@pytest.mark.parametrize("answer", (PermissionAnswer.ONCE, PermissionAnswer.REJECT))
+async def test_a_command_the_owner_refused_is_not_what_claude_does_now(
+    activity, hook, answer
+) -> None:
+    """Claude names the command before it asks. After a refusal from the bot the turn goes on,
+    and no event of Claude's ever says that the command is over."""
+    steps = FileCurrentSteps(activity)
+    process = hook()
+    steps.put(str(SESSION), CurrentStep(StepKind.COMMAND, "cp a b", datetime.now(UTC), "toolu_1"))
+    service = _service(activity, _Closing())
+    ask = await service.pending_permission(SESSION)
+    await service.answer_permission(SESSION, ask.request_id, answer, expected=ask)
+    ended(process)
+    assert (steps.read(str(SESSION)) is None) is (answer is PermissionAnswer.REJECT)
 
 
 async def test_the_ask_is_reported_while_the_hook_still_waits(activity, hook) -> None:
@@ -201,7 +220,7 @@ def test_a_wait_nobody_answers_prints_nothing_and_leaves_nothing(activity, monke
 def test_the_hook_leaves_before_claude_would_end_it() -> None:
     from remote_agents.adapters.agents.claude.hooks import ASK_TIMEOUT_SECONDS, PROVIDER
 
-    assert dict(PROVIDER.timeouts) == {"PermissionRequest": ASK_TIMEOUT_SECONDS}
+    assert dict(PROVIDER.timeouts)["PermissionRequest"] == ASK_TIMEOUT_SECONDS
     (seconds,) = WaitingHook.wait.__defaults__
     assert 600 < seconds < ASK_TIMEOUT_SECONDS
 
