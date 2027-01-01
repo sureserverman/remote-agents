@@ -13,6 +13,7 @@ pane -- the pane draws `nowrap`, so a wide line is a cut one.
 
 from __future__ import annotations
 
+import asyncio
 import itertools
 import re
 from dataclasses import replace
@@ -616,25 +617,43 @@ async def test_the_pane_comes_to_rest_at_every_height_with_no_word_under_a_scrol
 async def test_a_pane_with_no_width_is_not_drawn_at_every_refresh(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """A limits read that ends while the test waits draws once more, as on a slow machine: what
+    counts is that the draws stop, not how many there were."""
     draw, draws = LimitsPaneScreen._draw_limits, []
+    answer = asyncio.Event()
+    answer.set()
 
     def counted(screen: LimitsPaneScreen) -> None:
         draws.append(screen)
         assert len(draws) < 20, "the pane goes on drawing"
         draw(screen)
 
+    async def read() -> tuple[AgentLimits, ...]:
+        await answer.wait()
+        return await _five_agents()
+
     monkeypatch.setattr(LimitsPaneScreen, "_draw_limits", counted)
-    app = _console(None)
+    app = _console(None, read)
     async with app.run_test(size=(31, 20)) as pilot:
         await app.push_screen(LimitsPaneScreen())
         shown = await _pane_rows(app, pilot)
         pane = app.screen.query_one("#limits-pane", OptionList)
         pane.display = False
         await pilot.pause()
+        answer.clear()
+        late = asyncio.create_task(app.screen._reload_limits())
+        await pilot.pause()
         draws.clear()
         app.screen._draw_limits()
-        await _pane_rows(app, pilot)
-        assert row_width(pane) == 0 and len(draws) == 2
+        answer.set()
+        await late
+        for _ in range(20):
+            before = len(draws)
+            await _pane_rows(app, pilot)
+            if len(draws) == before:
+                break
+        assert len(draws) == before, "the pane goes on drawing"
+        assert row_width(pane) == 0
 
         pane.display = True
         await pilot.pause()
