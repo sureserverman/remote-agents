@@ -1419,10 +1419,12 @@ def _isolated_agy_home(
 
     The owner's login is the token file, bound read-only there by `_run_confined`; the two empty
     `-session` files beside it are what makes `agy` read it, and no session bus is reachable, so
-    the keyring is never asked. What the owner answered on the first-run pages is copied."""
+    the keyring is never asked. What the owner answered on the first-run pages is copied. `TMPDIR`
+    is a folder of its own, because `agy` writes a file under it without asking in any mode."""
     folder = agy_home / _AGY_FOLDER
     (folder / "cache").mkdir(mode=0o700, parents=True, exist_ok=True)
     (agy_home / ".gemini" / "config").mkdir(mode=0o700, parents=True, exist_ok=True)
+    (agy_home / "tmp").mkdir(mode=0o700, exist_ok=True)
     shutil.copyfile(
         Path.home() / _AGY_FOLDER / "cache" / "onboarding.json",
         folder / "cache" / "onboarding.json",
@@ -1434,6 +1436,7 @@ def _isolated_agy_home(
     (folder / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
     alone = {
         "HOME": str(agy_home),
+        "TMPDIR": str(agy_home / "tmp"),
         "DBUS_SESSION_BUS_ADDRESS": "unix:path=/nonexistent",
         **({} if stand_in is None else {"GEMINI_API_KEY": "none"}),
         **({} if stand_in is None else {"GOOGLE_GEMINI_BASE_URL": stand_in}),

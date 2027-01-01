@@ -40,9 +40,9 @@ by its mark, so the pane took no message. The argument that is sent holds all th
 the mark was drawn, the box read idle, and the log said `toolPermission=request-review`. Full access has no
 `--settings`, and kept the mark.
 
-**Not measured: a computer on which Antigravity has its Auto mode.** Its start screen may say `Auto is now
-the default agent mode`. Here that mode is not available (below), so what the empty `agentMode` starts
-there is not known. Look at the last row of the first such session.
+**Where Antigravity has its Auto mode, this argument still starts request review** (1.6.7, 2027-01-01, on
+the owner's login, where Auto is now what a session without it starts in). The box is empty, no mode is
+named on the last row, and a command and a new file each drew their card.
 
 `--mode default` is **not** an argument. It prints
 `warning: unrecognized --mode value "default" (valid: accept-edits, auto, plan)` and goes on.

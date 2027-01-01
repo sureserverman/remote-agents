@@ -1,9 +1,9 @@
 """Which providers may roll over with a note is each vertical's declared fact (DEC-122).
 
 Claude, Codex and Grok (`cursor-agent`) were each measured writing a note where asked and
-carrying on from one, OpenCode carrying on from one, and Pi reading one and adopting the
-rollover on its finished turn. Grok's, OpenCode's and Pi's flags are read against their own
-records' verdicts.
+carrying on from one, OpenCode and Antigravity carrying on from one, and Pi reading one and
+adopting the rollover on its finished turn. The flags of all but Claude and Codex are read against
+their own records' verdicts.
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ _RECORDS = {
     "cursor-agent": _DOCS / "acceptance-2026-12-21-grok-note-rollover.md",
     "opencode": _DOCS / "acceptance-2026-12-21-opencode-note-rollover.md",
     "pi": _DOCS / "acceptance-pi-note-rollover.md",
+    "agy": _DOCS / "acceptance-agy-note-rollover.md",
 }
 
 
@@ -33,7 +34,7 @@ def test_only_the_measured_agents_declare_the_note_rollover() -> None:
         "opencode": True,
         "cursor-agent": True,
         "pi": True,
-        "agy": False,
+        "agy": True,
     }
 
 
@@ -41,13 +42,14 @@ def test_only_the_measured_agents_declare_the_note_rollover() -> None:
 def test_an_agent_declares_what_its_record_says(profile) -> None:
     from remote_agents.adapters.agents.registry import provider_descriptors
 
-    (verdict,) = re.findall(
-        r"^Verdict: note is (followed|not followed)$",
+    verdicts = re.findall(
+        r"^Verdict(?: \([a-z ]+\))?: note is (followed|not followed|not measured)$",
         _RECORDS[profile].read_text(encoding="utf-8"),
         re.MULTILINE,
     )
+    assert verdicts, "the record holds no verdict"
     (agent,) = (d for d in provider_descriptors() if str(d.profile_id) == profile)
-    assert agent.note_rollover is (verdict == "followed")
+    assert agent.note_rollover is (set(verdicts) == {"followed"})
 
 
 def test_the_note_rollover_flag_is_a_plain_bool_defaulting_to_off() -> None:
@@ -71,4 +73,5 @@ def test_the_composition_offers_the_note_rollover_on_the_declared_profiles() -> 
         ProfileId("opencode"),
         ProfileId("cursor-agent"),
         ProfileId("pi"),
+        ProfileId("agy"),
     }

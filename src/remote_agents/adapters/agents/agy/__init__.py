@@ -48,7 +48,7 @@ def descriptor(
     """This provider's declared capability set (ARCH-04).
 
     Its screens, keys, hooks and files were measured on Antigravity CLI 1.6.3
-    (`docs/acceptance-agy-screens.md` and the three beside it).
+    (`docs/acceptance-agy-screens.md` and the three beside it), its screens again on 1.6.7.
     """
     agent_folder = (home or Path.home()) / _AGENT_FOLDER
 
@@ -102,6 +102,9 @@ def descriptor(
         # staged-planning's Antigravity host loads the skill by its `/` command: measured
         # adopting on Antigravity 1.6.4 (`docs/acceptance-agy-plan-rollover.md`, 2026-12-29).
         adopt_template="/executing-plans --adopt-handoff {handoff_id}",
+        # A fresh session follows a note under "Ask" and under "Full access"
+        # (`docs/acceptance-agy-note-rollover.md`, 2027-01-01).
+        note_rollover=True,
         action_required_title=ACTION_REQUIRED_TITLE,
         step_source="its hooks",
         marks_unreported=True,

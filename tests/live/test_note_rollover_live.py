@@ -44,6 +44,12 @@ per agent, each spend one real turn. A fresh session is launched in its own fold
 first message naming a note in a folder below it; the note's open step speaks of "this folder".
 The turn is expected to list the note folder's files into `answer.txt` there, and not list the
 session's own folder. The record is `docs/acceptance-note-rollover-folder.md`.
+
+**The Antigravity case** is two tests, each under "Ask" and under "Full access": the whole rollover
+on a stand-in for the Gemini API, which spends nothing, and one real turn that is given a note, as
+the folder cases are. Under "Ask" the drill answers each card with its first choice, as the owner
+would. Both run confined, as `test_agy_rollover_live` does. The record is
+`docs/acceptance-agy-note-rollover.md`.
 """
 
 from __future__ import annotations
@@ -66,11 +72,13 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from agy_drill import share_left
 from codex_home import retire_codex_home, short_codex_home
 from loopback_http import ThreadingLoopbackServer
 from native_isolation import claude_command, owner_codex_login
 from pi_stand_in import pi_agent_folder
 
+from remote_agents.adapters.agents.agy.ask_card import card_on
 from remote_agents.adapters.agents.cursor.generation import GROK as GROK_PROGRAM
 from remote_agents.adapters.agents.registry import (
     default_settings_path,
@@ -101,11 +109,23 @@ from remote_agents.production import ProductionPaths
 from .test_opencode_activity_plugin import _MODEL_VARIABLE, _requirements, _run_opencode
 from .test_opencode_restart_pass_ownership import _make_home
 from .test_rollover_live import (
+    _AGY_FOLDER,
+    _AGY_HOME,
+    _AGY_LEAST_LEFT,
+    _AGY_LOGIN,
+    _AGY_STAND_IN,
+    _CONFINED,
+    _CONFINED_ROOT,
     _OPENCODE_MODEL,
+    _agy_did,
+    _agy_prerequisites,
     _answer_trust,
+    _assert_confined,
+    _blocked,
     _codex_prerequisites,
     _compose,
     _git,
+    _isolated_agy_home,
     _isolated_codex_home,
     _isolated_home,
     _key,
@@ -113,7 +133,9 @@ from .test_rollover_live import (
     _opted_in,
     _owner_fingerprint,
     _prerequisites,
+    _run_confined,
     _stat,
+    _stop_processes_under,
     _type,
     _until_running,
 )
@@ -204,6 +226,7 @@ async def _folder_drive(
     periodic: list[asyncio.Task],
     *,
     reconcile: bool = False,
+    permissions: PermissionPreset | None = None,
 ) -> float:
     """Launch one real session in `own`, type it the message naming `note` in `folder`, and
     check it lists the note folder's files. Returns the turn's wall time in seconds."""
@@ -230,7 +253,7 @@ async def _folder_drive(
             profile,
             _key("note-folder-successor"),
             "note-folder-live",
-            permissions=PermissionPreset.PROVIDER_DEFAULT if profile == "codex" else None,
+            permissions=PermissionPreset.PROVIDER_DEFAULT if profile == "codex" else permissions,
         )
     )
     successor = launched.record.session_id
@@ -1243,3 +1266,262 @@ def test_a_real_opencode_lists_the_note_folder_when_started_elsewhere(
     elapsed = time.monotonic() - started
     _assert_listed_the_note_folder(workspace, folder)
     _record_cost(tmp_path, "opencode", elapsed)
+
+
+# -- Antigravity, under each of its two presets (BL-186) ---------------------------------
+
+
+class _AgyNoteModel(BaseHTTPRequestHandler):
+    """The Gemini API's stand-in: writes the note asked for; told to read one, does its step."""
+
+    server: _AgyNoteModelServer
+
+    def log_message(self, *_args: object) -> None:
+        pass
+
+    def do_POST(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler's spelling
+        request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        turns = request.get("contents", [])
+        said = [part for turn in turns for part in turn.get("parts", [])]
+        results = [part["functionResponse"] for part in said if "functionResponse" in part]
+        text = "\n".join(part.get("text", "") for part in said)
+        call = self._next_call(text, results) if request.get("tools") else None
+        part: dict[str, object] = {"text": "done"}
+        # As long as a real model takes: a card drawn sooner than the service's first look after
+        # `Enter`, half a second, would hide the empty box it looks for.
+        time.sleep(2.0)
+        if call is not None:
+            self.server.calls.append(call)
+            part = {"functionCall": {"name": call[0], "args": call[1]}}
+        answer = {
+            "candidates": [
+                {"content": {"role": "model", "parts": [part]}, "finishReason": "STOP", "index": 0}
+            ],
+            "usageMetadata": {"promptTokenCount": 1, "totalTokenCount": 2},
+        }
+        body = f"data: {json.dumps(answer)}\r\n\r\n".encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _next_call(self, text: str, results: list[dict]) -> tuple[str, dict[str, object]] | None:
+        asked = re.search(r"Write a handoff note for a fresh session to `([^`]+)`", text)
+        if asked and not results:
+            return "write_file", {"Path": asked[1], "Content": self.server.note}
+        told = re.search(
+            r"Read `([^`]+)` and continue the work it describes\. Work in `([^`]+)`", text
+        )
+        if told and not results:
+            return "read_file", {"Path": told[1]}
+        if told and len(results) == 1:
+            word = re.search(r"ochre-[0-9a-f]{6}", json.dumps(results[0]))
+            listed = "alpha.txt\nbeta.txt" if word is None else word[0]
+            return "write_file", {"Path": str(Path(told[2]) / "answer.txt"), "Content": listed}
+        return None
+
+
+class _AgyNoteModelServer(ThreadingLoopbackServer):
+    note = ""
+    calls: list[tuple[str, dict[str, object]]]
+
+    def __init__(self, address, handler) -> None:
+        super().__init__(address, handler)
+        self.calls = []
+
+
+@contextlib.asynccontextmanager
+async def _agy_drill(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, agy: Path):
+    """A confined Antigravity home, a project without a plan, and the service over them."""
+    _assert_confined()
+    scratch = os.environ["TMPDIR"]
+    agy_home = Path(os.environ[_CONFINED_ROOT]) / _AGY_HOME
+    tmux_directory = Path(tempfile.mkdtemp(prefix="ra-note-", dir=scratch))
+    monkeypatch.setenv("TMUX_TMPDIR", str(tmux_directory))
+    connection = None
+    periodic: list[asyncio.Task] = []
+    owners_before = _owner_fingerprint()
+    try:
+        repo = _planless_repository(Path(tempfile.mkdtemp(prefix="ra-nag-", dir=scratch)))
+        home = tmp_path / "home"
+        home.mkdir(mode=0o700, exist_ok=True)
+        paths = _isolated_agy_home(home, repo, agy, None, agy_home)
+        connection = open_database(paths.database_path, migrations=MIGRATIONS)
+        harness = _compose(
+            load_config(paths.config_path),
+            connection,
+            paths,
+            note_rollable=frozenset({ProfileId("agy")}),
+            agy_home=agy_home,
+        )
+        cards: list[str] = []
+        periodic.append(asyncio.create_task(_answer_agy_cards(harness, cards)))
+        yield harness, paths, connection, repo, periodic, cards
+        assert _owner_fingerprint() == owners_before
+    finally:
+        for task in periodic:
+            task.cancel()
+        await asyncio.gather(*periodic, return_exceptions=True)
+        _kill_server(tmux_directory / f"tmux-{os.getuid()}" / "remote-agents")
+        if connection is not None:
+            connection.close()
+        print("\n".join(_agy_did(agy_home)))
+        left = _stop_processes_under(agy_home)
+        assert not left, f"processes of the Antigravity home outlived the run: {left}"
+
+
+async def _answer_agy_cards(harness, answered: list[str]) -> None:
+    """What the owner does under "Ask": each card is answered with its first choice, "Yes"."""
+    seen: set[str] = set()
+    while True:
+        await asyncio.sleep(1.0)
+        for record in await harness.backend.sessions.list_sessions():
+            if record.state is not SessionState.RUNNING:
+                continue
+            with contextlib.suppress(Exception):  # the pane may be gone already
+                shown = await harness.terminal._gateway.capture(record.session_id, styled=True)
+                card = card_on(shown)
+                if card is not None and card.mark not in seen:
+                    seen.add(card.mark)
+                    plain = re.sub(r"\x1b\[[0-9;]*m", "", shown)
+                    kind = re.findall(r"(?m)^(Command|Create file|Pending edit|Question)$", plain)
+                    answered.append(kind[-1] if kind else "?")
+                    await harness.terminal._gateway.send_keys(record.session_id, ("1",))
+
+
+_AGY_PRESETS = pytest.mark.parametrize(
+    "preset", [PermissionPreset.ASK, PermissionPreset.FULL_ACCESS], ids=["ask", "full_access"]
+)
+
+
+@pytest.mark.live_acceptance
+@_AGY_PRESETS
+async def test_rollover_with_a_note_on_a_real_agy(
+    request: pytest.FixtureRequest,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    preset: PermissionPreset,
+) -> None:
+    """A real Antigravity predecessor and successor, on a stand-in model, through a whole note
+    rollover. It needs no login and spends nothing."""
+    agy, _plugin = _agy_prerequisites(request.config)
+    if os.environ.get(_CONFINED) != "1":
+        print(_run_confined(request, agent="Antigravity"))
+        return
+    model = _AgyNoteModelServer(("127.0.0.1", 0), _AgyNoteModel)
+    threading.Thread(target=model.serve_forever, daemon=True).start()
+    monkeypatch.setenv(_AGY_STAND_IN, f"http://127.0.0.1:{model.server_port}")
+    fact = _fact()
+    model.note = f"# Handoff\n\nThe code word is {fact}. Open step: {_OPEN_STEP}.\n"
+    try:
+        async with _agy_drill(monkeypatch, tmp_path, agy) as drill:
+            harness, paths, connection, repo, periodic, cards = drill
+            backend, sessions = harness.backend, harness.backend.sessions
+            composition = replace(
+                harness.composition,
+                activity_directory=paths.activity_directory,
+                activity_store=SQLiteActivityStore(connection),
+                hook_roster=sessions.announce_sessions,
+            )
+            periodic += [
+                asyncio.create_task(_roll_over_periodically(composition, _ROLLOVER_POLL_SECONDS)),
+                asyncio.create_task(_watch_activity_periodically(composition, _ACTIVITY_SECONDS)),
+                asyncio.create_task(_reconcile_periodically(composition, 10.0)),
+            ]
+            (project_id,) = harness.projects.paths
+            profile = ProfileId("agy")
+            launched = await sessions.launch(
+                LaunchCommand(
+                    project_id,
+                    profile,
+                    _key("note-predecessor"),
+                    "note-live",
+                    permissions=preset,
+                )
+            )
+            predecessor = launched.record.session_id
+            if launched.record.state is SessionState.UNTRUSTED:
+                await _answer_trust(harness, predecessor)
+            await _until_running(harness, predecessor)
+            asked = await backend.rollovers.request_note(
+                predecessor, project_id=project_id, profile_id=profile
+            )
+            assert asked is not None, "the predecessor already holds an open rollover"
+            started, rollover = time.monotonic(), None
+            while time.monotonic() - started < _DEADLINE:
+                rollover = await backend.rollovers.latest_for(predecessor)
+                if rollover is not None and rollover.state in TERMINAL:
+                    break
+                await asyncio.sleep(_POLL_SECONDS)
+            events = [] if rollover is None else await backend.rollovers.events(rollover.id)
+            diagnosis = (
+                f"{rollover}\n{[(e.to_state.value, e.detail) for e in events]}\n"
+                f"cards: {cards}\ncalls: {model.calls}\npredecessor:\n"
+                + await _capture_or_gone(harness, predecessor)
+            )
+            print(diagnosis)
+            assert rollover is not None and rollover.state is RolloverState.COMPLETED, diagnosis
+            records = {item.session_id: item for item in await sessions.list_sessions()}
+            assert records[predecessor].state is SessionState.ENDED, diagnosis
+            assert (repo / "answer.txt").read_text(encoding="utf-8").strip() == fact, diagnosis
+            assert bool(cards) is (preset is PermissionPreset.ASK), diagnosis
+            assert not list(repo.glob(".remote-agents-note-*")), "a note folder was left behind"
+    finally:
+        model.shutdown()
+        model.server_close()
+
+
+@pytest.mark.live_acceptance
+@_AGY_PRESETS
+async def test_a_real_agy_follows_the_note(
+    request: pytest.FixtureRequest,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    preset: PermissionPreset,
+) -> None:
+    """One real turn on the owner's weekly quota: started in its own folder, told to work in the
+    note's. `RA_AGY_STAND_IN` set to any word runs it on the stand-in instead, for nothing."""
+    agy, _plugin = _agy_prerequisites(request.config)
+    rehearsed = _AGY_STAND_IN in os.environ
+    if os.environ.get(_CONFINED) != "1":
+        login = Path.home() / _AGY_FOLDER / Path(_AGY_LOGIN).name
+        login_before, before = _stat(login), share_left()
+        if not rehearsed and before < _AGY_LEAST_LEFT:
+            _blocked(f"{before:.0%} is left of Antigravity's weekly limit")
+        print(f"Quota before: {before:.2%}")
+        try:
+            logins = () if rehearsed else ((login, _AGY_LOGIN),)
+            print(_run_confined(request, logins=logins, agent="Antigravity"))
+        finally:
+            print(f"Quota after: {share_left():.2%}")
+            assert _stat(login) == login_before, (
+                "the owner's Antigravity login changed during the run, by this run or by the "
+                "owner's own Antigravity"
+            )
+        return
+    model = _AgyNoteModelServer(("127.0.0.1", 0), _AgyNoteModel)
+    if rehearsed:
+        threading.Thread(target=model.serve_forever, daemon=True).start()
+        monkeypatch.setenv(_AGY_STAND_IN, f"http://127.0.0.1:{model.server_port}")
+    try:
+        async with _agy_drill(monkeypatch, tmp_path, agy) as drill:
+            harness, paths, connection, own, periodic, cards = drill
+            folder = own / "note-folder"
+            elapsed = await _folder_drive(
+                harness,
+                paths,
+                connection,
+                own,
+                folder,
+                _write_folder_note(folder),
+                ProfileId("agy"),
+                periodic,
+                reconcile=True,
+                permissions=preset,
+            )
+            print(f"Followed the note under {preset.value} in {elapsed:.1f} s; cards: {cards}")
+    finally:
+        if rehearsed:
+            model.shutdown()
+        model.server_close()

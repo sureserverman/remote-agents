@@ -34,7 +34,7 @@ reasons are below the table.
 | A provider's key it stores can fill that provider's own limits row | **no** (DEC-200) | **no** (DEC-200) | yes | **no** (DEC-200) | yes | **no** (DEC-200) |
 | A usage limit is read off its screen | yes | yes | **no** (DEC-107) | **no** (BL-112) | **no** (BL-184) | **no** (BL-188) |
 | Roll a plan over to a fresh session | yes | yes | yes | yes | yes | yes |
-| Roll over with a note | yes | yes | yes | yes | yes | **no** (BL-186) |
+| Roll over with a note | yes | yes | yes | yes | yes | yes |
 | Reach it from its maker's own app | yes, per session, with a default in Settings | yes, one switch for this computer | yes, by pairing this computer | yes, one switch for this computer, where a phone that asks to pair is answered too | **no** (DEC-193) | yes, one switch for this computer, and per session, with a default in Settings |
 | Where its turns run | in its pane | in its shared daemon | on its server | in its pane | in its pane | in its pane |
 | A new version's screens are checked | yes | yes | yes | yes | yes | **no** (DEC-196) |
@@ -69,7 +69,6 @@ reasons are below the table.
 - **A usage limit is read off its screen** (Grok): Grok's words at a limit have not been seen yet. BL-112.
 - **A usage limit is read off its screen** (Pi): The words differ by provider, and none have been seen yet. BL-184.
 - **A usage limit is read off its screen** (Antigravity): Antigravity's words at a limit have not been seen yet. BL-188.
-- **Roll over with a note** (Antigravity): Antigravity has not been measured writing a note, or going on from one. BL-186.
 - **Reach it from its maker's own app** (Pi): Pi has no such app. DEC-193.
 - **A new version's screens are checked** (Antigravity): The check runs in an empty home, and there Antigravity stops at terms that only you can accept. DEC-196.
 - **The program in its pane is verified before keys** (Claude, Codex, OpenCode, Pi, Antigravity): Only `cursor-agent` has named two different programs. The others are known by their own command. DEC-177.

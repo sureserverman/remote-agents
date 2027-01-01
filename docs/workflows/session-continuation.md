@@ -464,7 +464,7 @@ qualification remains an independent final gate.
   (`session.rollover.note`, a claimed mutation); terminal session detail → `Rollover with a note` row. Both call
   `RolloverBook.press(NOTE_ROLLOVER, …)`; the pass in `serve` (`RolloverPass`) does the rest.
 - **Preconditions:** A RUNNING session of a profile whose descriptor declares `note_rollover`
-  (Claude, Codex, Grok, OpenCode, Pi), with no rollover open. The auto-rollover switch is **not** read: the press
+  (Claude, Codex, Grok, OpenCode, Pi, Antigravity), with no rollover open. The auto-rollover switch is **not** read: the press
   is the owner's consent for this one rollover (OD-2). The session has a handoff root (a git
   checkout, or a root its writer reported) whose path can be typed safely.
 - **Steps:**
@@ -518,7 +518,11 @@ qualification remains an independent final gate.
   rollover" before the request is typed means nothing is typed. The old session is never
   stopped before its successor's finished turn — for an agent whose hooks are filed by thread,
   its own exact finished turn (BL-169).
-- **Last verified:** 2026-12-30 on branch `rollover-limit`, for the hold behind a usage limit and
+- **Last verified:** 2027-01-01 on branch `agent-state` (agent-state Sub-plan 7, Task 4.2), for
+  Antigravity: both verdicts of `docs/acceptance-agy-note-rollover.md` say `note is followed`, and the
+  whole rollover ran on a real Antigravity 1.6.7 with a stand-in model, under "Ask" and under "Full
+  access" (`tests/live/test_note_rollover_live.py::test_rollover_with_a_note_on_a_real_agy`). Was:
+  2026-12-30 on branch `rollover-limit`, for the hold behind a usage limit and
   the second typing: `tests/integration/test_rollover_across_a_limit.py`, the replay of the
   2026-12-29 incident in `tests/integration/test_rollover_incidents.py`, and a real tmux pane
   with a stand-in agent in `tests/live/test_rollover_across_a_limit_live.py`. Was: 2026-12-27 on branch `backlog-sweep` (backlog-sweep Sub-plan 2, Task 3.4):

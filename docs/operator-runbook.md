@@ -1616,14 +1616,15 @@ A session that runs no plan has no workflow to hand off, so **Rollover now** wou
 for a plan that never comes (`request-unanswered`). **Rollover with a note** moves it instead (BL-119, WF-CONT-007):
 the button on the bot's session screen, or the row of the same name in the terminal's session
 detail. It is offered on a running session of Claude, Codex, Grok (since 0.91.0), OpenCode
-(since 0.92.0) or Pi (since 0.100.0), not of Antigravity (BL-186), with no rollover open, **whatever the auto-rollover switch says**: your press is the
+(since 0.92.0), Pi (since 0.100.0) or Antigravity (since 7.8.0), with no rollover open, **whatever the auto-rollover switch says**: your press is the
 consent for this one rollover.
 
 1. Once the session is idle, the service makes a folder for this one rollover in the
    session's folder, `.remote-agents-note-<id>/` (git ignores it), and types one fixed
    request: *Write a handoff note for a fresh session to
    `<root>/.remote-agents-note-<id>/note.md` … Write only that file, then stop.* Not under
-   `.claude/`: Claude asks before it writes there. The row reads *rollover with a note · waiting for this session to be idle*, then
+   `.claude/`: Claude asks before it writes there. Antigravity under "Ask" asks before it writes the
+   note anywhere, and the rollover waits for your answer to that card. The row reads *rollover with a note · waiting for this session to be idle*, then
    *… waiting for the session's note*.
 2. Once the note is there and the session is idle again, a fresh session of the same agent
    starts in the same folder (through the usual trust and permission steps) and is typed one

@@ -416,10 +416,6 @@ GAPS: dict[tuple[str, tuple[str, ...]], tuple[str, str]] = {
         "BL-188",
         "Antigravity's words at a limit have not been seen yet.",
     ),
-    ("Roll over with a note", ("agy",)): (
-        "BL-186",
-        "Antigravity has not been measured writing a note, or going on from one.",
-    ),
     ("A new version's screens are checked", ("agy",)): (
         "DEC-196",
         "The check runs in an empty home, and there Antigravity stops at terms that only you can "
