@@ -725,6 +725,19 @@ And every message to a Codex session in each of these (DEC-216):
 - its daemon no longer has the method. `remote-agents doctor` then prints a `messages` line that
   names Codex and says it is typed into its pane again. Another daemon is asked anew.
 
+**A Codex message waits for the session's permissions** (DEC-236). When Codex's daemon restarts it
+forgets them, and the service sets them again within seconds. A message or a `/` command sent
+meanwhile waits up to 15 seconds and then goes once. Two replies mean that nothing was sent:
+
+- *this session's permissions are not back yet. Send it again*: look whether Codex's daemon runs
+  (`codex app-server daemon version`), then send the message again. With no daemon every message gets
+  this answer. A message that was already queued is kept until they are back.
+- *this session's permissions could not be set again*: pick the mode on the session's page, then send
+  the message again.
+
+A session whose page says that Codex has not yet shown which conversation it runs does not wait. A
+message there can run on Codex's own configuration.
+
 A `codex` you started by hand in the same folder is never sent anything. OpenAI does not promise this
 way in to a second program, so check it after a Codex update, on Linux only and without spending quota:
 `REMOTE_AGENTS_LIVE_ACCEPTANCE=1 uv run --locked pytest -q tests/live/test_codex_message_route.py`
@@ -922,6 +935,12 @@ the pane is attached, mid-turn and with a question pending); Claude and Grok cha
 configuration" can be moved to a named live choice for Claude, Grok and OpenCode; it cannot be
 moved back to the agent's own configuration, and Codex refuses that change (relaunch with a
 mode).
+
+A mode changed by hand in a Codex pane is not seen here. Pick the mode that the page shows to have it
+set again; the answer is *applied again* (DEC-208). In Codex `/fork` and `/side` work beside a mode set
+by 7.6.0 or later, except in a rollover's successor that was given a folder outside its project, until
+the rollover ends. In a session whose mode an earlier version set, pick the mode once more first
+([acceptance-codex-message-route](acceptance-codex-message-route.md)).
 
 A stepper only presses `Shift+Tab` on an idle, empty pane, reading the mode before the first press
 and after each one. A busy pane, a dialog or a draft holds the change without pressing anything;
@@ -1308,8 +1327,11 @@ others, send `/compact` as a message where the agent takes one; Pi's extension d
 (DEC-217).
 
 - *Compacting*: the agent took the request. The pane shows the summary, or why there is none.
-- *The session is busy*: a turn, a question or another compaction runs. In Codex a `!` command counts
-  too, and in OpenCode a subagent. Nothing was asked, because Codex would end the turn.
+- *The session is busy*: a turn, a question, a subagent or another compaction runs. In Codex a `!`
+  command counts too. So does a message of the service's that is still on its way. Nothing was asked,
+  because Codex would end the turn. A Codex session with a subagent at work can look idle in its pane;
+  what a compaction would do there is in
+  [acceptance-codex-compact-subagent](acceptance-codex-compact-subagent.md).
 - *This conversation could not be reached from here*: the pane shows another conversation than the
   service knows, or the server or the daemon does not answer. The service log has the reason, after
   `was not compacted`. After `/new` or `/resume` in Codex, wait until the service has asked the pane
@@ -1809,7 +1831,11 @@ this. The terminal never does.
   `resume <id>` / `--session <id>` of its last conversation, in its worktree if it had one,
   labelled *resumed after restart*. The conversation is the agent's own id, which the hook writes
   at each turn's start to `~/.local/state/remote-agents/activity/conversations/<session>`. With
-  no such mark, the session's `resume_source_id` is used. Pi's extension writes the mark when a
+  no such mark, the session's `resume_source_id` is used. A Codex session is resumed on the
+  conversation its pane has proven (DEC-207), then on the one it was started on, and only then on the
+  mark, which a `codex` you started by hand in the same folder may have written last. If the pane may
+  have moved on without having said so, nothing is typed into it, and the notice says *it may have
+  moved to another conversation just before; check it*. Pi's extension writes the mark when a
   turn ends, and when a conversation that already has an answer is opened: after `/new`, a crash
   during the first turn brings the earlier conversation back. OpenCode's plugin writes the mark when
   a turn ends, from OpenCode's own session id; on OpenCode 2 it also marks the turn's start, so a
@@ -3662,7 +3688,10 @@ uv run --locked remote-agents tui
    level, only after its ownership and output have been established. Forcing the first kind kills
    a pane this tool never properly owned — that is intended, and it is still a kill.
 
-A row of a project's history starts a new managed session continuing a saved conversation. The
+A row of a project's history starts a new managed session continuing a saved conversation. A row
+marked *Loaded on Codex's daemon* may be open in a `codex` you started by hand. Resumed here, both panes
+show one conversation, and the one started by hand runs with this session's permissions, Full access
+included. Close it first if you do not want that. The
 history holds the agents that were installed on this host when the process started. When a session
 cannot be salvaged, force stopping it and resuming its conversation into a fresh session is the
 local recovery route that keeps the prior work. That route depends on a conversation being bound

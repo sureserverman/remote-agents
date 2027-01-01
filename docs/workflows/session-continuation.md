@@ -285,7 +285,12 @@ qualification remains an independent final gate.
      service; one whose private server still runs stays on it. Measured 2026-12-15 on
      OpenCode 2.5.1: after tmux loss the root still reported `running`, the permission request
      was still actionable once after reattachment, and the unsent draft was gone.
-  6. Startup recovery reopens a profile that can reopen an exact conversation
+  6. Startup recovery resumes a Codex session on the conversation its pane has proven (DEC-207),
+     then on the one it was started on, and only then on the folder's mark, which a `codex` started
+     by hand may have written last. Where the pane may have moved on without having said so, the
+     proven one is resumed, nothing is typed into it, and the notice says "it may have moved to
+     another conversation just before; check it".
+  7. Startup recovery reopens a profile that can reopen an exact conversation
      (`restart_resumable`), even with no catalogue. A provider that declares
      `confirm_resume` is asked first whether it still holds that conversation for the
      session's folder. `cursor-agent` declares it: the alias must run Grok, and Grok's own
@@ -382,10 +387,11 @@ qualification remains an independent final gate.
   2. On a pick, refuse by name: a target outside the agent's declared live choices; a provider
      without presets or without a live declaration; a session ended or not running; a session on
      "Agent's own configuration" for thread-addressed Codex (OD-12); a session whose earlier
-     apply is still pending; a Codex pane that is still to say which conversation it shows (DEC-207); the mode it already has ("it is already <mode>"). For Claude, Grok and OpenCode
-     that last answer is read off the session itself, its pane or its server, never off the
+     apply is still pending; a Codex pane that is still to say which conversation it shows (DEC-207); for Claude, Grok and OpenCode, the mode it already has ("it is already <mode>").
+     That last answer is read off the session itself, its pane or its server, never off the
      record alone: a session that was changed by hand, or that cannot be read, goes on to
-     step 3. A re-pick of a mode whose apply failed retries it. A Telegram pick is a claimed mutation
+     step 3. Codex is not read: the mode on record is sent again, since it may have been changed by
+     hand in the pane, and the answer is "<mode> applied again". A re-pick of a mode whose apply failed retries it. A Telegram pick is a claimed mutation
      and runs once.
   3. Set `requested`; the `serve` pass applies it through the agent's live applier, or through
      the thread applier for Codex. Wait up to 10 s for `applied == requested` or a recorded
@@ -398,7 +404,8 @@ qualification remains an independent final gate.
      rollover, a limit resume and a binding line are tried again.
   4. On a failure or no outcome, a thread-addressed (Codex) change restores the earlier request
      with a compare-and-set and forgets the mode the daemon last had, so the pass applies the
-     earlier mode afresh. A session-addressed change is tried once more before anything
+     earlier mode afresh. A mode that was sent again and did not take leaves the record as it
+     was. A session-addressed change is tried once more before anything
      is said, then told once and kept with its reason on the session's page as held, and the
      pass retries it; a permanent refusal stands until a new pick.
   5. A Claude or Grok change that stopped after a key (a cancel, an error, a second refusal, a
@@ -406,8 +413,8 @@ qualification remains an independent final gate.
      then the page names the mode the pane is in, or says that it cannot be read, and that
      nothing is typed into it. A mode picked after that notice is a new change and goes ahead.
      A change stepped back before anything was told is told then, with the mode it is on.
-- **Postconditions:** The surface says the shared sentence: "now <mode>" or
-  "not changed: <reason>". Inspection shows "now <mode>" beside the launch snapshot, or the held
+- **Postconditions:** The surface says the shared sentence: "now <mode>", "<mode> applied again",
+  "not changed: <reason>" or "not applied again: <reason>". Inspection shows "now <mode>" beside the launch snapshot, or the held
   or failed sentence with its reason. A rollover or restart successor inherits the confirmed
   mode.
 - **Side effects:** One `session_permission_state` update (and one undo on failure); one
@@ -426,7 +433,11 @@ qualification remains an independent final gate.
   Codex only the conversation the pane has proven is changed; while the pane is still to be asked
   nothing is set and the session's page says so (DEC-207).
 - **See also:** DEC-099, DEC-103, DEC-133, DEC-196, DEC-199, DEC-201, DEC-204, DEC-207, DEC-208.
-- **Last verified:** 2026-12-29 on branch `review-fixes` (review fixes, Stage 3): the hold, the step
+- **Last verified:** 2027-01-01 on branch `agent-state` (agent-state Sub-plan 5, Stage 2): a Codex mode
+  picked again, by `tests/unit/application/test_permission_presets.py`,
+  `tests/integration/test_permission_presets.py` and
+  `tests/frontend_contract/test_permission_presets.py`. Before that: 2026-12-29 on branch
+  `review-fixes` (review fixes, Stage 3): the hold, the step
   back and the answer read off the pane, by `tests/unit/application/test_mode_change_hold.py`,
   `tests/unit/application/test_mode_change_recovery.py`,
   `tests/unit/application/test_live_mode_reading.py` and

@@ -107,10 +107,19 @@ what its screen shows. What a resume inherits, and its folder and worktree rules
 - **Invariants:**
   - One press resumes, with no agent to choose and no question. The terminal's status line and
     the bot's screen say so before the press.
+  - A conversation that Codex's daemon has loaded, and that no managed session holds, is marked before
+    the press: "Loaded on Codex's daemon. It may be open in another pane, which would take this
+    session's permissions." The bot marks the row with ⚠️ and writes the sentence once above the rows;
+    the terminal writes it under each such row. It is a warning and no refusal, because a conversation
+    that a pane has left stays loaded too. A daemon that does not answer within two seconds adds no
+    warning and holds up no row.
   - A second press of the same bot button is dropped.
   - The bot never says "Resumed" about a session the press did not start.
   - A failed terminal resume is not repeated by a second enter.
-- **Last verified:** 2026-12-22 against commit `6383b632`. Pi: 2026-12-23 on branch `pi-agent`, on the
+- **Last verified:** 2027-01-01 on branch `agent-state` (agent-state Sub-plan 5, Stage 2): the warning, by
+  `tests/unit/application/test_project_sessions.py` and
+  `tests/frontend_contract/test_project_sessions_surfaces.py`. Before that: 2026-12-22 against commit
+  `6383b632`. Pi: 2026-12-23 on branch `pi-agent`, on the
   real Pi 0.85.1: `pi --session` in the folder its session file records. Antigravity: 2026-12-23 on
   branch `agy-agent`, `tests/live/test_agy_profile.py`: `agy --conversation` in the folder that its
   own list records.

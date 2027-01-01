@@ -51,9 +51,9 @@ still required before these become canonical.
   - A Codex conversation a pane has left is still that session's to go back to, also beside another
     session in the folder. Another pane there may open it too, also after that session was closed.
     Its first turn, each time, makes the service ask again. Until the panes have answered, neither
-    page offers a control, and a busy one does not keep the other waiting. One case is missed
-    (BL-203): a pane opened an older conversation and left it before it could be asked, and then
-    another pane, which had said it was not its own, opens it.
+    page offers a control, and a busy one does not keep the other waiting. A pane that said a
+    conversation was not its own is asked once more when that conversation runs again after the
+    answer, so one that it opens later is found.
   - A live mode change by a stepper is made by guarded steps on an idle, empty pane only.
     Nothing is typed into that pane until the change ends, and one that stops halfway ends on the
     stricter of its two modes (DEC-208). Full access is never a live choice for Claude or Grok. Codex and OpenCode offer the live
@@ -156,7 +156,8 @@ still required before these become canonical.
 - **Preconditions:** The session is RUNNING and idle, its input is empty, and its agent declares a
   command menu that can be read (Claude, Codex, Grok, Antigravity), or that a pasted command opens
   none (Pi).
-  OpenCode declares neither and refuses before anything is typed.
+  OpenCode declares neither and refuses before anything is typed. In Codex the session's permissions
+  are in place: a command waits for them as a message does (WF-CTRL-005).
 - **Steps:**
   1. The text is pasted into the agent's input, whole. That holds too where the agent takes a plain
      message another way: Pi's extension and Codex's daemon would hand a command over as plain text.
@@ -173,8 +174,9 @@ still required before these become canonical.
   - A menu that cannot be read counts as one that disagrees.
   - A bare command with more lines under it is not run in Codex, which would drop those lines.
   - A message that starts with `!` is always refused.
-- **See also:** DEC-099, DEC-103, DEC-176, DEC-215, DEC-217.
-- **Last verified:** 2026-12-22 on branch `agent-controls` (project-first Sub-plan 6, Stage 3): on a
+- **See also:** DEC-099, DEC-103, DEC-176, DEC-215, DEC-217, DEC-236.
+- **Last verified:** 2027-01-01 on branch `agent-state` (agent-state Sub-plan 5, Stage 2): the wait, by
+  `tests/unit/application/test_message_delivery.py`. Before that: 2026-12-22 on branch `agent-controls` (project-first Sub-plan 6, Stage 3): on a
   private Codex 0.179.0 with a stand-in model, and by the relay tests. Pi: 2026-12-23 on branch
   `pi-agent`, on the real Pi 0.85.1 with a stand-in model. Antigravity: 2026-12-24 on branch
   `agy-agent`, `docs/acceptance-agy-screens.md` § Command menu, and by the relay tests.
@@ -250,13 +252,17 @@ still required before these become canonical.
 - **Preconditions:** The session is RUNNING and its agent's route declares `steers` (OpenCode, Codex,
   Pi) and is ready. The text does not start with `/` or `!`.
 - **Steps:**
-  1. The message is sent as any other. The agent's screen, its server or its turn marker says that a
+  1. On Codex a message first waits for the session's permissions. A restarted daemon has forgotten
+     them until the service sets them again, and a turn begun meanwhile would run on Codex's own
+     configuration. The wait is read off the stored record and the daemon's identity. It lasts at
+     most 15 seconds, then nothing is sent (DEC-236). Permissions that are in place add no wait.
+  2. The message is sent as any other. The agent's screen, its server or its turn marker says that a
      turn runs, and nothing is sent.
-  2. The relay asks `MessageDelivery.steer`, which hands the text to the agent's route for the turn
+  3. The relay asks `MessageDelivery.steer`, which hands the text to the agent's route for the turn
      that runs. Codex gets that turn's id with it, so a later turn cannot take it.
-  3. The reply reads *Sent into the running turn of …*, and says that the message may be lost if that
+  4. The reply reads *Sent into the running turn of …*, and says that the message may be lost if that
      turn is interrupted before the agent reads it.
-  4. If the turn ended in that moment, Codex and Pi take nothing. The message is sent once more as a
+  5. If the turn ended in that moment, Codex and Pi take nothing. The message is sent once more as a
      new one, and the reply is that send's. OpenCode starts a turn with it by itself.
 - **Postconditions:** The agent has the message once, in the turn that ran or as a new one. Nothing
   waits for the session. An older message that waited is dropped (newest wins), and the reply says so.
@@ -268,14 +274,25 @@ still required before these become canonical.
   - the agent waits for an answer: the text would be read beside it;
   - the message is a `/` command;
   - the session's permission mode is being changed.
+
+  Nothing is sent and nothing is held, and the message has to be sent again, when:
+  - Codex's permissions are not back after 15 seconds, also with no daemon running: "this session's
+    permissions are not back yet. Send it again";
+  - they could not be set at all: the reply says to pick the session's mode first.
 - **Invariants:**
   - A message is never both sent into a turn and held.
   - One whose fate is unknown is reported as not confirmed and is not sent again.
+  - A message that was already held is kept until the permissions are back.
+  - A Codex session whose pane has not proven its conversation, and one just launched, are sent to
+    without that wait: no pick could end it. Such a message may run on Codex's own configuration.
   - Only the owner's new message goes into a running turn. A schedule, a nudge, a rollover's first
     line and a message that was already held wait for an idle session.
 - **See also:** [WF-OC-003](opencode-control.md); DEC-099, DEC-104, DEC-203, DEC-207, DEC-208,
-  DEC-215, DEC-216, DEC-217, DEC-218; `docs/acceptance-steer.md`.
-- **Last verified:** 2026-12-30 on branch `message-routes` (message-routes Sub-plan 4, Stage 2):
+  DEC-215, DEC-216, DEC-217, DEC-218, DEC-236; `docs/acceptance-steer.md`.
+- **Last verified:** 2027-01-01 on branch `agent-state` (agent-state Sub-plan 5, Stage 2): the wait for
+  the permissions, by `tests/unit/application/test_message_delivery.py`,
+  `tests/frontend_contract/test_message_route_surfaces.py` and
+  `tests/architecture/test_one_message_door.py`. Before that: 2026-12-30 on branch `message-routes` (message-routes Sub-plan 4, Stage 2):
   `tests/unit/application/test_prompt_relay.py`, `tests/frontend_contract/test_steer_surfaces.py`,
   and on the real OpenCode 2.6.7, Codex 0.180.0 and Pi 1.12.0 with a stand-in model,
   `tests/live/test_steer.py`.
@@ -288,10 +305,12 @@ still required before these become canonical.
   button is drawn while the agent works too; the press then says that it is busy.
 - **Steps:**
   1. One press acts. No question is asked first (DEC-169, DEC-219).
-  2. The agent is looked at: it must be idle, and its pane must show the conversation the press would
-     compact. For Codex that is the one the pane has proven (DEC-207).
-  3. The agent is asked once, OpenCode through its server and Codex through its daemon.
-  4. The answer is one of four sentences: *Compacting*, the session is busy, the conversation could
+  2. A message that the service is sending to the session goes first. One sent meanwhile waits for the
+     press (BL-226).
+  3. The agent is looked at: it must be idle, its subagents too, and its pane must show the
+     conversation the press would compact. For Codex that is the one the pane has proven (DEC-207).
+  4. The agent is asked once, OpenCode through its server and Codex through its daemon.
+  5. The answer is one of four sentences: *Compacting*, the session is busy, the conversation could
      not be reached and `/compact` belongs in its pane, or the agent did not confirm.
 - **Postconditions:** The agent goes on from a summary of the conversation, and its pane shows the
   compaction. Or nothing was compacted, and the answer says why.
@@ -300,8 +319,10 @@ still required before these become canonical.
   answer on OpenCode. OpenCode ends with a "finished" notice, as after a turn. Codex sends none, and
   a message sent to it meanwhile is refused as busy.
 - **Refusals:** Nothing is asked of the agent, and nothing is compacted:
-  - a turn, a question, another compaction, a subagent in OpenCode or a `!` command of the owner's in
-    Codex runs;
+  - a turn, a question, another compaction, a subagent or a `!` command of the owner's in Codex runs.
+    A Codex conversation reads idle while its subagent works, so those are asked about too. A
+    compaction would neither end the subagent nor lose its report (measured);
+  - a message on its way to the session does not finish within 20 seconds;
   - the pane shows another conversation, as after `/new`, or which one it shows is not known;
   - the server or the daemon does not answer;
   - the session ended after the button was drawn.
@@ -310,11 +331,15 @@ still required before these become canonical.
   - A conversation the pane does not show is never compacted.
   - *Compacting* is said only when the agent took the request. What came of it is shown in the pane
     alone: right after another compaction OpenCode has nothing to compact, and says so there.
-  - A turn that starts in the moment between the look and the request is not protected: Codex ends
-    it, and OpenCode compacts after its next step.
+  - A compact and a message of the service's do not meet: neither ends or joins the other.
+  - A turn that the owner starts in the pane between the look and the request is not protected: Codex
+    ends it, and OpenCode compacts after its next step. The same holds for a message of the service's
+    when the press was made on the console, which is another program.
 - **See also:** WF-CTRL-003 for the agents that take `/compact` as a message; DEC-169, DEC-207,
-  DEC-217, DEC-219; `docs/acceptance-compact.md`.
-- **Last verified:** 2026-12-30 on branch `message-routes` (message-routes Sub-plan 4, Stage 3):
+  DEC-217, DEC-219; `docs/acceptance-compact.md`, `docs/acceptance-codex-compact-subagent.md`.
+- **Last verified:** 2027-01-01 on branch `agent-state` (agent-state Sub-plan 5, Stage 3):
+  `tests/unit/application/test_services_compact.py`, and on a private Codex 0.180.0 whose subagent
+  worked. Before that: 2026-12-30 on branch `message-routes` (message-routes Sub-plan 4, Stage 3):
   `tests/frontend_contract/test_compact_surfaces.py`,
   `tests/unit/adapters/agents/codex/test_compact.py`,
   `tests/unit/adapters/agents/opencode/test_compact.py`, and on the real OpenCode 2.6.7 and Codex
