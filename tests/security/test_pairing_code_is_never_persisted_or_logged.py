@@ -83,16 +83,6 @@ async def test_minting_a_pairing_code_writes_it_to_no_log_record(
     assert SECRET not in caplog.text
 
 
-def test_grok_declares_no_pairing_request_or_approval_because_none_was_measured() -> None:
-    from remote_agents.adapters.agents.cursor.remote_control import host_remote_control
-
-    spec = host_remote_control()
-    assert spec.requests is None
-    assert spec.pairs is False
-    assert not hasattr(spec.control, "approve")
-    assert not hasattr(spec.control, "refuse")
-
-
 async def test_the_minted_object_does_not_carry_the_code_in_its_repr() -> None:
     """A `repr` reaches tracebacks and debugger dumps nobody decided to write it into."""
     code = await _minted().pair()
@@ -672,3 +662,153 @@ async def test_the_opencode_remote_link_is_never_logged(
     assert links[0]["link_preview_options"].is_disabled is True
     assert secret_link not in caplog.text
     assert secret_link not in chat.messages[anchor].text
+
+
+# --- The code of a phone that asks Grok to pair (BL-173) -------------------------------------
+
+
+def _asking_phone_backend(tmp_path):
+    """Grok's own switch over a panel with one asking phone, and the files it may write."""
+    from backends import SessionUseCaseDouble, backend_for
+    from grok_panel_pane import no_wait
+    from grok_phone_panel import Phone, PhonePane
+
+    from remote_agents.adapters.agents.cursor.remote_control import host_remote_control
+    from remote_agents.application.host_remote_control import HostRemoteControlService
+    from remote_agents.application.reconcile import SessionLocks
+
+    class Keys:
+        def __init__(self) -> None:
+            self.claimed: list[str] = []
+
+        async def claim_idempotency_key(self, key: str) -> bool:
+            self.claimed.append(key)
+            return True
+
+    spec, pane, keys = host_remote_control(), PhonePane(Phone("One", SECRET)), Keys()
+    spec.control._sleep = no_wait
+    spec.control.bind_pane(pane, lock=tmp_path / "grok.lock", reading=tmp_path / "grok.reading")
+    service = HostRemoteControlService(spec, keys, SessionLocks())
+    backend = backend_for(
+        host_remote_controls={ProfileId("cursor-agent"): service},
+        sessions=SessionUseCaseDouble(),
+        projects=object(),
+        refresh_catalogue=tuple,
+    )
+    return backend, pane, keys
+
+
+def _nowhere(tmp_path, caplog, *held: object) -> None:
+    assert SECRET not in caplog.text
+    assert all(SECRET not in repr(one) for one in held)
+    written = [path for path in tmp_path.rglob("*") if path.is_file()]
+    assert written, "the switch wrote nothing, so this proves nothing"
+    assert all(SECRET.encode() not in path.read_bytes() for path in written)
+
+
+async def test_an_asking_phone_s_code_is_in_one_bot_message_that_removes_itself(
+    tmp_path, caplog
+) -> None:
+    from fake_telegram import FakeChat
+
+    from remote_agents.adapters.telegram.service import build_private_bot
+
+    backend, pane, keys = _asking_phone_backend(tmp_path)
+    bot = build_private_bot(_OWNER, _CHAT, backend=backend)
+    chat = FakeChat(chat_id=_CHAT, owner_id=_OWNER)
+    await bot.remote_command(chat.message_update("/remote"), None)
+    anchor = chat.content_messages[0].message_id
+
+    def press(word: str):
+        rows = chat.messages[anchor].reply_markup.inline_keyboard
+        return next(b.callback_data for row in rows for b in row if word in b.text)
+
+    with caplog.at_level(logging.DEBUG):
+        await bot.callback(chat.press(press("Phones asking")), None)
+        carrying = [m for m in chat.content_messages if SECRET in m.text]
+        assert [m.message_id == anchor for m in carrying] == [False], "once, and not in the view"
+        assert carrying[0].protect_content is True
+        assert not carrying[0].reply_markup.inline_keyboard, "a button under a code"
+        assert SECRET not in str(chat.messages[anchor].reply_markup)
+        await bot.callback(chat.press(press("Approve")), None)
+    assert pane.phones[0].paired
+    assert not [m for m in chat.content_messages if SECRET in m.text], "it outlived the answer"
+    _nowhere(tmp_path, caplog, bot.callbacks, backend.host_remote_controls, keys.claimed)
+
+
+@pytest.mark.parametrize("shown", ("code", "link", "phones"))
+async def test_the_palette_cannot_photograph_a_dialog_that_shows_a_secret(shown) -> None:
+    """Its key closes the dialog and the secret with it. Textual asks the app's own priority
+    binding first, so the dialog's alone did nothing and Save Screenshot was two keys away."""
+    from remote_agents.adapters.tui.app import RemoteAgentsTui
+    from remote_agents.adapters.tui.context import TuiContext
+    from remote_agents.adapters.tui.screens.confirm import (
+        HostPairingCodeModal,
+        HostPhonesModal,
+        OpenCodePairingLinkModal,
+    )
+    from remote_agents.domain.remote_control import PairingLook, PairingRequest
+    from remote_agents.ports.host_pairing import PairingLink
+
+    modal, text = {
+        "code": lambda: (
+            one := HostPairingCodeModal(PairingCode(SECRET, EXPIRES), "Title"),
+            one.rendered_code,
+        ),
+        "link": lambda: (
+            one := OpenCodePairingLinkModal(
+                PairingLink(f"http://127.0.0.1/{SECRET}"), remote=False
+            ),
+            one.rendered_link,
+        ),
+        "phones": lambda: (
+            one := HostPhonesModal(PairingLook((PairingRequest("k", "One", SECRET),)), "Title"),
+            one.rendered_phones,
+        ),
+    }[shown]()
+    assert SECRET in text()
+    _, backend = _surface_backend(for_terminal=True)
+    app = RemoteAgentsTui(TuiContext(backend=backend, profiles=(), attach_argv=lambda _: ()))
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        beneath = app.screen
+        app.push_screen(modal)
+        await pilot.pause()
+        await pilot.press("ctrl+p")
+        await pilot.pause()
+        assert app.screen is beneath and SECRET not in text()
+
+
+async def test_the_console_forgets_an_asking_phone_s_code_with_its_dialog(tmp_path, caplog) -> None:
+    import asyncio
+
+    from tui_feedback import announcements
+
+    from remote_agents.adapters.tui.app import RemoteAgentsTui
+    from remote_agents.adapters.tui.context import TuiContext
+    from remote_agents.adapters.tui.screens.confirm import ALL_CONFIRMS, HostPhonesModal
+
+    backend, pane, keys = _asking_phone_backend(tmp_path)
+    app = RemoteAgentsTui(TuiContext(backend=backend, profiles=(), attach_argv=lambda _: ()))
+    with caplog.at_level(logging.DEBUG):
+        async with app.run_test(size=(120, 60)) as pilot:
+            await pilot.pause()
+            await app.show_settings()
+            await pilot.pause()
+            await app.workers.wait_for_complete()
+            asked = app.screen.press_host_phones(ProfileId("cursor-agent"))
+            press = asyncio.create_task(asked)
+            for _ in range(200):
+                await pilot.pause(0.01)
+                if isinstance(app.screen, HostPhonesModal):
+                    break
+            modal = app.screen
+            assert isinstance(modal, HostPhonesModal) and SECRET in modal.rendered_phones()
+            # The command palette can save a picture of the screen, so its key closes this one.
+            await pilot.press("ctrl+p")
+            await asyncio.wait_for(press, 10)
+            assert SECRET not in modal.rendered_phones()
+            assert all(SECRET not in said for said in announcements(app))
+    assert not pane.phones[0].paired
+    assert getattr(HostPhonesModal, "position", "") == "" and HostPhonesModal not in ALL_CONFIRMS
+    _nowhere(tmp_path, caplog, modal, backend.host_remote_controls, keys.claimed)

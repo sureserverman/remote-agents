@@ -44,14 +44,16 @@ _TELEGRAM = _ADAPTERS / "telegram"
 _EXPECTED_CALLS = {
     "notifications.py": (1, "an activity notification is a message, not a screen (DEC-031)"),
     "service.py": (
-        5,
+        6,
         "`_message` itself, which is where the bar is appended; the pending screen, which "
         "drops its keyboard so a wait cannot be pressed into a second launch; and the "
         "pairing-code reply, whose entire content is a live secret -- a keyboard under it "
         "is a control that can re-send it into the chat, possibly long after the owner "
         "stopped looking. Third barless render, added 2026-09-03 by the Codex Remote "
         "Control plan and recorded in DEC-071, per this file's own instruction that "
-        "changing a number here belongs in the decision register",
+        "changing a number here belongs in the decision register; and the codes of the phones "
+        "that ask Grok to pair, secret for the same reason and apart from the list whose "
+        "buttons answer them (2027-01-01, BL-173)",
     ),
     "trust_notifications.py": (
         3,

@@ -38,6 +38,7 @@ from remote_agents.application.host_remote_control import (
     PairCommand,
     PairingAction,
     PairingImpact,
+    PhoneAnswerCommand,
     ServiceUse,
     SharedServiceUse,
     opencode_pairing_actions,
@@ -59,7 +60,10 @@ from remote_agents.domain.models import (
 from remote_agents.domain.remote_control import (
     HostConnection,
     HostRemoteControlStatus,
+    PairingAnswer,
     PairingCode,
+    PairingLook,
+    PairingRequest,
     RemoteControlState,
 )
 from remote_agents.ports.host_pairing import (
@@ -1517,3 +1521,58 @@ async def test_the_sessions_are_named_as_every_other_screen_names_them() -> None
 
     assert found is not None
     assert [each.display.rendered for each in found.private] == ["notes · opencode · regular · #3"]
+
+
+# --- Phones that ask to pair -----------------------------------------------------------------
+
+
+class _Requests:
+    def __init__(self, fails: Exception | None = None) -> None:
+        self.fails, self.calls = fails, []
+
+    async def waiting(self) -> PairingLook:
+        self.calls.append("waiting")
+        if self.fails is not None:
+            raise self.fails
+        return PairingLook((PairingRequest("k", "One", "ABCD-1234"),))
+
+    async def approve(self, key: str) -> PairingAnswer:
+        self.calls.append(f"approve:{key}")
+        if self.fails is not None:
+            raise self.fails
+        return PairingAnswer(True, device="One")
+
+    async def refuse(self, key: str) -> PairingAnswer:
+        self.calls.append(f"refuse:{key}")
+        return PairingAnswer(True, device="One")
+
+
+class _ReadAsOn:
+    async def status(self) -> HostRemoteControlStatus:
+        return HostRemoteControlStatus.observed(HostConnection.CONNECTED, server_name=None)
+
+
+def _asked(requests: object) -> HostRemoteControlService:
+    return HostRemoteControlService(
+        host_spec(_ReadAsOn(), requests=requests), Store(), SessionLocks()
+    )
+
+
+async def test_an_answer_to_a_phone_is_claimed_once_and_goes_the_way_it_was_pressed() -> None:
+    requests = _Requests()
+    service = _asked(requests)
+    assert (await service.waiting_phones()).requests[0].device == "One"
+    assert (await service.answer_phone(PhoneAnswerCommand("k", True, "press-1"))).done
+    with pytest.raises(DuplicateCommandError):
+        await service.answer_phone(PhoneAnswerCommand("k", True, "press-1"))
+    assert (await service.answer_phone(PhoneAnswerCommand("k", False, "press-2"))).done
+    assert requests.calls == ["waiting", "approve:k", "refuse:k"]
+
+
+async def test_a_switch_without_requests_or_out_of_reach_is_told_and_never_raised() -> None:
+    gone = _asked(_Requests(ProviderUnavailable("no ABCD-1234")))
+    for service in (_asked(None), gone):
+        look = await service.waiting_phones()
+        assert look.requests == () and look.problem and "ABCD" not in look.problem
+        answer = await service.answer_phone(PhoneAnswerCommand("k", True, f"press-{id(service)}"))
+        assert not answer.done and answer.why and "ABCD" not in answer.why

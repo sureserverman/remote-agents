@@ -84,6 +84,11 @@ def _ids(app) -> dict[str, str]:  # noqa: ANN001
         PROJECT_ORDER_TITLE: "settings:project-order",
         **{s.title: screen.remote_default_row(s) for s in backend.remote_control_defaults.values()},
         **{s.spec.title: host_settings_row(p) for p, s in backend.host_remote_controls.items()},
+        **{
+            s.spec.requests_title: screen.phones_row(p)
+            for p, s in backend.host_remote_controls.items()
+            if s.spec.requests is not None
+        },
         **{s.spec.title: screen.limits_row(s) for s in switched_accounts(backend.limit_accounts)},
     }
     if presets is not None:

@@ -61,6 +61,7 @@ from remote_agents.adapters.tui.screens.base import ChoiceScreen
 from remote_agents.adapters.tui.screens.confirm import (
     ConfirmScreen,
     HostPairingCodeModal,
+    HostPhonesModal,
     HostRemoteControlDirectionModal,
     OpenCodePairingActionModal,
     OpenCodePairingLinkModal,
@@ -83,10 +84,13 @@ from remote_agents.application.commands import (
     ResumeCommand,
 )
 from remote_agents.application.host_remote_control import (
+    NO_PHONES,
     HostRemoteControlCommand,
     PairCommand,
     PairingAction,
     PairingProposal,
+    PhoneAnswerCommand,
+    phone_answer_word,
 )
 from remote_agents.application.permission_apply import permissions_notice
 from remote_agents.application.profiles import ProfileAvailability
@@ -785,6 +789,14 @@ class RemoteAgentsTui(App[AttachRequest | None]):
             # the identical dereference; the first version of this guard checked two conditions
             # that could never be false and left this one open.
             return True
+        if action == "command_palette" and any(
+            binding.action != action
+            for binding in screen._bindings.key_to_bindings.get(self.COMMAND_PALETTE_BINDING, ())
+        ):
+            # A dialog that shows a secret takes this key for itself, since the palette can save
+            # a picture of the screen. Textual asks the app's priority bindings before a
+            # screen's, so the dialog gets the key only if the app declines it here.
+            return False
         if action == "back" and screen.query(HelpPanel):
             return True
         if action == "refresh" and self.services.console_agent_focused is not None:
@@ -2453,6 +2465,41 @@ class RemoteAgentsTui(App[AttachRequest | None]):
             return
         except WorkerFailed as failure:
             raise failure.error from None
+
+    async def answer_host_phones(self, profile_id: ProfileId, screen: SettingsScreen) -> None:
+        """Show the phones that ask to pair, and answer the one the owner picks.
+
+        A code goes onto the dialog only, never into an announcement or a log. The busy guard is
+        held throughout, as for a switch: the look and the answer both use the agent's panel."""
+        control = self._services.backend.host_remote_controls.get(profile_id)
+        if control is None or self.busy:
+            return
+        self.set_busy(True)
+        try:
+            async with screen.awaiting(f"{control.spec.title}: looking for phones…"):
+                look = await control.waiting_phones()
+            if not look.requests:
+                screen.announce(look.problem or NO_PHONES)
+                return
+            try:
+                picked = await self._ask(HostPhonesModal(look, control.spec.requests_title)).wait()
+            except WorkerCancelled:
+                return
+            if picked is None:
+                return
+            request, approve = picked
+            async with screen.awaiting(f"{control.spec.title}: answering the phone…"):
+                answer = await control.answer_phone(
+                    PhoneAnswerCommand(request, approve, _idempotency_key())
+                )
+            said = f"{phone_answer_word(approve, answer)}: {answer.device}. {answer.why or ''}"
+            screen.announce(said.strip(), severity="information" if answer.done else "warning")
+        except Exception as error:
+            # The type only, as in `pair_host_remote_control`: the code may be in the message.
+            _LOG.error("a phone could not be answered: %s", type(error).__name__)
+            screen.announce("The phone could not be answered. Check the agent's own panel.")
+        finally:
+            self.set_busy(False)
 
     async def set_host_remote_control(
         self,

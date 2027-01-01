@@ -128,18 +128,24 @@ from remote_agents.application.host_remote_control import (
     OPENCODE_PAIRING_SCOPE,
     OPENCODE_PAIRING_STATE_NOTES,
     OPENCODE_PAIRING_TITLE,
+    PHONES_COMPARE,
     PairingAction,
     PairingProposal,
     opencode_pairing_action_label,
     opencode_pairing_line,
     opencode_pairing_offer_text,
     pairing_link_is_local,
+    phone_names,
 )
 from remote_agents.application.session_actions import (
     explain_state,
 )
 from remote_agents.domain.models import SessionRecord
-from remote_agents.domain.remote_control import PairingCode, RemoteControlState
+from remote_agents.domain.remote_control import (
+    PairingCode,
+    PairingLook,
+    RemoteControlState,
+)
 from remote_agents.ports.host_pairing import PairingLink, PairingReading
 from remote_agents.ports.host_remote_control import HostRemoteControlSpec
 
@@ -726,6 +732,60 @@ class HostPairingCodeModal(_Dialog[None]):
         of when a collector happens to run or what Textual's screen stack retains.
         """
         self._code = None
+
+
+class HostPhonesModal(_Dialog[tuple[str, bool] | None]):
+    """The phones that ask to pair, each with its code and both answers; a chosen row acts.
+
+    It shows codes, so it keeps the rules of `HostPairingCodeModal`: no `position`, not in
+    `ALL_CONFIRMS`, closed by the palette's key before the palette can save a picture of it, and
+    the codes are dropped on the way out. Cancel rests under the cursor."""
+
+    position = ""
+
+    BINDINGS = [
+        Binding("escape", "dismiss_phones", "Cancel", show=False),
+        Binding("ctrl+p", "dismiss_phones", "Cancel", show=False, priority=True),
+    ]
+
+    def __init__(self, look: PairingLook, title: str) -> None:
+        super().__init__()
+        self._title = title
+        self._look: PairingLook | None = look
+
+    def rendered_phones(self) -> str:
+        look = self._look
+        if look is None:
+            return "These requests have been dismissed."
+        named = zip(phone_names(look.requests), look.requests, strict=True)
+        lines = [f"    {name}: {one.code}" for name, one in named]
+        problem = [look.problem] if look.problem else []
+        return "\n".join([self._title, *lines, *problem, PHONES_COMPARE])
+
+    def compose(self) -> ComposeResult:
+        requests = self._look.requests if self._look is not None else ()
+        with Vertical(id="dialog"):
+            yield Static(self.rendered_phones(), id="status", markup=False)
+            options = [Option("Cancel", id=_CANCEL)] + [
+                Option(f"{word} {name}", id=f"{word}|{one.key}")
+                for name, one in zip(phone_names(requests), requests, strict=True)
+                for word in ("Approve", "Refuse")
+            ]
+            yield OptionList(*options, id="choices", markup=False)
+
+    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
+        event.stop()
+        chosen = event.option.id
+        if chosen is None or chosen == _CANCEL:
+            self.action_dismiss_phones()
+            return
+        word, _, key = chosen.partition("|")
+        self._look = None
+        self.dismiss((key, word == "Approve"))
+
+    def action_dismiss_phones(self) -> None:
+        self._look = None
+        self.dismiss(None)
 
 
 #: Every confirm the surface can put in front of a destructive action. The stage gate sweeps

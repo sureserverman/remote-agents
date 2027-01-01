@@ -2,7 +2,8 @@
 
 Contracts for switching this computer's Remote Control from Grok Build's own panel. Human review is
 still required before these become canonical. What was measured is in
-`docs/acceptance-grok-remote-control.md`; paired-device approval was not measured and is not built.
+`docs/acceptance-grok-remote-control.md`; answering a phone that asks to
+pair (WF-GROK-002) was measured in `docs/acceptance-grok-pairing.md`.
 
 ## WF-GROK-001 — Switch Grok's Remote Control for this computer
 
@@ -49,7 +50,7 @@ still required before these become canonical. What was measured is in
 - **Side effects:** Turning on lets a phone signed in to the owner's Grok account ask to control
   this computer through Grok, and it stays on until removed in Grok's panel. Grok's panel says
   turning off removes this computer from its Remote Control and resets its pairing, returning it
-  as a new computer; what that does to a phone already paired was not measured. The first
+  as a new computer: a phone that was paired has to ask again. The first
   temporary pane adds one folder entry to Grok's own workspace and trust lists; trust entries are
   not written by this service.
 - **Refusals:**
@@ -70,8 +71,6 @@ still required before these become canonical. What was measured is in
   - The reading cannot be written before an action key: the key is not sent.
   - Two callers at once are serialised; a lock held past its wait refuses before any key.
     `F2` is never sent to Grok.
-  - Pairing approval is not offered: `HostRemoteControlSpec.requests` is `None` and the control has
-    no approve or refuse operation. Apparent device rows are never echoed with a code.
 - **Invariants:**
   - The row never says off once a key that may have turned the switch on was sent, until off is read
     from Grok's panel again.
@@ -83,8 +82,8 @@ still required before these become canonical. What was measured is in
     a cancel. A service that is killed during a press leaves the temporary pane, and its next start
     ends it, after any press that the console is making. A tmux that fails for several seconds on
     end can leave the panel open.
-  - No pairing code or provider screen text is stored, logged or echoed; provider text is replaced
-    by this project's words.
+  - No pairing code or provider screen text is stored or logged, and a press on the switch echoes
+    none; provider text is replaced by this project's words.
 - **See also:** DEC-070, DEC-071, DEC-075, DEC-084, DEC-099, DEC-103, DEC-122, DEC-145, DEC-155,
   DEC-163, DEC-164, DEC-166, DEC-167, DEC-169, DEC-177, DEC-178, DEC-180, DEC-192, DEC-198,
   DEC-199, DEC-206, DEC-209; `docs/acceptance-grok-remote-control.md` and the earlier panel survey
@@ -96,26 +95,35 @@ still required before these become canonical. What was measured is in
   `tests/unit/adapters/agents/cursor/test_remote_control.py` and
   `tests/unit/adapters/tmux/test_grok_controls.py` with recorded fixtures.
 
-## WF-GROK-002 — Approve a device that asks to pair
+## WF-GROK-002 — Approve or refuse a phone that asks to pair
 
-- **Entry:** none: approval is not built.
-- **Preconditions:** a device signed in to the owner's Grok account asks to pair while Remote
-  Control is on.
-- **Steps:** none are offered. Grok's pairing screen, any code it shows, and the row and key that
-  approve or refuse a device were not measured: no device asked during the ten-minute wait the
-  owner authorised under OD-25. `HostRemoteControlSpec.requests` is `None`, the control exposes no
-  `waiting`, `approve` or `refuse` operation, and neither surface draws a device row or button.
-  BL-173 stays open for this approval alone.
-- **Postconditions:** nothing is approved or refused from this product. The owner acts in Grok's
-  own panel or on the device, if it asks.
-- **Side effects:** none from this product.
-- **Refusals:** no request is accepted because the screen and keys are unmeasured; a row that
-  looks like a waiting device is not shown or acted on, and any code is stripped before it could
-  leave the reader.
-- **Invariants:** no pairing code is stored, logged or shown; this product sends no key to a
-  pairing screen it has not measured; approval is added only after the screen and keys are
-  measured.
-- **See also:** DEC-071, DEC-163, DEC-192, DEC-198, DEC-206; BL-173.
-- **Last verified:** 2026-12-28 on branch `backlog-sweep`, by
-  `tests/unit/adapters/agents/cursor/test_remote_control.py` and the unfilled pairing verdict in
-  `docs/acceptance-grok-remote-control.md`.
+- **Entry:** the bot's `Remote Control` section or `Grok Remote Control` page,
+  `Phones asking Grok to pair`; or the console's Settings, `Grok · phones asking`.
+- **Preconditions:** Remote Control is not read as off. A phone signed in to the owner's Grok
+  account asked to pair with this computer.
+- **Steps:**
+  1. The press opens Grok's `/remote` panel, in an idle Grok session or a temporary one
+     (WF-GROK-001), waits until Grok has read its devices, and closes it.
+  2. Each phone that asks is listed by its name, with `Approve` and `Refuse`. Its code is shown for
+     the owner to compare with the phone: on the bot in one message apart, which cannot be
+     forwarded and is removed at the next press; on the console in the dialog, until it closes.
+  3. A press on either answer opens the panel again. It must show one phone that asks with that name
+     and that code. The selection is moved down to it, and the key is sent only while its row is
+     selected and the footer offers `Enter approve` and `x reject`.
+  4. The panel is read until that phone no longer asks and, for an approval, is listed as paired.
+- **Postconditions:** the result says `Approved` or `Refused` with the phone's name only when that
+  was read back. An approved phone stays paired until Remote Control is turned off.
+- **Side effects:** the switch's own reading is made new by each look. A temporary Grok session may
+  be started and ended.
+- **Refusals:** a phone that left, has another code, or shares its name and code with another gets
+  no key, and the result says that nothing was pressed. A request is answered once; after that, or
+  after a restart, the owner looks again. A phone whose row this reader does not know is pointed to
+  Grok's own panel. An answer that was sent and not read back is told as not confirmed.
+- **Invariants:** no code is in a file, a log, a store row, a button or the view the bot redraws;
+  the console's palette, which can save a picture of the screen, does not open over a code; the
+  panel is read before every key.
+- **See also:** DEC-122, DEC-163, DEC-169, DEC-198, DEC-199, DEC-206, DEC-209; BL-173.
+- **Last verified:** 2027-01-01 on branch `agent-state`, by
+  `tests/unit/adapters/agents/cursor/test_remote_pairing.py`,
+  `tests/frontend_contract/test_grok_remote_control_row.py` and the panel recorded in
+  `docs/acceptance-grok-pairing.md`. The new buttons were not pressed against a real phone.

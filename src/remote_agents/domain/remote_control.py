@@ -8,7 +8,7 @@ independent one: a surface that can already say "on / off / unknown" needs no se
 for the same fact (DEC-007).
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
 
@@ -168,6 +168,37 @@ class HostRemoteControlStatus:
             reason=reason,
             note=note,
         )
+
+
+@dataclass(frozen=True, slots=True)
+class PairingRequest:
+    """A phone that asks to control this computer, as the agent's own screen showed it.
+
+    `key` names this one look at it and carries nothing of it, so a button may hold it. `code` is
+    what the phone shows too: for the owner to compare, once, and in no store, log or `repr`.
+    """
+
+    key: str
+    device: str
+    code: str = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class PairingLook:
+    """The phones that ask now. `problem` is why some or all could not be read, in our words."""
+
+    requests: tuple[PairingRequest, ...] = ()
+    problem: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class PairingAnswer:
+    """What became of one approval or refusal of `device`. `why` is set where it was not read back
+    as done."""
+
+    done: bool
+    why: str | None = None
+    device: str = ""
 
 
 @dataclass(frozen=True, slots=True, repr=False)

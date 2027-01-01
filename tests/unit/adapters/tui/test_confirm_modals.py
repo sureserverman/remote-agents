@@ -60,6 +60,7 @@ from remote_agents.adapters.tui.screens.confirm import (
     ConfirmScreen,
     ForceConfirmModal,
     HostPairingCodeModal,
+    HostPhonesModal,
     HostRemoteControlDirectionModal,
     OpenCodePairingActionModal,
     OpenCodePairingLinkModal,
@@ -79,7 +80,11 @@ from remote_agents.domain.models import (
     SessionRecord,
     SessionState,
 )
-from remote_agents.domain.remote_control import RemoteControlState
+from remote_agents.domain.remote_control import (
+    PairingLook,
+    PairingRequest,
+    RemoteControlState,
+)
 from remote_agents.ports.host_pairing import PairingLink, PairingReading, PairingState
 from remote_agents.ports.host_remote_control import PairingCode
 
@@ -907,6 +912,9 @@ _DIALOGS: dict[type[ModalScreen], Callable[[], ModalScreen]] = {
     ),
     OpenCodePairingLinkModal: lambda: OpenCodePairingLinkModal(
         PairingLink("http://127.0.0.1:49374/auth/connect/a-token"), remote=False
+    ),
+    HostPhonesModal: lambda: HostPhonesModal(
+        PairingLook((PairingRequest("k", "A phone", "ABCD-1234"),)), "Phones asking to pair"
     ),
     HostPairingCodeModal: lambda: HostPairingCodeModal(
         PairingCode(code="ABCD-1234", expires_at=datetime.now(UTC) + timedelta(minutes=5)),

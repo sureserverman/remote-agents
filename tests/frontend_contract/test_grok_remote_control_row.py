@@ -7,7 +7,9 @@ value the row showed; and a press that had to open a temporary Grok pane says so
 
 from __future__ import annotations
 
+import asyncio
 import re
+import time
 from dataclasses import replace
 from html import unescape
 from pathlib import Path
@@ -17,6 +19,7 @@ import settings_page
 from backends import SessionUseCaseDouble, backend_for
 from fake_telegram import FakeChat
 from grok_panel_pane import PanelPane, no_wait
+from grok_phone_panel import Phone, PhonePane
 from surfaces import surface_pairs
 from textual.widgets import OptionList
 from tui_feedback import announcements
@@ -24,6 +27,7 @@ from tui_feedback import status as drawn_status
 
 from remote_agents.adapters.agents.cursor.remote_control import GrokRemoteControl
 from remote_agents.adapters.agents.cursor.remote_control import host_remote_control as grok_spec
+from remote_agents.adapters.agents.cursor.remote_reading import Reading, RemoteReading
 from remote_agents.adapters.agents.registry import provider_descriptors
 from remote_agents.adapters.telegram.presenters import unpadded
 from remote_agents.adapters.telegram.service import (
@@ -33,6 +37,7 @@ from remote_agents.adapters.telegram.service import (
 )
 from remote_agents.adapters.tui.app import RemoteAgentsTui
 from remote_agents.adapters.tui.context import TuiContext
+from remote_agents.adapters.tui.screens.confirm import HostPhonesModal
 from remote_agents.adapters.tui.screens.dashboard import host_settings_row
 from remote_agents.application.host_remote_control import (
     HOST_REMOTE_CONTROL_LABELS,
@@ -185,7 +190,7 @@ def test_the_grok_descriptor_declares_the_host_remote_control() -> None:
     assert descriptor.remote_control.title == SPEC.title
     assert descriptor.remote_control.row == SPEC.row
     assert descriptor.remote_control.pairs is False
-    assert descriptor.remote_control.requests is None
+    assert descriptor.remote_control.requests is not None
 
 
 @pytest.mark.parametrize(("surface", "row"), ROWS)
@@ -284,3 +289,137 @@ async def test_a_press_on_one_surface_is_read_on_the_other(presser: str, tmp_pat
         assert "unknown" not in text, (surface, text)
         assert re.search(r"(?:·|:) (?:<[^>]*>)?on\b", text), (surface, text)
         assert "ago" in text, (surface, text)
+
+
+# --- a phone that asks to pair (BL-173) ------------------------------------------------------
+
+ONE, TWO = "ABCD-1234", "WXYZ-9876"
+ASKING = SPEC.requests_title
+
+
+def _phones(pane: PhonePane, **files: Path) -> HostRemoteControlService:
+    """Grok's own switch and requests over a panel that lists phones."""
+    spec = grok_spec()
+    spec.control._sleep = no_wait
+    spec.control.bind_pane(pane, **files)
+    return HostRemoteControlService(spec, _ClaimsOnce(), SessionLocks())
+
+
+class _ClaimsOnce:
+    def __init__(self) -> None:
+        self.claimed: set[str] = set()
+
+    async def claim_idempotency_key(self, key: str) -> bool:
+        fresh = key not in self.claimed
+        self.claimed.add(key)
+        return fresh
+
+
+async def _telegram_answers(service, label: str | None) -> tuple[str, list[str], str]:
+    """What the look showed, the buttons it offered, and what pressing `label` was told."""
+    bot = build_private_bot(OWNER, CHAT, backend=_backend(service))
+    chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
+    await bot.remote_command(chat.message_update("/remote"), None)
+    anchor = chat.content_messages[0].message_id
+
+    def buttons() -> dict[str, str]:
+        rows = chat.messages[anchor].reply_markup.inline_keyboard
+        return {unmarked(unpadded(b.text)): b.callback_data for row in rows for b in row}
+
+    if ASKING not in buttons():  # a switch that is off offers it on the section's page only
+        back = next(token for name, token in buttons().items() if name.endswith("Remote Control"))
+        await bot.callback(chat.press(back), None)
+    await bot.callback(chat.press(buttons()[ASKING]), None)
+    shown = _plain(" ".join(message.text for message in chat.content_messages))
+    offered = [name for name in buttons() if name.startswith(("Approve", "Refuse"))]
+    if label is not None:
+        await bot.callback(chat.press(buttons()[label]), None)
+    return shown, offered, _plain(chat.messages[anchor].text)
+
+
+async def _tui_answers(service, label: str | None) -> tuple[str, list[str], str]:
+    app = RemoteAgentsTui(
+        TuiContext(backend=_backend(service), profiles=(), attach_argv=lambda _: ())
+    )
+    async with app.run_test(size=(120, 60)) as pilot:
+        await pilot.pause()
+        await app.show_settings(at_row=host_settings_row(GROK))
+        await pilot.pause()
+        await app.workers.wait_for_complete()
+        settings = app.screen
+        press = asyncio.create_task(settings.press_host_phones(GROK))
+        for _ in range(200):
+            await pilot.pause(0.01)
+            if press.done() or isinstance(app.screen, HostPhonesModal):
+                break
+        shown, offered = "", []
+        if isinstance(app.screen, HostPhonesModal):
+            shown = str(app.screen.query_one("#status").render())
+            choices = app.screen.query_one("#choices", OptionList)
+            names = [str(option.prompt) for option in choices.options]
+            assert names[0] == "Cancel" and choices.highlighted == 0
+            shown += " ".join(names)
+            offered = names[1:]
+            choices.highlighted = 0 if label is None else names.index(label)
+            choices.action_select()
+        await asyncio.wait_for(press, 10)
+        await pilot.pause()
+        return shown, offered, " ".join([drawn_status(app), *announcements(app)])
+
+
+ANSWERS = surface_pairs(telegram=_telegram_answers, tui=_tui_answers)
+
+
+@pytest.mark.parametrize(("surface", "answers"), ANSWERS)
+async def test_both_surfaces_list_an_asking_phone_with_its_code_and_both_answers(
+    surface, answers
+) -> None:
+    pane = PhonePane(Phone("One", ONE), Phone("Mine", "", paired=True), Phone("Two", TWO))
+    shown, offered, _ = await answers(_phones(pane), None)
+    for expected in ("One", ONE, "Two", TWO):
+        assert expected in shown, (surface, shown)
+    assert "same code" in shown, (surface, shown)
+    assert offered == ["Approve 1. One", "Refuse 1. One", "Approve 2. Two", "Refuse 2. Two"]
+    assert [phone.paired for phone in pane.phones] == [False, True, False]
+
+
+@pytest.mark.parametrize("label", ("Approve One", "Refuse One"))
+@pytest.mark.parametrize(("surface", "answers"), ANSWERS)
+async def test_one_press_answers_the_phone_and_says_so(surface, answers, label) -> None:
+    pane = PhonePane(Phone("One", ONE))
+    _, _, told = await answers(_phones(pane), label)
+    approved = label.startswith("Approve")
+    assert ("Approved" if approved else "Refused") in told and "One" in told, (surface, told)
+    assert [phone.paired for phone in pane.phones] == ([True] if approved else [])
+    assert ONE not in told and pane.astray == [] and not pane.opened
+
+
+@pytest.mark.parametrize(("surface", "answers"), ANSWERS)
+async def test_a_phone_that_changed_since_it_was_shown_gets_no_answer(surface, answers) -> None:
+    pane = PhonePane(Phone("One", ONE))
+
+    def swap(pane, key) -> None:
+        if key == "Escape":  # the look is over; another phone asks under the same name
+            pane.phones = [Phone("One", TWO)]
+
+    pane.before_key = swap
+    _, _, told = await answers(_phones(pane), "Approve One")
+    assert "Not approved" in told and "Nothing was pressed" in told, (surface, told)
+    assert pane.phones == [Phone("One", TWO)] and pane.astray == []
+
+
+@pytest.mark.parametrize(("surface", "answers"), ANSWERS)
+async def test_no_asking_phone_is_said_and_offers_nothing(surface, answers) -> None:
+    shown, offered, told = await answers(_phones(PhonePane()), None)
+    assert offered == [] and "No phone asks to pair now" in f"{shown} {told}", (surface, told)
+
+
+@pytest.mark.parametrize(("surface", "answers"), ANSWERS)
+async def test_a_switch_read_as_off_opens_no_panel_for_phones(surface, answers, tmp_path) -> None:
+    reading = tmp_path / "grok.reading"
+    RemoteReading(reading).write(Reading(_status(HostConnection.DISABLED), time.time()))
+    pane = PhonePane(Phone("One", ONE))
+    service = _phones(pane, reading=reading)
+    shown, offered, told = await answers(service, None)
+    assert offered == [] and "is off, so no phone can ask" in f"{shown} {told}", (surface, told)
+    assert pane.keys == []

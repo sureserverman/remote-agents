@@ -33,7 +33,9 @@ from remote_agents.domain.models import SessionId
 from remote_agents.domain.remote_control import (
     HostConnection,
     HostRemoteControlStatus,
+    PairingAnswer,
     PairingCode,
+    PairingLook,
     RemoteControlState,
 )
 
@@ -128,25 +130,23 @@ class RemoteControlPane(Protocol):
 
 
 class HostRemoteControlRequests(Protocol):
-    """An optional second capability: approving a device that asks to pair with this computer.
+    """An optional second capability: answering a phone that asks to pair with this computer.
 
-    No provider declares one yet: Grok's pairing screen was not measured because no device
-    asked, and a provider whose Remote Control pairs another way (minting a code with `pair`)
-    keeps that path untouched. The operations are declared so a measured provider can add
-    them without widening `HostRemoteControl`; an unmeasured provider declares `requests=None`
-    and exposes no approve or refuse call.
+    A provider declares it once its own screen was measured (Grok). One whose Remote Control
+    pairs another way (minting a code with `pair`) declares `requests=None`. Each call may open
+    the provider's panel, so a surface makes one only for an owner's press, never for a redraw.
     """
 
-    async def waiting(self) -> tuple[str, ...]:
-        """Rows of devices asking to pair, as the agent's own screen drew them (never a code)."""
+    async def waiting(self) -> PairingLook:
+        """The phones that ask now, each with a key for one answer."""
         ...
 
-    async def approve(self, device: str) -> PairingCode:
-        """Approve one named waiting device, re-reading the screen before acting."""
+    async def approve(self, key: str) -> PairingAnswer:
+        """Approve the phone that `key` was given for, if it still asks exactly as shown."""
         ...
 
-    async def refuse(self, device: str) -> None:
-        """Refuse one named waiting device, re-reading the screen before acting."""
+    async def refuse(self, key: str) -> PairingAnswer:
+        """Refuse it, on the same condition."""
         ...
 
 
@@ -162,7 +162,9 @@ class HostRemoteControlSpec:
     means, before a press and as its result; one it does not name is explained in the surface's own
     words for a daemon with a link to a relay. `pairs` says that `pair` can mint a code.
     `launches_share_daemon` says that the provider's launches attach to the daemon a change
-    restarts, so both hold `DaemonGuard`.
+    restarts, so both hold `DaemonGuard`. `requests` answers a phone that asks to pair;
+    `requests_title` then names the row that looks for one, and `requests_row` is that title in at
+    most 30 cells.
     """
 
     control: HostRemoteControl
@@ -174,6 +176,8 @@ class HostRemoteControlSpec:
     pairs: bool = False
     launches_share_daemon: bool = False
     requests: HostRemoteControlRequests | None = None
+    requests_title: str = ""
+    requests_row: str = ""
 
 
 class CodexRemoteControlBusy(RuntimeError):

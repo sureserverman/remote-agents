@@ -59,6 +59,7 @@ from remote_agents.adapters.tui.screens.base import ChoiceScreen, GatheredSelect
 from remote_agents.adapters.tui.screens.confirm import (
     ConfirmScreen,
     HostPairingCodeModal,
+    HostPhonesModal,
     HostRemoteControlDirectionModal,
     OpenCodePairingActionModal,
     OpenCodePairingLinkModal,
@@ -95,7 +96,12 @@ from remote_agents.domain.models import (
     SessionState,
 )
 from remote_agents.domain.profiles import PermissionPreset
-from remote_agents.domain.remote_control import PairingCode, RemoteControlState
+from remote_agents.domain.remote_control import (
+    PairingCode,
+    PairingLook,
+    PairingRequest,
+    RemoteControlState,
+)
 from remote_agents.ports.agent_control import FormField, FormOption, PendingForm
 from remote_agents.ports.host_pairing import PairingLink, PairingReading, PairingState
 from remote_agents.ports.limit_account import AccountId
@@ -220,6 +226,9 @@ _ARRANGED: dict[type[Screen], Callable[[], Screen] | None] = {
     ForceConfirmModal: lambda: ForceConfirmModal.for_record(_record()),
     HostRemoteControlDirectionModal: lambda: HostRemoteControlDirectionModal(
         CODEX_HOST, (RemoteControlState.ACTIVE, RemoteControlState.INACTIVE)
+    ),
+    HostPhonesModal: lambda: HostPhonesModal(
+        PairingLook((PairingRequest("k", "A phone", "ABCD-1234"),)), "Phones asking to pair"
     ),
     HostPairingCodeModal: lambda: HostPairingCodeModal(
         PairingCode(code="ABCD-1234", expires_at=datetime.now(UTC) + timedelta(minutes=5)),

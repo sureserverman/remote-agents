@@ -42,7 +42,10 @@ from remote_agents.domain.models import ProfileId, SessionId, SessionRecord, Ses
 from remote_agents.domain.remote_control import (
     HostConnection,
     HostRemoteControlStatus,
+    PairingAnswer,
     PairingCode,
+    PairingLook,
+    PairingRequest,
     RemoteControlState,
 )
 from remote_agents.ports.agent_control import AgentControl
@@ -147,6 +150,42 @@ def pair_available(status: HostRemoteControlStatus | None, spec: HostRemoteContr
     if status is None or not spec.pairs:
         return False
     return status.connection in _PAIRABLE
+
+
+NO_PHONES = "No phone asks to pair now. Ask on the phone first, then look again."
+PHONES_COMPARE = (
+    "Approve only a phone that shows the same code. An approved phone can control this computer."
+)
+_PHONES_UNREAD = "The phones that ask to pair could not be read."
+
+
+def phones_offered(status: HostRemoteControlStatus | None, spec: HostRemoteControlSpec) -> bool:
+    """Whether looking for a phone that asks to pair makes sense: not while the switch is off."""
+    if spec.requests is None:
+        return False
+    return status is None or status.connection is not HostConnection.DISABLED
+
+
+def phone_names(requests: Sequence[PairingRequest]) -> tuple[str, ...]:
+    """What each asking phone is called, numbered where several ask: two may share a name."""
+    if len(requests) == 1:
+        return (requests[0].device,)
+    return tuple(f"{number}. {one.device}" for number, one in enumerate(requests, 1))
+
+
+def phone_answer_word(approve: bool, answer: PairingAnswer) -> str:
+    """The result of one answer, as both surfaces say it."""
+    done = "Approved" if approve else "Refused"
+    return done if answer.done else f"Not {done.lower()}"
+
+
+@dataclass(frozen=True, slots=True)
+class PhoneAnswerCommand:
+    """One owner-issued answer to the phone that `request` was given for."""
+
+    request: str
+    approve: bool
+    idempotency_key: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -334,6 +373,34 @@ class HostRemoteControlService:
             if not await self._store.claim_idempotency_key(command.idempotency_key):
                 raise DuplicateCommandError("host pairing callback was already handled")
             return await self._control.pair()
+
+    async def waiting_phones(self) -> PairingLook:
+        """The phones that ask to pair now. May open the agent's own panel, so it is for an owner's
+        press only. Never raises: what could not be read is `problem`."""
+        requests = self.spec.requests
+        if requests is None:
+            return PairingLook(problem=_PHONES_UNREAD)
+        if not phones_offered(await self.status(), self.spec):
+            return PairingLook(problem=f"{self.spec.title} is off, so no phone can ask.")
+        async with self._locks.operation(), self._host_lock:
+            try:
+                return await requests.waiting()
+            except (ProviderUnavailable, OSError):
+                return PairingLook(problem=_PHONES_UNREAD)
+
+    async def answer_phone(self, command: PhoneAnswerCommand) -> PairingAnswer:
+        """Approve or refuse one phone for one owner press. Never raises for the provider."""
+        requests = self.spec.requests
+        if requests is None:
+            return PairingAnswer(False, _PHONES_UNREAD)
+        async with self._locks.operation(), self._host_lock:
+            if not await self._store.claim_idempotency_key(command.idempotency_key):
+                raise DuplicateCommandError("host pairing callback was already handled")
+            answer = requests.approve if command.approve else requests.refuse
+            try:
+                return await answer(command.request)
+            except (ProviderUnavailable, OSError):
+                return PairingAnswer(False, _PHONES_UNREAD)
 
 
 # --------------------------------------------------------------------------- OpenCode pairing

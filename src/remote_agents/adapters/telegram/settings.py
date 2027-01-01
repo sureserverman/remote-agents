@@ -32,13 +32,16 @@ from remote_agents.application.early_reset_setting import (
 from remote_agents.application.errors import DuplicateCommandError
 from remote_agents.application.host_remote_control import (
     HOST_REMOTE_CONTROL_LABELS,
+    NO_PHONES,
     OPENCODE_PAIRING_GRANT_NOTE,
     OPENCODE_PAIRING_LOCAL_ONLY_NOTE,
     OPENCODE_PAIRING_SCOPE,
     OPENCODE_PAIRING_STATE_NOTES,
     OPENCODE_PAIRING_TITLE,
+    PHONES_COMPARE,
     HostRemoteControlCommand,
     PairingAction,
+    PhoneAnswerCommand,
     first_profile,
     host_remote_control_age,
     host_remote_control_directions,
@@ -51,6 +54,9 @@ from remote_agents.application.host_remote_control import (
     opencode_pairing_state_key,
     pair_available,
     pairing_profile,
+    phone_answer_word,
+    phone_names,
+    phones_offered,
 )
 from remote_agents.application.limit_accounts import (
     KEY_IN_CONSOLE,
@@ -100,6 +106,7 @@ from remote_agents.domain.models import ProfileId
 from remote_agents.domain.remote_control import (
     HostConnection,
     HostRemoteControlStatus,
+    PairingLook,
     RemoteControlDefault,
     RemoteControlState,
 )
@@ -158,6 +165,8 @@ _PAIRING_PRESS_CALLBACKS: dict[PairingAction, str] = {
 #: The host direction a press sets. `host.remote.set` is today's button; `host.remote.confirm`
 #: is the one an older bot drew under its question, and it acts the same way, on the same
 #: fresh re-read. A screen drawn now never mints it.
+#: The answers to a phone that asks to pair, and whether each approves it.
+_PHONE_ANSWERS = {"host.remote.approve": True, "host.remote.refuse": False}
 _HOST_DIRECTION_PRESSES = frozenset({"host.remote.set", "host.remote.confirm"})
 
 _HOST_CONNECTION_WORDS: dict[HostConnection, str] = {
@@ -556,6 +565,8 @@ class SettingsScreens(ScreenActions):
                     self._callback("host.remote.pair", str(profile_id), mutation=True),
                 ),
             )
+        if phones_offered(status, spec):
+            buttons += (self._phones_button(profile_id, spec.requests_title),)
         explanation = host_remote_control_explanation(status, spec, _HOST_CONNECTION_EXPLANATIONS)
         note = f"\n{escape(status.note)}" if status.note else ""
         return self._message(
@@ -566,6 +577,70 @@ class SettingsScreens(ScreenActions):
             back=self._callback("settings.section", "remote"),
             back_label=back_label(SECTION_TITLES[SectionKey.REMOTE]),
         )
+
+    def _phones_button(self, profile_id: ProfileId, label: str) -> Button:
+        return button(
+            "settings.remote", label, self._callback("host.remote.phones", str(profile_id))
+        )
+
+    def phones_screen(self, profile_id: ProfileId, look: PairingLook) -> RenderedMessage:
+        """The phones that ask to pair, by name, with both answers to each.
+
+        No code is here: this view is redrawn and sent again, and a code is shown once, in a
+        message of its own (`PrivateBot._send_phones`)."""
+        spec = self.backend.host_remote_controls[profile_id].spec
+        rows = [
+            tuple(
+                button(
+                    "settings.remote",
+                    f"{word} {name}",
+                    self._callback(action, f"{profile_id}|{request.key}", mutation=True),
+                )
+                for word, action in (
+                    ("Approve", "host.remote.approve"),
+                    ("Refuse", "host.remote.refuse"),
+                )
+            )
+            for request, name in zip(look.requests, phone_names(look.requests), strict=True)
+        ]
+        rows.append((self._phones_button(profile_id, "Look again"),))
+        said = [look.problem] if look.problem else []
+        if look.requests:
+            said += [*phone_names(look.requests), f"The code is below. {PHONES_COMPARE}"]
+        elif not said:
+            said = [NO_PHONES]
+        return self._message(
+            f"{_heading(SectionKey.REMOTE, spec.requests_title)}\n" + "\n".join(map(escape, said)),
+            tuple(rows),
+            back=self._callback("host.remote.open", str(profile_id)),
+            back_label=back_label(spec.title),
+        )
+
+    async def _phone_answer_reply(
+        self, action: str, entity_id: str, token: str, message_id: int
+    ) -> dict[str, object]:
+        """Answer one phone once, for this exact press, and say what was read back."""
+        profile_id = self._host_profile(entity_id)
+        if profile_id is None:
+            return _reply_arguments(self._host_unavailable())
+        if not self.callbacks.claim_mutation(
+            token,
+            owner_id=self.owner_user_id,
+            chat_id=self.owner_chat_id,
+            message_id=message_id,
+        ):
+            return _reply_arguments(_led(await self.host_reply(entity_id), STALE))
+        approve = _PHONE_ANSWERS[action]
+        answer = await self.backend.host_remote_controls[profile_id].answer_phone(
+            PhoneAnswerCommand(entity_id.partition("|")[2], approve, token)
+        )
+        notice = result(
+            phone_answer_word(approve, answer),
+            escape(answer.device),
+            worked=answer.done,
+            why=answer.why or "",
+        )
+        return _reply_arguments(_led(await self.host_reply(entity_id), notice))
 
     async def host_reply(self, entity_id: str = "") -> RenderedMessage:
         """Read one agent's switch and draw it. No claim and no confirmation -- it is a read.
@@ -834,6 +909,8 @@ class SettingsScreens(ScreenActions):
                         ),
                     )
                 )
+            if switch.spec.requests is not None:
+                rows.append((self._phones_button(profile_id, switch.spec.requests_title),))
         pairing = self.backend.host_pairing
         if pairing is not None:
             reading = await _read_value(OPENCODE_PAIRING_TITLE, pairing.reading, lines)
@@ -1390,6 +1467,8 @@ class SettingsScreens(ScreenActions):
             return _reply_arguments(await self.host_reply(entity_id))
         if action in _HOST_DIRECTION_PRESSES:
             return await self._host_remote_control_act_reply(entity_id, token, message_id)
+        if action in _PHONE_ANSWERS:
+            return await self._phone_answer_reply(action, entity_id, token, message_id)
         if action == "settings.resume_after_limit":
             return await self._advance(
                 token,

@@ -14,16 +14,16 @@ this machine is off when the panel merely left the screen.
 measured frames; the footer does say what Enter will do, and the row that action belongs to
 is the one selected. A confirmation to remove the computer is its own row, not the switch.
 
-**A waiting device is a row, never a code.** The pairing screen was not measured (no device
-asked). Any unrecognised row under `Controlling this computer` is kept as a device row with
-digit runs removed, so even a screen this project has not seen cannot carry a pairing code
-through the reader.
+**Phones are read apart** (`parse_remote_devices`, measured on 2.0.31 in
+`docs/acceptance-grok-pairing.md`). One that asks and one that is paired stand under the same
+heading, told apart by the word after the name, and the one selected by its background. The code
+under an asking phone is kept out of every `repr`.
 """
 
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 
 
@@ -56,15 +56,40 @@ class PanelAction(StrEnum):
 class RemotePanel:
     """One whole measured panel.
 
-    `switch` is None on the remove confirmation, which is not a switch state. `waiting` holds
-    device rows only, with any code removed before it can leave this module.
+    `switch` is None on the remove confirmation, which is not a switch state.
     """
 
     switch: PanelSwitch | None
     selected: PanelRow
     enter: PanelAction
-    waiting: tuple[str, ...] = ()
     remove_offered: bool = False
+
+
+class DeviceState(StrEnum):
+    ASKING = "asking"
+    PAIRED = "paired"
+
+
+@dataclass(frozen=True, slots=True)
+class PanelDevice:
+    """One phone under `Controlling this computer`, by the name it gave itself."""
+
+    name: str
+    state: DeviceState
+    selected: bool
+    code: str | None = field(default=None, repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class DevicesPanel:
+    """The phones of one whole panel. `answers_offered` says that the footer names Enter to
+    approve and x to reject; `settled` is False while Grok reads the list or works on a press;
+    `unread` says that a row stands there that this reader does not know."""
+
+    devices: tuple[PanelDevice, ...]
+    answers_offered: bool
+    settled: bool
+    unread: bool
 
 
 _ESCAPE = re.compile(r"\x1b(?:\[[0-9;:?]*[A-Za-z]|\][^\x07\x1b]*(?:\x07|\x1b\\))")
@@ -87,30 +112,28 @@ _ACTION_FOR_SWITCH = {
     PanelSwitch.PAUSED: PanelAction.RESUME,
     PanelSwitch.OTHER_WINDOW: PanelAction.PAUSE,
 }
-_PLACEHOLDERS = {
-    "No device is paired or asking to pair",
-    "Pair from Grok Build on your phone",
-    "Reading the devices…",
-    "Reading the devices...",
-}
+_DEVICES_HEADING = "Controlling this computer"
+_DEVICES_LOADING = ("Reading the devices…", "Reading the devices...")
+#: The last state word counts: the name before it is the phone's own, and may hold either word.
+_DEVICE = re.compile(r"^● (?:(?P<asking>.+) asking|(?P<paired>.+) paired(?: · .*)?)$")
+_NO_DEVICE = ("No device is paired or asking to pair", "Pair from Grok Build on your phone")
+_CODE = re.compile(r"^Code +(?P<code>\S.{0,31})$")
+_ANSWERS = re.compile(r"\bEnter approve\b.*\bx reject\b")
 _REMOVE_ROW = re.compile(r"^Are you sure\?\s{2,}Remove this computer$")
 
 
-def _safe_device_row(row: str) -> str:
-    """Keep a waiting device's name while dropping anything that could be a pairing code."""
-    kept: list[str] = []
-    for word in row.split():
-        if len(word) >= 2 and any(character.isdigit() for character in word):
-            continue
-        if len(word) >= 4 and re.search(r"[-_/:]", word):
-            continue
-        kept.append(word)
-    return " ".join(kept)
+@dataclass(frozen=True, slots=True)
+class _Frame:
+    """The panel's own rows, each with its line on the screen, and its footer."""
+
+    rows: tuple[tuple[int, str], ...]
+    footer: str
+    left: int
 
 
-def parse_remote_panel(screen: str) -> RemotePanel | None:
-    """The whole Remote Control panel this screen draws, or None for anything else."""
-    lines = _ESCAPE.sub("", screen).splitlines()
+def _frame(screen: str) -> _Frame | None:
+    """The whole panel frame this screen draws, or None."""
+    lines = _ESCAPE.sub("", screen).split("\n")
 
     top_at = next((at for at, line in enumerate(lines) if _TOP.match(line)), None)
     if top_at is None:
@@ -148,16 +171,27 @@ def parse_remote_panel(screen: str) -> RemotePanel | None:
     footer = " ".join(" ".join(rows[start:end]).split())
     if not re.search(r"\bEsc (?:close|cancel)$", footer):
         return None
+    content = tuple(
+        (at, row.strip()) for at, row in enumerate(rows[:start], top_at + 1) if row.strip()
+    )
+    headings = {row.split(" ─", 1)[0] for _, row in content}
+    if "This computer" not in headings or _DEVICES_HEADING not in headings:
+        return None
+    return _Frame(content, footer, left)
+
+
+def parse_remote_panel(screen: str) -> RemotePanel | None:
+    """The whole Remote Control panel this screen draws, or None for anything else."""
+    frame = _frame(screen)
+    if frame is None:
+        return None
+    footer = frame.footer
     actions = re.findall(r"\bEnter (turn on|pause|resume|remove)\b", footer)
     if len(actions) != 1:
         return None
     enter = _ACTION[actions[0]]
 
-    content = [row.strip() for row in rows[:start]]
-    content = [row for row in content if row]
-    headings = {row.split(" ─", 1)[0] for row in content}
-    if "This computer" not in headings or "Controlling this computer" not in headings:
-        return None
+    content = [row for _, row in frame.rows]
     if not any(row.startswith("Computer name ") for row in content):
         return None
 
@@ -181,22 +215,81 @@ def parse_remote_panel(screen: str) -> RemotePanel | None:
             return None
         selected = PanelRow.REMOTE_CONTROL
 
-    waiting: list[str] = []
-    after = False
-    for row in content:
-        if row.split(" ─", 1)[0] == "Controlling this computer":
-            after = True
-            continue
-        if not after or row in _PLACEHOLDERS:
-            continue
-        device = _safe_device_row(row)
-        if device:
-            waiting.append(device)
-
     remove_offered = re.search(r"\bx remove\b", footer) is not None
     if enter is PanelAction.REMOVE:
         remove_offered = False
-    return RemotePanel(switch, selected, enter, tuple(waiting), remove_offered)
+    return RemotePanel(switch, selected, enter, remove_offered)
+
+
+def parse_remote_devices(screen: str) -> DevicesPanel | None:
+    """The phones this screen's panel lists, or None where no whole panel is drawn."""
+    frame = _frame(screen)
+    if frame is None:
+        return None
+    rows = [row for _, row in frame.rows]
+    settled = not any(
+        row in _DEVICES_LOADING or re.match(r"^Remote Control\s{2,}Working", row) for row in rows
+    )
+    grounds = _backgrounds(screen)
+    plain = _ESCAPE.sub("", screen).split("\n")
+    devices: list[PanelDevice] = []
+    start = next(at for at, row in enumerate(rows) if row.split(" ─", 1)[0] == _DEVICES_HEADING)
+    unread = False
+    for at in range(start + 1, len(rows)):
+        found = _DEVICE.match(rows[at])
+        if found is None:
+            under_asking = bool(devices) and devices[-1].code is not None
+            known = rows[at] in _NO_DEVICE or rows[at] in _DEVICES_LOADING
+            unread |= not known and not (under_asking and _CODE.match(rows[at]))
+            continue
+        line = frame.rows[at][0]
+        state = DeviceState.PAIRED if found["asking"] is None else DeviceState.ASKING
+        code = _CODE.match(rows[at + 1]) if at + 1 < len(rows) else None
+        devices.append(
+            PanelDevice(
+                found["asking"] or found["paired"],
+                state,
+                grounds[line][plain[line].index("●")] != grounds[line][frame.left],
+                code["code"] if code is not None and state is DeviceState.ASKING else None,
+            )
+        )
+    offered = _ANSWERS.search(frame.footer) is not None
+    return DevicesPanel(tuple(devices), offered, settled, unread)
+
+
+def _backgrounds(screen: str) -> list[list[str]]:
+    """The background each cell of a styled screen is drawn on, by line and column."""
+    grounds: list[list[str]] = [[]]
+    ground, at = "", 0
+    for escape in [*_ESCAPE.finditer(screen), None]:
+        end = len(screen) if escape is None else escape.start()
+        for character in screen[at:end]:
+            if character == "\n":
+                grounds.append([])
+            else:
+                grounds[-1].append(ground)
+        if escape is not None:
+            at = escape.end()
+            if escape[0].startswith("\x1b[") and escape[0].endswith("m"):
+                ground = _ground_after(escape[0][2:-1], ground)
+    return grounds
+
+
+def _ground_after(style: str, ground: str) -> str:
+    """The background once this SGR sequence is applied."""
+    codes = re.split(r"[;:]", style)
+    while codes:
+        code = codes.pop(0)
+        if code in {"", "0", "49"}:
+            ground = ""
+        elif code in {"38", "48"}:
+            taken = 2 if codes[:1] == ["5"] else 4
+            if code == "48":
+                ground = ";".join(codes[:taken])
+            del codes[:taken]
+        elif re.fullmatch(r"4[0-7]|10[0-7]", code):
+            ground = code
+    return ground
 
 
 #: The reader's name before the parser sweep learned it by its `parse_` prefix; kept as an alias.

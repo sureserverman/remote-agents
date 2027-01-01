@@ -783,16 +783,15 @@ async def test_grok_has_no_pairing_code_to_mint() -> None:
         await control.pair()
 
 
-def test_the_unmeasured_pairing_screen_declares_no_requests_or_approval() -> None:
-    record = Path(__file__).resolve().parents[5] / "docs" / "acceptance-grok-remote-control.md"
-    assert "Verdict (pairing): not measured: no device asked" in record.read_text(encoding="utf-8")
+def test_the_measured_pairing_screen_declares_requests_and_no_code_to_mint() -> None:
+    record = Path(__file__).resolve().parents[5] / "docs" / "acceptance-grok-pairing.md"
+    assert "\nPairing: measured" in record.read_text(encoding="utf-8")
     spec = host_remote_control()
     assert spec.title == "Grok Remote Control"
     assert spec.row == "Grok · this computer"
     assert spec.pairs is False
-    assert spec.requests is None
-    assert not hasattr(spec.control, "approve")
-    assert not hasattr(spec.control, "refuse")
+    assert spec.requests is not None
+    assert "has to ask again" in spec.cautions[RemoteControlState.INACTIVE]
 
 
 # --- unknown from the first key -------------------------------------------------------------

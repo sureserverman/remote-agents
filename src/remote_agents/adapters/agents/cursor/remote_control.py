@@ -35,6 +35,7 @@ import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from types import MappingProxyType
 
@@ -100,6 +101,10 @@ _NOT_READ_BACK = (
     "A change to Grok's Remote Control was started and not read back; the switch may have "
     "changed. A press reads it again."
 )
+
+
+#: What is done with the panel once it is open and read, and the switch it leaves.
+PanelAct = Callable[[RemoteControlPane, SessionId, RemotePanel], Awaitable[HostRemoteControlStatus]]
 
 
 class _Refused(Exception):
@@ -282,10 +287,15 @@ class GrokRemoteControl:
     async def set_state(self, desired: RemoteControlState) -> HostRemoteControlStatus:
         if desired not in {RemoteControlState.ACTIVE, RemoteControlState.INACTIVE}:
             raise ValueError(f"{desired!r} is not a direction to set")
+        return await self.through_panel(partial(self._apply, desired))
+
+    async def through_panel(self, act: PanelAct) -> HostRemoteControlStatus:
+        """Open the panel on an idle pane, hand it to `act` once it is read, and close it. One
+        caller at a time, across processes. A status with a reason is why `act` did not finish."""
         try:
             async with self._local_turn:
                 async with _turn(self._lock, self._lock_wait):
-                    return await self._settled(desired)
+                    return await self._settled(act)
         except _Refused as refused:
             # Not kept: the reading is the other change's to write while it holds the lock.
             return _unknown(str(refused))
@@ -308,11 +318,11 @@ class GrokRemoteControl:
     async def pair(self) -> PairingCode:
         raise ProviderUnavailable("Grok's Remote Control has no pairing code")
 
-    async def _settled(self, desired: RemoteControlState) -> HostRemoteControlStatus:
+    async def _settled(self, act: PanelAct) -> HostRemoteControlStatus:
         """One change, and the reading it leaves; a refusal before any key leaves the last one."""
         self._acted = self._drafted = self._opening = False
         try:
-            status = await self._change(desired)
+            status = await self._change(act)
         except _Refused:
             raise
         except Exception:
@@ -365,19 +375,19 @@ class GrokRemoteControl:
             raise RuntimeError(f"the pane may not have taken {key}")
         return pressed
 
-    async def _change(self, desired: RemoteControlState) -> HostRemoteControlStatus:
+    async def _change(self, act: PanelAct) -> HostRemoteControlStatus:
         pane = self._pane
         if pane is None:
             return _unknown("Grok's Remote Control is not wired on this host.")
         session = await pane.idle_session()
         if session is not None:
-            return await self._change_in(pane, session, desired, temporary=False)
+            return await self._change_in(pane, session, act, temporary=False)
         async with pane.temporary_session() as opened:
             if opened is None:
                 return _unknown(
                     "No idle Grok session is open and a temporary Grok pane could not be started."
                 )
-            status = await self._change_in(pane, opened, desired, temporary=True)
+            status = await self._change_in(pane, opened, act, temporary=True)
             if status.reason is not None:
                 return status
             note = _TEMPORARY_PANE_NOTE
@@ -389,7 +399,7 @@ class GrokRemoteControl:
         self,
         pane: RemoteControlPane,
         session: SessionId,
-        desired: RemoteControlState,
+        act: PanelAct,
         *,
         temporary: bool,
     ) -> HostRemoteControlStatus:
@@ -425,7 +435,7 @@ class GrokRemoteControl:
                 return _unknown(_DID_NOT_OPEN if self._opening else _parse_seen_screen(screen))
             if panel.switch is not None:
                 self._keep(Reading(_status_from_panel(panel), self._clock()))
-            return await self._apply(pane, session, panel, desired)
+            return await act(pane, session, panel)
         finally:
             await self._close(pane, session)
 
@@ -442,10 +452,10 @@ class GrokRemoteControl:
 
     async def _apply(
         self,
+        desired: RemoteControlState,
         pane: RemoteControlPane,
         session: SessionId,
         panel: RemotePanel,
-        desired: RemoteControlState,
     ) -> HostRemoteControlStatus:
         if desired is RemoteControlState.ACTIVE:
             return await self._turn_on(pane, session, panel)
@@ -647,12 +657,17 @@ def _switch_word(switch: PanelSwitch | None) -> str:
 def host_remote_control() -> HostRemoteControlSpec:
     """Grok's switch for this computer, in the words both surfaces draw (DEC-167).
 
-    The pairing screen was not measured, so no `requests` protocol is declared and the
-    control has no approve or refuse operation (Task 2.4). The switch opens its panel in an
-    idle Grok session, or in a short-lived one the composition opens and closes.
+    The switch opens its panel in an idle Grok session, or in a short-lived one the composition
+    opens and closes. A phone that asks to pair is answered in the same panel.
     """
+    from remote_agents.adapters.agents.cursor.remote_pairing import GrokPairingRequests
+
+    control = GrokRemoteControl()
     return HostRemoteControlSpec(
-        control=GrokRemoteControl(),
+        control=control,
+        requests=GrokPairingRequests(control),
+        requests_title="Phones asking Grok to pair",
+        requests_row="Grok · phones asking",
         title="Grok Remote Control",
         row="Grok · this computer",
         summary="Grok's Remote Control is switched in its own panel for this whole computer.",
@@ -660,13 +675,12 @@ def host_remote_control() -> HostRemoteControlSpec:
             {
                 RemoteControlState.ACTIVE: (
                     "Turning it on lets a phone signed in to your Grok account ask to control "
-                    "this computer through Grok. It stays on until you turn it off in Grok's "
-                    "panel."
+                    "this computer through Grok. You approve each phone. It stays on until you "
+                    "turn it off."
                 ),
                 RemoteControlState.INACTIVE: (
                     "Grok's panel says turning it off removes this computer from its Remote "
-                    "Control and resets its pairing, returning it as a new computer. What that "
-                    "does to a phone already paired was not measured."
+                    "Control and resets its pairing. A phone that is paired now has to ask again."
                 ),
             }
         ),

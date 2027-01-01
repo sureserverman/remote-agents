@@ -11,11 +11,13 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from grok_phone_panel import Phone, draw
 
 from remote_agents.adapters.agents.cursor.remote_panel import (
     PanelAction,
     PanelRow,
     PanelSwitch,
+    parse_remote_devices,
     remote_panel,
 )
 
@@ -72,12 +74,7 @@ def test_every_measured_panel_reads_its_state_row_and_enter_action(name, switch,
     panel = remote_panel(_capture(name))
 
     assert panel is not None
-    assert (panel.switch, panel.selected, panel.enter, panel.waiting) == (
-        switch,
-        selected,
-        enter,
-        (),
-    )
+    assert (panel.switch, panel.selected, panel.enter) == (switch, selected, enter)
     assert panel.remove_offered is (
         switch in {PanelSwitch.CONNECTED, PanelSwitch.PAUSED, PanelSwitch.OTHER_WINDOW}
     )
@@ -130,26 +127,71 @@ def test_a_cut_off_or_unknown_panel_reads_as_nothing_never_off(cut: str) -> None
     assert remote_panel(screen) is None
 
 
-def test_a_waiting_device_is_a_row_and_its_code_is_never_kept() -> None:
-    lines = _capture("remote_off_120.txt").splitlines()
-    at = next(index for index, line in enumerate(lines) if "No device is paired" in line)
-    line = lines[at]
-    left, right = line.index("│"), line.rindex("│")
-    inner = line[left + 1 : right]
-    lines[at] = (
-        line[: left + 1]
-        + "   Pixel 9   ZZZZ-9999   123456".ljust(len(inner))
-        + "│"
-        + line[right + 1 :]
+@pytest.mark.parametrize(
+    ("name", "devices", "answers", "settled"),
+    (
+        ("remote_phone_asking_120.ansi", [("asking", False)], False, True),
+        ("remote_phone_asking_selected_120.ansi", [("asking", True)], True, True),
+        ("remote_phone_working_120.ansi", [("asking", True)], False, False),
+        ("remote_phone_paired_120.ansi", [("paired", False)], False, True),
+        ("remote_phone_paired_selected_120.ansi", [("paired", True)], False, True),
+        ("remote_phone_refused_120.ansi", [], False, True),
+        ("remote_connected_120.txt", [], False, True),
+    ),
+)
+def test_every_recorded_phone_row_reads_with_its_state_and_its_selection(
+    name, devices, answers, settled
+) -> None:
+    """A paired phone stands under the same heading as one that asks."""
+    read = parse_remote_devices(_capture(name))
+
+    assert read is not None
+    assert [(d.state.value, d.selected) for d in read.devices] == devices
+    assert all(d.name == "example phone one" for d in read.devices)
+    assert [d.code for d in read.devices] == [
+        "####-####" if state == "asking" else None for state, _ in devices
+    ]
+    assert (read.answers_offered, read.settled, read.unread) == (answers, settled, False)
+
+
+def test_several_phones_read_apart_and_a_list_still_loading_is_not_an_empty_one() -> None:
+    read = parse_remote_devices(
+        draw([Phone("One", "AAAA-1111"), Phone("Two", "x", paired=True), Phone("3", "B 2")], 5)
     )
+    assert read is not None
+    assert [(d.name, d.code, d.selected) for d in read.devices] == [
+        ("One", "AAAA-1111", False),
+        ("Two", None, False),
+        ("3", "B 2", True),
+    ]
+    loading = _capture("remote_phone_refused_120.ansi").replace(
+        "No device is paired or asking to pair", "Reading the devices…                 "
+    )
+    read = parse_remote_devices(loading)
+    assert read is not None and not read.settled and read.devices == ()
+    assert parse_remote_devices(_capture("signed_in_idle_100.txt")) is None
+    assert parse_remote_devices("\n".join(loading.split("\n")[:20])) is None
 
-    panel = remote_panel("\n".join(lines) + "\n")
 
-    assert panel is not None
-    assert panel.waiting == ("Pixel 9",)
-    for secret in ("ZZZZ-9999", "123456"):
-        assert secret not in repr(panel)
-        assert secret not in str(panel)
+def test_a_phone_s_name_cannot_pass_for_its_state_and_an_unknown_row_is_noticed() -> None:
+    sly = "Foo paired · x"
+    read = parse_remote_devices(draw([Phone(sly, "AAAA-1111"), Phone("a asking", "", paired=True)]))
+    assert read is not None and not read.unread
+    assert [(d.name, d.state.value) for d in read.devices] == [
+        (sly, "asking"),
+        ("a asking", "paired"),
+    ]
+    changed = draw([Phone("One", "AAAA-1111")]).replace("One asking", "One waits!")
+    read = parse_remote_devices(changed)
+    assert read is not None and read.devices == () and read.unread
+
+
+def test_a_code_is_in_nothing_that_prints_a_phone() -> None:
+    screen = _capture("remote_phone_asking_selected_120.ansi").replace("####-####", "ZZZZ-9999")
+    read = parse_remote_devices(screen)
+
+    assert read is not None and read.devices[0].code == "ZZZZ-9999"
+    assert "ZZZZ-9999" not in f"{read!r} {read} {read.devices[0]!r} {remote_panel(screen)!r}"
 
 
 def test_the_reader_returns_no_provider_text_from_a_screen_it_does_not_know() -> None:

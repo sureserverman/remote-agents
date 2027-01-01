@@ -120,6 +120,7 @@ from remote_agents.application.host_remote_control import (
     OPENCODE_PAIRING_LOCAL_ONLY_NOTE,
     OPENCODE_PAIRING_OPEN_LINK,
     OPENCODE_PAIRING_TITLE,
+    PHONES_COMPARE,
     PairCommand,
     PairingAction,
     first_profile,
@@ -127,6 +128,7 @@ from remote_agents.application.host_remote_control import (
     opencode_pairing_state_key,
     pair_available,
     pairing_link_is_local,
+    phone_names,
 )
 from remote_agents.application.last_answer import (
     READ_FROM_SCREEN,
@@ -329,6 +331,10 @@ _PENDING_NOTICES = {
     "host.remote.set": ("Changing Remote Control", "waiting for the daemon"),
     # The same press from a button an older bot drew under its question (DEC-169).
     "host.remote.confirm": ("Changing Remote Control", "waiting for the daemon"),
+    # Each opens the agent's own panel, in a session of its own where none is idle.
+    "host.remote.phones": ("Looking for phones", "waiting for the agent's panel"),
+    "host.remote.approve": ("Approving the phone", "waiting for the agent's panel"),
+    "host.remote.refuse": ("Refusing the phone", "waiting for the agent's panel"),
     # A project's screen asks every agent for its sessions and waits up to five seconds for one.
     **dict.fromkeys(
         _PROJECT_READS, ("Reading the project's sessions", "waiting for each agent's list")
@@ -1486,6 +1492,9 @@ class PrivateBotBoundary:
                     query, state.entity_id, token=query.data or "", message_id=message_id
                 )
                 return
+            if state.action == "host.remote.phones":
+                await self._send_phones(query, state.action, state.entity_id)
+                return
             # The same shape for OpenCode's link, for the same two reasons: `protect_content`
             # is a `sendMessage` parameter, and a secret must not be edited into the message
             # this bot keeps rewriting.
@@ -2255,6 +2264,38 @@ class PrivateBotBoundary:
         # then it is a live secret sitting in a chat history, so it is released on the owner's
         # next interaction the way a captured document is released when its session leaves the
         # screen -- the same mechanism, for a stronger reason.
+        self._pairing_message = await self.view.send_apart(query.get_bot(), arguments)
+
+    async def _send_phones(self, query, action: str, entity_id: str) -> None:
+        """List the phones that ask to pair, and send their codes once in a message apart.
+
+        For the reasons `_send_pairing_code` gives: unforwardable, in no screen this bot draws
+        again, and gone at the owner's next press, which is the answer."""
+        profile_id = self.settings._host_profile(entity_id)
+        if profile_id is None:
+            await self._render(query, _reply_arguments(self.settings._host_unavailable()))
+            return
+        await self._render(
+            query, _reply_arguments(await self._pending_screen(action, entity_id)), retire=False
+        )
+        control = self.backend.host_remote_controls[profile_id]
+        look = await control.waiting_phones()
+        await self._render(query, _reply_arguments(self.settings.phones_screen(profile_id, look)))
+        if not look.requests:
+            return
+        codes = "\n".join(
+            f"{escape(name)}: <code>{escape(one.code)}</code>"
+            for one, name in zip(look.requests, phone_names(look.requests), strict=True)
+        )
+        arguments = _reply_arguments(
+            render_message(
+                f"{MARKS['settings.remote'].glyph} <b>{escape(control.spec.requests_title)}</b>\n"
+                f"{codes}\n\n"
+                f"{escape(PHONES_COMPARE)}\n"
+                "<b>This message removes itself</b> the next time you use this bot."
+            ),
+            protect_content=True,
+        )
         self._pairing_message = await self.view.send_apart(query.get_bot(), arguments)
 
     async def _send_pairing_link(

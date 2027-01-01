@@ -128,6 +128,7 @@ from remote_agents.application.host_remote_control import (
     OPENCODE_PAIRING_SCOPE,
     OPENCODE_PAIRING_STATE_NOTES,
     OPENCODE_PAIRING_TITLE,
+    PHONES_COMPARE,
     PairingAction,
     PairingFailure,
     host_remote_control_directions,
@@ -235,6 +236,11 @@ def model_row(profile_id: ProfileId) -> str:
     return f"settings:{profile_id}-model"
 
 
+def phones_row(profile_id: ProfileId) -> str:
+    """The row id that looks for phones asking one agent to pair: `settings:<profile id>-phones`."""
+    return f"settings:{profile_id}-phones"
+
+
 def effort_row(profile_id: ProfileId) -> str:
     """The row id of one agent's default effort: `settings:<profile id>-effort`."""
     return f"settings:{profile_id}-effort"
@@ -257,7 +263,14 @@ def _rows_of(kind: SettingKind, backend: Backend) -> tuple[str, ...]:
     if kind is SettingKind.SESSION_DEFAULT:
         return tuple(map(remote_default_row, backend.remote_control_defaults.values()))
     if kind is SettingKind.HOST_SWITCH:
-        return tuple(map(host_settings_row, backend.host_remote_controls))
+        return tuple(
+            row
+            for agent, switch in backend.host_remote_controls.items()
+            for row in (
+                host_settings_row(agent),
+                *((phones_row(agent),) if switch.spec.requests is not None else ()),
+            )
+        )
     if kind is SettingKind.LAUNCH_PERMISSIONS:
         presets = backend.permission_presets
         agents = (*presets.profiles, *presets.unoffered) if presets is not None else ()
@@ -318,6 +331,7 @@ def _enter_sets(label: str, cost: str = "") -> str:
 
 
 _OPENS_A_LIST = "Enter opens a list to pick from."
+_LOOKS_FOR_PHONES = "Enter reads the agent's own panel and lists each phone that asks."
 
 
 def _limits_said(setting: LimitAccountSetting) -> Callable[[str], _Said]:
@@ -827,6 +841,15 @@ class SettingsScreen(ChoiceScreen):
                 for agent, reading in self._remote_defaults.items()
             },
             **{host_settings_row(a): reading.draw() for a, reading in self._host_statuses.items()},
+            **{
+                phones_row(agent): _Row(
+                    switch.spec.requests_row,
+                    "look",
+                    (switch.spec.requests_title, _LOOKS_FOR_PHONES, PHONES_COMPARE),
+                )
+                for agent, switch in backend.host_remote_controls.items()
+                if switch.spec.requests is not None
+            },
             _OPENCODE_ROW: self._opencode_pairing.draw(),
             **{permissions_row(a): reading.draw() for a, reading in self._permissions.items()},
             **{
@@ -1004,6 +1027,9 @@ class SettingsScreen(ChoiceScreen):
         for profile_id in backend.host_remote_controls:
             if key == host_settings_row(profile_id):
                 await self.press_host_remote_control(profile_id)
+                return
+            if key == phones_row(profile_id):
+                await self.press_host_phones(profile_id)
                 return
         if key == _OPENCODE_ROW:
             await self.confirm_opencode_pairing()
@@ -1568,6 +1594,28 @@ class SettingsScreen(ChoiceScreen):
             await self.tui.set_host_remote_control(profile_id, chosen, self)
         finally:
             self._host_settled[profile_id] = time.monotonic()
+
+    async def press_host_phones(self, profile_id: ProfileId) -> None:
+        """Look for phones that ask this agent to pair, and offer both answers to each.
+
+        A key held down would open the agent's panel again and again, so a press right after one
+        that ended is refused, as on the switch's own row."""
+        control = self.services.backend.host_remote_controls.get(profile_id)
+        if control is None or self.tui.busy:
+            return
+        settled = self._host_settled.get(profile_id)
+        if settled is not None and time.monotonic() - settled < HOST_SETTLE_SECONDS:
+            self._host_settled[profile_id] = time.monotonic()
+            self.announce(f"{control.spec.title} {_ONLY_JUST_NOW}")
+            return
+        self._drop_the_last_answer()
+        try:
+            await self.tui.answer_host_phones(profile_id, self)
+        finally:
+            self._host_settled[profile_id] = time.monotonic()
+        # The look read the switch too, in the same panel.
+        await self._read_every_row()
+        self._draw_settings_rows()
 
     async def confirm_opencode_pairing(self) -> None:
         """Choose one OpenCode host-pairing transition and act on it, from this screen handler.
