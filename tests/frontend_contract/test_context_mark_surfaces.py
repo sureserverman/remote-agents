@@ -186,17 +186,19 @@ def _antigravity_reading(percent: int, minutes: int = 0) -> AgentUsage:
 
 
 def _reading_of(profile: str, home: Path) -> Reading:
-    """830k of a million. Each figure but Claude's and Codex's comes from the agent's reader."""
+    """830k of a million. Each figure but Claude's and Codex's comes from the agent's reader.
+
+    One read off a screen is minutes old: in seconds, two pages drawn in turn can differ by one."""
     if profile == "opencode":
         return _opencode_reading(home, 830_000, {FLASH: 1_000_000})
     if profile == "cursor-agent":
-        return _grok_reading("830k / 1M")
+        return _grok_reading("830k / 1M", minutes=3)
     if profile == "pi":
         context = footer_context(f"{'─' * 50}\n\n{'─' * 50}\n~/project\n83.0%/1.0M (auto)\n")
         assert context is not None
         return AgentUsage(context=context)
     if profile == "agy":
-        return _antigravity_reading(83)
+        return _antigravity_reading(83, minutes=3)
     return 830_000
 
 
