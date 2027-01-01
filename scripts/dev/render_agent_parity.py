@@ -108,6 +108,10 @@ def _notices(agent: ProviderDescriptor) -> str | None:
     return told
 
 
+def _step(agent: ProviderDescriptor) -> str | None:
+    return f"yes, from {agent.step_source}" if agent.step_source else None
+
+
 def _answers(agent: ProviderDescriptor) -> str | None:
     if agent.ask_answers is not None:
         return f"yes, for {_way(agent).asks}"
@@ -230,6 +234,7 @@ ROWS = (
         ("hooks", "activity", "action_required_title", "thread_watch", "standing_card"),
         _notices,
     ),
+    Row("Shows what it is doing now", ("step_source",), _step),
     Row("Answer its permission question from the bot", ("runtime", "ask_answers"), _answers),
     Row(
         "Answer a question of its own, with its options",
@@ -299,6 +304,10 @@ GAPS: dict[tuple[str, tuple[str, ...]], tuple[str, str]] = {
         "BL-174",
         "Its `/config` and `/permissions` pages save a change to its own settings, which this "
         "project never writes (DEC-196); change it in the pane.",
+    ),
+    ("Shows what it is doing now", ("cursor-agent",)): (
+        "BL-251",
+        "Whether Grok tells a hook of each tool call, and what that costs it, was not measured.",
     ),
     ("Send a message into a running turn", ("claude", "cursor-agent", "agy")): (
         "DEC-218",

@@ -1,6 +1,7 @@
-# A turn ends: finished or paused
+# A turn runs, and ends: finished or paused
 
-Contracts for what the owner is told when an agent's turn ends, on the bot and in the console.
+Contracts for what the owner is told when an agent's turn ends, and what a session's page says while it
+runs, on the bot and in the console.
 Claude, Codex, OpenCode, Grok and Antigravity say when they paused on their own work. Pi has no such work, by its
 documents, so each end of its turn is a finish. Human review is still required before these become canonical.
 
@@ -73,3 +74,37 @@ documents, so each end of its turn is a finish. Human review is still required b
 - **Last verified:** 2026-12-31 on branch `agent-state` (agent-state Sub-plan 1), by
   `tests/provider_contract/test_paused_turn_contracts.py`, `tests/integration/test_paused_turn_hold.py`
   and, with the real Claude and OpenCode and a stand-in model, `tests/live/test_paused_turn_live.py`.
+
+## WF-TURN-003 — The page says what the agent is doing
+
+- **Entry:** The owner opens a session's page while its turn runs.
+- **Preconditions:** The session is RUNNING, is not paused and waits for no answer. Its agent tells its
+  steps: Claude, Codex, OpenCode, Pi and Antigravity do. Grok does not (BL-251). The hooks, the plugin and
+  the extension are those of 7.3.0 or later; for Codex its daemon is listened to (DEC-222).
+- **Steps:**
+  1. The agent starts a command, a file change, another tool or a helper agent. Its source writes that
+     down in the session's own file.
+  2. The page shows one line: ``Now: running `make test` (12 s)``, `Now: editing service.py (3 s)`,
+     `Now: using Grep (1 s)` or `Now: a helper agent (2 m)`.
+  3. A Codex session that keeps a plan has a second line: `Plan: 3 of 7 steps done`.
+  4. The step ends, and its line goes. The next one takes its place at the page's next refresh.
+  5. The turn ends, and both lines are gone.
+- **Postconditions:** Nothing of the step is left. The turn's end follows WF-TURN-001 or WF-TURN-002.
+- **Side effects:** On the bot the line is part of the message that Telegram holds, until the page is drawn
+  again.
+- **Failure states:**
+  - No source can be heard: no line, no gap, and nothing else changes.
+  - Of two calls at once only the newest is shown.
+  - A call that one of Claude's deny rules refuses stays until the next step or the turn's end.
+  - After a lost connection to Codex's daemon the plan is unknown until Codex changes it.
+- **Invariants:**
+  - The line is one line of at most 160 characters, with no control character.
+  - A page that asks the owner something shows no step: an agent names a call before it is allowed.
+  - A step is in no notice, no Feed line, no log and not in the store.
+- **See also:** DEC-232; DEC-037 and DEC-162 for what is kept and how an ask's words are cut; the
+  measurements in `docs/acceptance-codex-live-items.md`, `docs/acceptance-opencode-live-steps.md`,
+  `docs/acceptance-pi-live-steps.md` and `docs/acceptance-claude-live-steps.md`.
+- **Last verified:** 2027-01-01 on branch `agent-state` (agent-state Sub-plan 2), by
+  `tests/frontend_contract/test_current_step_surfaces.py`,
+  `tests/security/test_current_step_is_never_kept.py` and, with the real Codex, OpenCode, Pi and Claude and
+  a stand-in model, `tests/live/test_current_step_live.py`. Antigravity was not run.

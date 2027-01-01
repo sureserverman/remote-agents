@@ -22,6 +22,7 @@ reasons are below the table.
 | Interrupt a running turn, session kept | yes, with `Escape` in its pane | yes, through its daemon | yes, through its server | yes, with `C-c` in its pane | yes, with `Escape` in its pane | yes, with `Escape` in its pane |
 | Interrupt a running turn together with its subagents | **no** (DEC-203) | **no** (DEC-203) | yes, with Interrupt all (drops queued messages) | **no** (DEC-203) | **no** (DEC-203) | **no** (DEC-203) |
 | Told when it finishes or asks | yes, from its hooks; says when it paused on its own work | yes, from its hooks, its daemon and its pane's title; says when it paused on its own work | yes, from its hooks; says when it paused on its own work | yes, from its hooks; says when it paused on its own work; a helper's waiting card alerts once | yes, from its hooks | yes, from its hooks and its pane's title; says when it paused on its own work |
+| Shows what it is doing now | yes, from a hook of its own | yes, from its daemon | yes, from our plugin in its server | **no** (BL-251) | yes, from our extension in it | yes, from its hooks |
 | Answer its permission question from the bot | yes, for any tool | yes, for a command, a file edit or wider permissions | yes | yes, for a command | **no** (DEC-193) | yes, for a command |
 | Answer a question of its own, with its options | **no** (DEC-192) | yes | yes | **no** (DEC-192) | **no** (DEC-217) | **no** (DEC-192) |
 | Answer its folder-trust question | yes | yes | **no** (DEC-079) | yes | yes | yes |
@@ -52,6 +53,7 @@ reasons are below the table.
 - **Compact it without a command** (Claude, Grok, Antigravity): It has no such call but in its pane. Send its own `/` command instead. DEC-219.
 - **Compact it without a command** (Pi): This project's extension only reports and delivers messages. Send `/compact` instead. DEC-217.
 - **Interrupt a running turn together with its subagents** (Claude, Codex, Grok, Pi, Antigravity): Only OpenCode declares a control that can end a session with its subagents; the others have no family to interrupt. DEC-203.
+- **Shows what it is doing now** (Grok): Whether Grok tells a hook of each tool call, and what that costs it, was not measured. BL-251.
 - **Answer its permission question from the bot** (Pi): Pi asks for no permission. DEC-193.
 - **Answer a question of its own, with its options** (Claude, Grok, Antigravity): Its hook or its card takes Allow or Deny and no option. Pick one in the pane. DEC-192.
 - **Answer a question of its own, with its options** (Pi): This project's extension only reports and delivers messages. DEC-217.

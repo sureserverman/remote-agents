@@ -2189,8 +2189,10 @@ The `pi` line writes one generated file, `~/.pi/agent/extensions/remote-agents.j
 changes no setting of Pi's. Pi loads it into every session on this computer, inside its own process.
 It works only for a session this project started, and only while Pi runs on a screen, not for
 `pi -p`. It listens to `session_start`, `session_shutdown`, `message_start`, `agent_start`,
-`agent_end` and `agent_settled`, and sends the session's id, the outcome and Pi's last words,
-bounded; never your prompt. It also gives Pi each message this project leaves in the session's
+`tool_execution_start`, `tool_execution_end`, `agent_end` and `agent_settled`, and to four events after
+which it asks how full the context is. It sends the session's id, the outcome and Pi's last words,
+bounded; never your prompt. While Pi runs a tool, the tool's name and its command or file stand in the
+session's step file (DEC-232). It also gives Pi each message this project leaves in the session's
 folder, as yours (DEC-217). That is the one thing it asks of Pi. Its handlers return
 nothing, so it can neither block a tool call nor answer a question. A report that fails or is slow
 costs Pi nothing. A link is refused where the file, the `extensions` folder or `~/.pi/agent` must
@@ -2205,7 +2207,8 @@ The `agy` line writes one entry named `remote-agents` into `~/.gemini/config/hoo
 file if there is none. Every other entry stays as it is. It has four events: `SessionStart`,
 `PreInvocation`, `PreToolUse` and `Stop`. They report which conversation the session is in, and a turn's
 start and end. `PreToolUse` comes before every tool call. It notes the command, the path or the
-question for the notice, answers nothing, and leaves the decision to Antigravity. Your prompt stands
+question for the notice and for the page's line on what it does now (since 7.3.0), answers nothing, and
+leaves the decision to Antigravity. Your prompt stands
 in every payload and is never read. A turn's end carries no last words. Antigravity waits for a hook
 at most ten seconds.
 
@@ -2282,6 +2285,14 @@ at most ten seconds.
 > while a shell or a helper agent runs still says "finished". A running OpenCode loads the new plugin by
 > itself within its next turn. The other agents' hooks are the same lines as before.
 
+> **Upgrading to 7.3.0 or later: 7.3.0 needs `install-agent-hooks` for `claude`, `opencode` and `pi`.** Run
+> the line of each of these that you use again. They now tell what a session is doing, which its page shows
+> (see *What a session is doing now*). Until then `doctor` calls them `stale`, their pages have no such line,
+> and everything else works as before. Then start each running Claude and Pi session again. A running
+> OpenCode loads the new plugin by itself. Codex and Antigravity need nothing. Claude gains six hooks, and
+> waits about 20 ms for them at each tool call, in every Claude session on this computer. Before you go back
+> below 7.3.0, read *Rolling back below 7.3.0*.
+
 `--remove` takes any of them back out. For opencode that deletes the generated plugin file as
 well as its entry, and it deletes only a file carrying this project's own generated-file marker:
 anything else standing at that path is left alone. For claude the same install also wraps the
@@ -2297,9 +2308,11 @@ The managed session’s Telegram card answers its startup hook review either way
 
 With no arguments this writes to `~/.claude/settings.json` — the owner's global agent
 configuration, which this project does not own — and adds one matcherless group to each of
-`Stop`, `StopFailure`, `Notification`, `PermissionRequest`, `UserPromptSubmit` and
-`SessionStart` (the
-`INSTALLED_EVENTS` of `adapters/agents/claude/hooks.py`), each holding one command:
+`Stop`, `StopFailure`, `Notification`, `PermissionRequest`, `UserPromptSubmit`,
+`SessionStart` and, since 7.3.0, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `SubagentStart`,
+`SubagentStop` and `Interrupt` (the
+`INSTALLED_EVENTS` of `adapters/agents/claude/hooks.py`), each holding one command. The six new ones run
+`python -I -m remote_agents.step_event` with a word for the event; the others run:
 
 ```json
 {
@@ -2319,8 +2332,8 @@ because nothing reports it. Re-run the install after moving or rebuilding that v
 is recognised by the parsed words after the interpreter, so a stale entry is replaced rather than
 joined by a second one.
 
-**It merges, and it only ever adds those six groups.** Every other key, every other event, and
-every other group under those six events is copied across untouched — including a `SessionEnd`
+**It merges, and it only ever adds those twelve groups.** Every other key, every other event, and
+every other group under those twelve events is copied across untouched — including a `SessionEnd`
 hook of your own, which is the case this host's real settings file presents. **It is idempotent:**
 a second run reports `agent hooks already current in <path>` and writes nothing. If an entry
 already runs this subcommand in a form the installer does not recognise — a wrapper, a hand-edit,
@@ -2336,7 +2349,7 @@ line 2 column 1 (char 19)); it has been left untouched
 ```
 
 The same refusal, always without writing, covers a `hooks` key that is not a JSON object, one of
-those six events whose value is not a JSON array, a file whose exact formatting cannot be
+those twelve events whose value is not a JSON array, a file whose exact formatting cannot be
 reproduced (so a later `--remove` would reformat the rest of it), an empty `"hooks": {}` block
 that removal could not tell apart from no `hooks` key at all, and a file that changed on disk
 while the command was preparing its edit. Each prints its reason on standard error and exits 1.
@@ -2632,6 +2645,33 @@ What each agent reports at such an end, and what wakes it, was measured on 2026-
 [Claude](acceptance-paused-turns-claude.md), [OpenCode](acceptance-paused-turns-opencode.md), and
 [Codex, Grok, Pi and Antigravity](acceptance-paused-turns-others.md). A session left on a dev server says
 "paused" until its next turn ends with nothing running (DEC-230).
+
+#### What a session is doing now
+
+While a turn runs, the session's page says what the agent does, on the bot and in the console (DEC-232,
+since 7.3.0): ``Now: running `make test` (12 s)``, `Now: editing service.py (3 s)`, `Now: using Grep (1 s)`
+or `Now: a helper agent (2 m)`. It is no notice and never rings. The page is drawn again when you open or
+refresh it, not by itself.
+
+| Agent | Where it comes from | What is read |
+|---|---|---|
+| Claude | six hooks of its own | the tool's name, and a command or a file's name ([measured](acceptance-claude-live-steps.md)) |
+| Codex | its daemon | the command, the changed files' names or the tool's name, and how many steps of its plan are done ([measured](acceptance-codex-live-items.md)) |
+| OpenCode | our plugin | the tool's name, and a command or a file's name ([measured](acceptance-opencode-live-steps.md)) |
+| Pi | our extension | the tool's name, and a command or a file's name ([measured](acceptance-pi-live-steps.md)) |
+| Antigravity | its `PreToolUse` hook | the tool's name, and a command or a file's name |
+| Grok | nothing | no line (BL-251) |
+
+Codex also has `Plan: 3 of 7 steps done`, but only where its `config.toml` says `enabled = true` under
+`[tools.update_plan]`: without that Codex offers its model no plan.
+
+The step stands in `activity/steps/<session id>` in the state folder, mode 0600 in a folder of mode 0700. It
+is one line of at most 160 characters, and it is replaced at each step and removed when the turn ends. It is
+in no log, no Feed line and not in the store. On the bot it is sent to Telegram with the page, as the command
+of a question is. A command may hold a password: then the page shows it too.
+
+No line while an agent works means that its hooks are old (`doctor` says `stale`), that the session started
+before they were renewed, or that it runs no tool just then.
 
 A Codex question that only the pane's title shows is told too when it comes right after one that the
 daemon told. After a daemon-told question the service looks again within ten seconds, until it has seen

@@ -145,6 +145,10 @@ below 0.96.0 refuses Antigravity's settings, and one below 0.95.0 does not know 
 **Upgrading to 0.95.0 or later, run the `install-agent-hooks` line of every agent you use again**;
 the [runbook](docs/operator-runbook.md) says why.
 
+**Upgrading to 7.3.0 or later, run the `claude`, `opencode` and `pi` lines again**, each where you use that
+agent, and start its running Claude and Pi sessions again. Before you go back below 7.3.0, take Claude's
+hooks out first: the runbook says how.
+
 **Re-run the OpenCode plugin installer after every upgrade**: `remote-agents install-agent-hooks
 --provider opencode`, then check the `opencode_plugin` line from `remote-agents doctor --json`.
 The plugin is generated when the installer runs, so a new release otherwise leaves the old one
@@ -538,6 +542,14 @@ but it writes nothing and exits 0 unless the environment carries the session ide
 service injects into the panes it launches. Descendants of a managed pane inherit that identifier,
 so a `claude` or an `agy` started from inside one is the exception and spools under its parent's
 session.
+Since 7.3.0 Claude has six more hooks, for its tools and its helper agents: `PreToolUse`, `PostToolUse`,
+`PostToolUseFailure`, `SubagentStart`, `SubagentStop` and `Interrupt`. With them a session's page says what
+it is doing now, such as ``Now: running `make test` (12 s)``. They keep the command, the file's name or the
+tool's name only while it runs, and only for sessions started here. Claude waits for them at each tool
+call, about 20 ms, in every session on the host. OpenCode, Pi, Codex and Antigravity show the same line from
+their plugin, extension, daemon and hook; Grok does not.
+Codex also shows how far its plan is, where its `config.toml` has `enabled = true` under
+`[tools.update_plan]`.
 Codex can additionally install its own `Stop`, `PermissionRequest` and `UserPromptSubmit` hooks
 with `remote-agents install-agent-hooks --provider codex`. For Claude and Codex, `UserPromptSubmit`
 leaves a per-session marker, a turn started, that the same agent's `Stop` removes (DEC-104). The prompt

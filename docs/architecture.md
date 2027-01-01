@@ -338,6 +338,13 @@ action on managed panes, and is built so the bot never decides anything about a 
 - Before a pass looks at a Grok pane, it has stored and told every other session's activities. The look
   is bounded by ten seconds. `ProviderDescriptor.standing_card` says which card of a helper agent stands, so
   that one card rings once (`SelfAnsweredAsks`, DEC-213, DEC-231).
+- What a running turn does now is a `CurrentStep` (`ports/current_step.py`): a command, a file, a tool or a
+  helper agent, one line of text and when it began. It is one file for each session, `activity/steps/`
+  (`adapters/agents/current_steps.py`), because the console is another program than the service. Codex's
+  watch has the service write it (`codex_watch.py`); Claude's `step_event.py`, Antigravity's hook, OpenCode's
+  plugin and Pi's extension write it themselves. A vertical says so in `ProviderDescriptor.step_source`. The
+  end of the turn removes it (`FileTurnMarkers.end`). Both pages draw it with `session_views.work_lines`,
+  only while a turn runs and waits for nobody, and nothing else reads it (DEC-232).
 - How full a Pi session's context is comes from a file its extension writes in the session's inbox
   (`adapters/agents/pi/reported_context.py`, DEC-221), and from Pi's footer where there is none. The
   shared rule is `composition/backend.py: _usage_reader`: an agent's own reader before its screen.
