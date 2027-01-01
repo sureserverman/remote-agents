@@ -297,7 +297,7 @@ async def test_eight_unverified_panes_are_probed_together_four_at_a_time(tmp_pat
     assert [await generations.generation_of(pane) for pane in panes] == [GROK_PROGRAM] * 8
 
 
-async def test_recover_returns_within_its_bound_when_every_probe_hangs(tmp_path) -> None:
+async def test_recover_returns_within_its_bound_when_every_probe_hangs(tmp_path, caplog) -> None:
     connection = open_database(tmp_path / "sessions.sqlite3")
     store, generations = SQLiteSessionStore(connection), SQLiteCliGenerations(connection)
     host = _SlowHost()
@@ -320,11 +320,17 @@ async def test_recover_returns_within_its_bound_when_every_probe_hangs(tmp_path)
     assert elapsed < 1.5, f"recover took {elapsed:.2f}s past its 0.4s bound"
     assert host.most <= 4
     assert [await generations.generation_of(pane) for pane in panes] == [None] * 6
+    assert "6 of 6 unbound panes were not read within 0.4s" in caplog.text
 
-    # The panes the bound cut off are not marked read: the next pass reads and binds them.
-    host.release = None
-    await binder.recover([_live(pane) for pane in panes])
-    assert [await generations.generation_of(pane) for pane in panes] == [GROK_PROGRAM] * 6
+    # The panes the bound cut off are not marked read: the next passes read and bind them. Reads
+    # this slow do not all fit in one pass, as on a busy machine: as many passes as it needs.
+    host.release, host.seconds = None, 0.25
+    for _ in range(50):
+        await binder.recover([_live(pane) for pane in panes])
+        bound = [await generations.generation_of(pane) for pane in panes]
+        if None not in bound:
+            break
+    assert bound == [GROK_PROGRAM] * 6
 
 
 async def test_one_probe_that_raises_does_not_stop_the_others(tmp_path) -> None:

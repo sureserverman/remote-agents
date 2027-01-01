@@ -138,7 +138,7 @@ class GenerationBinder:
                 await asyncio.gather(*cut_off, return_exceptions=True)
         if cut_off:
             _LOG.warning(
-                "%d of %d unbound panes were not read within %.0fs; the next pass reads them",
+                "%d of %d unbound panes were not read within %gs; the next pass reads them",
                 len(cut_off),
                 len(unbound),
                 self._recover_bound,
