@@ -1832,8 +1832,9 @@ class SessionScreens(ScreenActions):
         )
         return handle
 
-    async def _form_render(self, handle: str) -> RenderedMessage:
-        """Draw the field the owner is on, with its options and the way onward."""
+    async def _form_render(self, handle: str, notice: str = "") -> RenderedMessage:
+        """Draw the field the owner is on, with its options and the way onward, under a `notice`
+        of why it is drawn again."""
         progress = self.form_progress.get(handle)
         if progress is None:
             return await self._stale_reply()
@@ -1845,6 +1846,7 @@ class SessionScreens(ScreenActions):
         index = max(0, min(progress.index, len(form.fields) - 1))
         field = form.fields[index]
         lines = [
+            *((escape(notice),) if notice else ()),
             marked("session.form.open", f"<b>Question {index + 1} of {len(form.fields)}</b>"),
         ]
         if field.title is not None:
@@ -2037,9 +2039,8 @@ class SessionScreens(ScreenActions):
         if not answer:
             return await self._not_answered(progress.session_value, "An empty answer was not sent.")
         if len(answer) > MAX_ANSWER_CHARS:
-            return await self._not_answered(
-                progress.session_value,
-                f"Use an answer of up to {MAX_ANSWER_CHARS} characters. Nothing was sent.",
+            return await self._form_render(
+                handle, f"Use an answer of up to {MAX_ANSWER_CHARS} characters. Nothing was sent."
             )
         answers = dict(progress.answers)
         answers[field.key] = answer

@@ -524,6 +524,27 @@ async def test_an_oversized_typed_answer_is_refused_and_nothing_is_sent() -> Non
     assert "up to 1000 characters" in unescape(chat.messages[anchor].text)
 
 
+async def test_an_oversized_typed_answer_keeps_the_question_and_the_answers_so_far() -> None:
+    chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
+    first, second = _two_field_form().fields
+    form = PendingForm("frm_2", "Questions", (first, replace(second, custom=True)))
+    sessions = _Sessions(_record(), None, form)
+    boundary = _boundary(sessions)
+    anchor = await _detail(chat, boundary)
+    for label in ("Answer question", "Local machine", "Type your own answer"):
+        await boundary.callback(chat.press(_token(chat.messages[anchor], label)), None)
+
+    await boundary.text(chat.message_update("x" * 1001), None)
+
+    page = unescape(chat.messages[anchor].text)
+    assert "up to 1000 characters" in page
+    assert "Question 2 of 2" in page
+    await boundary.callback(chat.press(_token(chat.messages[anchor], "Type your own answer")), None)
+    await boundary.text(chat.message_update("shorter"), None)
+    await boundary.callback(chat.press(_token(chat.messages[anchor], "Submit answers")), None)
+    assert sessions.form_answers == [("frm_2", {"q0": "local", "q1": "shorter"})]
+
+
 async def test_a_typed_answer_is_never_read_as_a_command_or_a_relay() -> None:
     """The sentence is a field value and nothing else: no shell line, no prompt, no keys."""
     chat = FakeChat(chat_id=CHAT, owner_id=OWNER)
