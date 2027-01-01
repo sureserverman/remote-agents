@@ -170,8 +170,11 @@ def _limits(agent: ProviderDescriptor) -> str | None:
 
 def _remote(agent: ProviderDescriptor) -> str | None:
     paired = agent.runtime is not None and agent.runtime.host_pairing is not None
+    switch = agent.remote_control
+    phones = switch is not None and switch.requests is not None
     ways = (
-        (agent.remote_control is not None, "one switch for this computer"),
+        (switch is not None and not phones, "one switch for this computer"),
+        (phones, "one switch for this computer, where a phone that asks to pair is answered too"),
         (agent.remote_control_default is not None, "per session, with a default in Settings"),
         (paired, "by pairing this computer"),
     )

@@ -322,6 +322,14 @@ the registry and database paths are read out of the very file that would not loa
 scripted against `doctor` must read the `healthy` key, never `$?`. Measured on this host,
 `healthy: false` with a degraded `service` still exited 0.
 
+**An agent that is missing and in use makes the report unhealthy.** In use means a live session, a
+schedule that is not paused, or a rollover under way. The `profiles` component then reads
+`agent_in_use_missing`, and `missing_agents` names the agent and what uses it. The program is looked
+for where the running service looks too: "cannot be found by the service, only from this shell" means
+that it is on your PATH and not on the service's, so link it into `~/.local/bin`. An agent that
+nobody uses and nobody installed does not count. One that you removed on purpose counts until its
+schedule is deleted or paused.
+
 Three fields name the host the report is about, which matters the moment a report is read by
 someone who is not sitting at it:
 
@@ -1099,8 +1107,10 @@ section is the operator summary.
 
 Grok's Remote Control is a row under **Remote Control** in [Settings](#settings), on both surfaces:
 `Grok Remote Control` in the bot and on its Settings page the console calls `Grok · this computer`.
-The contract is [WF-GROK-001](workflows/grok-remote-control.md), and what was measured is in the
-[record](acceptance-grok-remote-control.md).
+The contracts are [WF-GROK-001 and WF-GROK-002](workflows/grok-remote-control.md). What was measured is
+in the records for [the switch](acceptance-grok-remote-control.md),
+[macOS](acceptance-grok-remote-control-macos.md) and [pairing](acceptance-grok-pairing.md). On macOS a
+press was tried with a stand-in for Grok, not yet with a real one (BL-208).
 
 The switch lives in Grok's own `/remote` panel, so the row shows the last reading with its age
 (`read 2m ago`) and a press opens that panel to read it. The bot and the console share that reading.
@@ -1117,10 +1127,13 @@ without answering: trust it in Grok, then press the row again.
 on; to turn it off move to the row, press `x`, then press Enter on `Remove this computer`. The
 panel reads `Off` afterwards. A temporary pane is not left running.
 
-**Pairing a phone is not built here.** Grok's panel while a device asks to pair and the keys that
-approve or refuse it were not measured because no device asked; the row has no approve or refuse
-button, and `HostRemoteControlSpec.requests` is `None`. Pair from Grok's own panel or device if it
-asks.
+**Approve or refuse a phone.** Ask from the phone first. Then press `Phones asking Grok to pair` in the
+bot, or `Grok · phones asking` in the console's Settings. Compare the code with the one on the phone
+before you approve: an approved phone can drive this computer through Grok. The bot shows the codes in
+a message of its own and removes it at your next press. After a restart of the service, or a press on a
+notice or an old button, that message can stay: delete it yourself. Turning Remote Control off unpairs
+every phone. The buttons were built from the measured panel and were not yet pressed for a real phone
+(BL-173); Grok's own panel does the same by hand.
 
 ## Antigravity Remote Control
 
@@ -1353,7 +1366,8 @@ OpenCode, Grok and Antigravity have it. Pi asks for no permission (DEC-193). Wha
 - **Claude:** its hooks, installed by 0.93.0 or later. Its hook waits for your press while the pane
   shows the same question; whichever comes first wins. It waits for a day at most. A helper agent's
   question has its own asker's file and a 30-second wait: the notice says a helper agent asks and
-  that it waits 30 seconds, and its **Allow** and **Deny** buttons are there for that wait. When the
+  that it waits 30 seconds, and its **Allow** and **Deny** buttons are there for that wait. A question
+  that the bot could not show with its buttons does not wait: the pane asks after 3 seconds. When the
   wait ends unanswered the buttons go and the notice says the question is in the pane. With the
   service stopped, or its hook not acknowledged within 3 seconds, the hook leaves at once and only
   the pane asks.
@@ -1414,8 +1428,8 @@ anything asked by a helper agent that Antigravity started have no buttons either
 not say why. A Codex edit of more than 20 files, or with very long names, shows as many as fit,
 says how many more there are, and is answered in the pane. A Claude
 helper agent's question has buttons for its 30-second wait while the service acknowledges its hook;
-a newer helper agent's question takes the notice's buttons, and the older one is left to its pane
-(DEC-192). For a file edit
+a newer helper agent's question takes the notice, and while the older one's buttons can still be
+pressed they answer the older one (DEC-192). For a file edit
 in OpenCode the notice names the file and not the change, because that is all the request says:
 open the session if you want to see it first. A button on an older notice answers nothing once
 another request has taken its place. Grok does not name its requests, so there is one exception: if
@@ -3992,7 +4006,8 @@ only: memory already charged to the origin cgroup stays charged there until free
 OpenCode command detached *before* the server was moved -- a Gradle or Kotlin daemon -- follows
 its server on the next pass when it started after the server and is still in an OpenCode pane's
 own `tmux-spawn-*.scope`; any other origin keeps the descendants-only rule, and the service's
-own group is never swept. Rolling back below 0.88.0 leaves a running server in its scope until
+own group is never swept. Since 7.7.0 a pane's own OpenCode, and what it runs itself, always stay
+under the pane's limit, and a pane opened after the server is never taken for its origin. Rolling back below 0.88.0 leaves a running server in its scope until
 it restarts; nothing moves the next one.
 
 **Rolling back below 0.87.0 also turns Grok rollover off.** 0.86.0 names no Grok adopt template, so a Grok

@@ -18,8 +18,9 @@ required before these become canonical.
   it can be shown. Otherwise there are no buttons. A request that was read and cannot be shown whole
   says so; one that cannot be read adds nothing to the notice. Claude, Grok and Antigravity need their
   hooks. A Claude helper agent's question is answered from the bot only while the service has
-  acknowledged its hook: the notice says a helper agent asks and that it waits 30 seconds, and its
-  two answers are shown for that wait. Codex needs a session on its daemon and addresses the
+  acknowledged its hook, which it does only for a question that the bot would show with its answers:
+  the notice says a helper agent asks and that it waits 30 seconds, and its two answers are shown for
+  that wait. Any other question of a helper is asked in the pane, and the notice says to open it. Codex needs a session on its daemon and addresses the
   conversation the pane itself said it shows (DEC-207); while the pane is still to be asked there are
   no buttons.
 - **Steps:**
@@ -36,6 +37,7 @@ required before these become canonical.
      until the turn ends.
   3. A press is checked: the owner, this chat, this message, this ask, and not used before.
   4. The request is read again and compared with the one that was shown. Any difference sends nothing.
+     Where several Claude helper agents ask, the one that was pressed is read, not the newest.
   5. The answer goes the agent's own way: Claude's waiting hook prints it, Codex's daemon and
      OpenCode's server are told, and Grok's or Antigravity's card gets the number beside the answer.
      For a Claude helper the answer is written under that helper's own asker name.
@@ -47,6 +49,8 @@ required before these become canonical.
      each means. Where one option is the whole answer, a press sends it and the notice says so. Where
      there is more to ask, or the owner types the answer, the press opens the question on the chat's
      screen with that answer filled in, and the notice goes; the answers are sent from the review there.
+     A read that fails there keeps the answers given so far and says so; only an agent that says
+     nothing waits ends the question. A review too long for one message is cut, and each cut is marked.
 - **Postconditions:** The agent did or did not run what was shown, or the notice says that nothing was
   sent or that the answer is not confirmed.
 - **Side effects:** One row that says this ask was answered, with no words of the request. While Claude
@@ -60,7 +64,9 @@ required before these become canonical.
   - `Allow once` is for this one time. Only `Always allow` grants anything lasting, and only what the
     notice showed.
   - A question has no answers on the notice when it takes several values, has more than eight options,
-    a label over 40 characters, or words that do not fit. The notice then says to open the session.
+    a label over 40 characters, or words that do not fit. The notice then says to open the session, or
+    the pane where the session's page cannot answer it either. On the page an option too long for its
+    button stands in the message.
   - What cannot be shown whole, or not in its own order, is not answered here. Nor is a command with a
     space between a backslash and the end of a line: it is not seen, and it makes the next line a
     command of its own.
@@ -101,7 +107,12 @@ required before these become canonical.
     where Codex takes them. `Dismiss question` closes it with no answer, and the turn goes on.
 - **See also:** DEC-192, DEC-207, DEC-220, DEC-229; WF-OC-001 for OpenCode's forms and `Always allow`; the runbook's
   "Answering a permission request from the bot".
-- **Last verified:** 2026-12-31 on branch `bot-redesign` for `Always allow` and a question's answers on
+- **Last verified:** 2027-01-01 on branch `agent-state` (agent-state Sub-plan 6) for several helpers, a
+  helper's question that cannot be shown, and the question's pages, by
+  `tests/unit/adapters/agents/claude/test_ask_answer.py`,
+  `tests/unit/application/test_ask_answers.py`, `tests/integration/test_self_answered_asks.py` and
+  `tests/frontend_contract/test_form_answer_surfaces.py`; no real phone was tried.
+  Before that: 2026-12-31 on branch `bot-redesign` for `Always allow` and a question's answers on
   the notice, by `tests/unit/adapters/telegram/test_notice_answers.py` and
   `tests/security/test_ask_answers.py`, with a stand-in for the agent.
   Before that: 2026-12-30 on branch `message-routes` (message-routes Sub-plan 5) for Codex's file
@@ -128,8 +139,8 @@ required before these become canonical.
   3. The ask is no longer there: its buttons go, and the notice says "Answered in the pane, or no
      longer waiting here." Of a question it says "Answered, or no longer waiting."
 - **Postconditions:** The agent has the pane's answer, and only that one. A Claude helper agent's
-  question is in the pane after its 30-second wait ends unanswered, or at once when the service did
-  not acknowledge its hook within 3 seconds.
+  question is in the pane after its 30-second wait ends unanswered, or after 3 seconds when the
+  service did not acknowledge its hook.
 - **Side effects:** Claude's waiting hook ends without a word; a helper's wait of at most 30 seconds
   ends this way too.
 - **Invariants:**
