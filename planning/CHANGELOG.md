@@ -1,5 +1,33 @@
 # Changelog
 
+## 7.7.0 — 2027-01-01
+
+- **An answer reaches the Claude helper agent that asked.** With two helpers asking, a press on the first one's
+  question was dropped when the second one asked. Reinstall Claude's hooks with `remote-agents install-agent-hooks`.
+- **A helper's question that the bot cannot show with its buttons no longer holds the helper for 30 seconds.** The
+  pane asks after 3 seconds, and the notice says to open the pane.
+- **The console's answer form keeps what you typed** when you leave the field. "Review answers" names a question
+  that has no answer yet, and a kept answer is shown on its field.
+- **Down pages through a question that is taller than the list** before it goes to the next row.
+- **An open session page in the console shows a new question by itself.** Its sentences name F5, the key that
+  refreshes. A wait that is a question says "Waiting for your answer", no longer "Approval requested".
+- **The bot's question pages lose less.** An option too long for its button stands in the message. A read that
+  fails keeps your answers and says so. A long review is cut to one message, and each cut is marked. A question
+  that no page can answer names the pane. An answer that is too long shows the question again.
+- A message that waits for a permission change says that it goes out when the change ends.
+- **Approve or refuse a phone that asks Grok to pair**, from the bot and from the console's Settings. Compare the
+  code first: an approved phone can control this computer. The code is shown once. This was tried against a
+  recording of Grok's panel, not yet with a real phone.
+- **Grok's Remote Control switch is built for macOS too.** It was tried there with a stand-in, not with a real
+  Grok. A temporary Grok that a killed service left running is ended at the next start.
+- **`doctor` is not healthy when an agent in use cannot be found.** In use means a live session, a schedule that is
+  not paused, or a rollover under way. `missing_agents` names it. It also looks where the running service looks.
+  A monitor can turn red for an agent you removed while its schedule stays: delete or pause the schedule. The exit
+  status is still 0; read `healthy`.
+- **OpenCode's memory cap leaves your sessions' own panes alone.** A pane opened after the shared server was able
+  to be taken for the place the server came from, and its session moved under the server's limit.
+- The planning plugin is unchanged; its number follows the service's.
+
 ## 7.6.0 — 2027-01-01
 
 - **A message to a Codex session waits for the session's permissions.** Codex's daemon forgets them when it
