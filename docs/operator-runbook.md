@@ -2372,13 +2372,14 @@ does not know this command as its own, and its install would add a second one.
 
 ### Verifying the install
 
-Confirm the six groups are present:
+Confirm the twelve groups are present:
 
 ```bash
 python3 -m json.tool ~/.claude/settings.json | grep -c 'remote_agents agent-event'
+python3 -m json.tool ~/.claude/settings.json | grep -c 'remote_agents.step_event'
 ```
 
-That must report `6` (`5` before 0.68.0, which added `SessionStart`; `4` before 0.49.0, which added `UserPromptSubmit`). Then confirm the guard, which is what makes a global hook safe to install —
+Each must report `6`. The second is new in 7.3.0. The first was less in older releases (`5` before 0.68.0, which added `SessionStart`; `4` before 0.49.0, which added `UserPromptSubmit`). Then confirm the guard, which is what makes a global hook safe to install —
 the hook writes nothing and exits 0 when `REMOTE_AGENTS_SESSION_ID` is absent from its
 environment, so a Claude session started outside a managed pane notifies nobody (a Codex hook is
 guarded by the roster instead, below):
