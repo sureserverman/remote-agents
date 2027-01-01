@@ -1011,11 +1011,11 @@ def _service_search_path(supervisor, *, proc: Path = Path("/proc")) -> str | Non
     return None
 
 
-def _service_lacks(supervisor, home: Path) -> tuple[str, ...]:
-    """The agents a launch by the service would not find; none when its PATH is not known."""
+def _service_lacks(supervisor, home: Path) -> tuple[str, ...] | None:
+    """The agents a launch by the service would not find, or None when its PATH is not known."""
     path = _service_search_path(supervisor)
     if path is None:
-        return ()
+        return None
     return tuple(
         str(profile.profile_id)
         for profile in closed_profiles()
@@ -1135,7 +1135,7 @@ def _doctor_report(paths: ProductionPaths, config, drift: dict[str, object]) -> 
         heard_from_daemon=_heard_from_daemon(),
         telemetry=_telemetry_line(config, paths),
         agents_in_use=in_use,
-        service_lacks=_service_lacks(supervisor, paths.home) if in_use else (),
+        service_lacks=_service_lacks(supervisor, paths.home) if in_use else None,
     )
 
 

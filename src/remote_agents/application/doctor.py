@@ -184,14 +184,18 @@ def _resume_status(capability: ProfileResumeCapability | None) -> dict[str, obje
 def _missing_agents(
     profiles: tuple[ProfileCompatibility, ...],
     agents_in_use: Mapping[str, tuple[str, ...]],
-    service_lacks: Collection[str],
+    service_lacks: Collection[str] | None,
 ) -> dict[str, str]:
-    """Each agent that is in use and cannot be started, with what uses it (BL-204)."""
+    """Each agent that is in use and cannot be started, with what uses it (BL-204).
+
+    The service starts them, so what it lacks decides. None is "not known": then what this shell
+    finds does. Cron and a plain ssh command have a shorter PATH than the service."""
     missing: dict[str, str] = {}
     for profile in profiles:
         name = str(profile.profile_id)
         uses = agents_in_use.get(name)
-        if not uses or (profile.available and name not in service_lacks):
+        found = profile.available if service_lacks is None else name not in service_lacks
+        if not uses or found:
             continue
         where = " by the service, only from this shell" if profile.available else ""
         missing[name] = f"cannot be found{where}, and is in use: {', '.join(uses)}"
@@ -233,7 +237,7 @@ def production_doctor(
     heard_from_daemon: Mapping[str, bool] | None = None,
     telemetry: str | None = None,
     agents_in_use: Mapping[str, tuple[str, ...]] | None = None,
-    service_lacks: Collection[str] = (),
+    service_lacks: Collection[str] | None = None,
 ) -> dict[str, object]:
     """Render the installed service's non-secret dependency health report.
 
@@ -265,8 +269,8 @@ def production_doctor(
     # Narrowed by the owner on 2026-12-31 (BL-204): an agent that is missing *and in use* -- a
     # live session, a schedule, a rollover under way -- is ill health, and is named. In December
     # the service could not find OpenCode, its rollovers failed, and this read healthy.
-    # `agents_in_use` is None where the store could not say, and `service_lacks` names what this
-    # shell finds and the service does not.
+    # `agents_in_use` is None where the store could not say, and `service_lacks` where the
+    # service's PATH is not known.
     any_agent = any(profile.available for profile in profiles)
     missing = _missing_agents(profiles, agents_in_use or {}, service_lacks)
     components = {

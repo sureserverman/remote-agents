@@ -915,6 +915,29 @@ def test_doctor_looks_where_the_service_looks(tmp_path, monkeypatch, capsys) -> 
     }
 
 
+def test_doctor_from_a_shell_with_a_shorter_path_names_nothing_the_service_finds(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    from remote_agents.domain.models import SessionState
+
+    _arrange(tmp_path, monkeypatch, _SYSTEMD, liveness_exit_zero=True)
+    _without(monkeypatch, "opencode")
+    service = tmp_path / "service"
+    service.mkdir()
+    (service / "opencode").write_text("#!/bin/sh\n", encoding="utf-8")
+    (service / "opencode").chmod(0o700)
+    monkeypatch.setattr(
+        "remote_agents.bootstrap._service_search_path", lambda _supervisor: str(service)
+    )
+    asyncio.run(_use(tmp_path / "sessions.sqlite3", sessions=[("opencode", SessionState.RUNNING)]))
+
+    assert main(["doctor", "--json"]) == 0
+
+    report = json.loads(capsys.readouterr().out)
+    assert report["healthy"] is True
+    assert "missing_agents" not in report
+
+
 def test_the_services_path_is_read_from_the_running_service(tmp_path, monkeypatch) -> None:
     from remote_agents import bootstrap
 

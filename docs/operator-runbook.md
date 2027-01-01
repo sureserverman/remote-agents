@@ -325,8 +325,9 @@ scripted against `doctor` must read the `healthy` key, never `$?`. Measured on t
 **An agent that is missing and in use makes the report unhealthy.** In use means a live session, a
 schedule that is not paused, or a rollover under way. The `profiles` component then reads
 `agent_in_use_missing`, and `missing_agents` names the agent and what uses it. The program is looked
-for where the running service looks too: "cannot be found by the service, only from this shell" means
-that it is on your PATH and not on the service's, so link it into `~/.local/bin`. An agent that
+for where the running service looks, and with your shell's PATH only while the service's is not known:
+"cannot be found by the service, only from this shell" means that it is on your PATH and not on the
+service's, so link it into `~/.local/bin`. An agent that
 nobody uses and nobody installed does not count. One that you removed on purpose counts until its
 schedule is deleted or paused.
 
@@ -4006,9 +4007,10 @@ only: memory already charged to the origin cgroup stays charged there until free
 OpenCode command detached *before* the server was moved -- a Gradle or Kotlin daemon -- follows
 its server on the next pass when it started after the server and is still in an OpenCode pane's
 own `tmux-spawn-*.scope`; any other origin keeps the descendants-only rule, and the service's
-own group is never swept. Since 7.7.0 a pane's own OpenCode, and what it runs itself, always stay
-under the pane's limit, and a pane opened after the server is never taken for its origin. Rolling back below 0.88.0 leaves a running server in its scope until
-it restarts; nothing moves the next one.
+own group is never swept. Since 7.7.0 a pane's own OpenCode, and what it runs itself, stay
+under the pane's limit, and a pane opened after the server is never taken for its origin. A session
+that an older version already moved stays where it is until you restart it. Rolling back below 0.88.0
+leaves a running server in its scope until it restarts; nothing moves the next one.
 
 **Rolling back below 0.87.0 also turns Grok rollover off.** 0.86.0 names no Grok adopt template, so a Grok
 session's `ready` is never acted on and a requested Grok rollover fails `not-rollable`. Let an open Grok rollover

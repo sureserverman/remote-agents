@@ -915,6 +915,18 @@ def test_an_agent_only_this_shell_finds_is_missing_for_the_service() -> None:
     }
 
 
+def test_an_agent_only_the_service_finds_is_not_missing() -> None:
+    """Cron and a plain ssh command have a shorter PATH than the service."""
+    report = _healthy_production(
+        profiles=_agents(claude=True, opencode=False),
+        agents_in_use={"opencode": ("1 live session",)},
+        service_lacks=(),
+    )
+
+    assert report["healthy"] is True
+    assert "missing_agents" not in report
+
+
 def test_an_agent_nobody_uses_does_not_count_when_it_is_missing() -> None:
     for in_use in (None, {}, {"claude": ("1 live session",)}, {"retired-agent": ("1 schedule",)}):
         report = _healthy_production(
