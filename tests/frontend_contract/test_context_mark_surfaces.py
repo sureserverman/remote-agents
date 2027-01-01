@@ -185,23 +185,53 @@ def _antigravity_reading(percent: int, minutes: int = 0) -> AgentUsage:
     return AgentUsage(context=replace(context, seen_at=seen), observed_at=seen)
 
 
+def _reading_of(profile: str, home: Path) -> Reading:
+    """830k of a million. Each figure but Claude's and Codex's comes from the agent's reader."""
+    if profile == "opencode":
+        return _opencode_reading(home, 830_000, {FLASH: 1_000_000})
+    if profile == "cursor-agent":
+        return _grok_reading("830k / 1M")
+    if profile == "pi":
+        context = footer_context(f"{'─' * 50}\n\n{'─' * 50}\n~/project\n83.0%/1.0M (auto)\n")
+        assert context is not None
+        return AgentUsage(context=context)
+    if profile == "agy":
+        return _antigravity_reading(83)
+    return 830_000
+
+
+def _context_rows(shown: str) -> list[str]:
+    return [line for line in shown.splitlines() if line.startswith("context  ")]
+
+
+@pytest.mark.parametrize("state", [SessionState.RUNNING, SessionState.PRESERVED])
+@pytest.mark.parametrize("profile", [str(p.profile_id) for p in closed_profiles()])
+async def test_both_details_draw_the_same_context_line(
+    tmp_path: Path, profile: str, state: SessionState, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Whoever states the figure, and in any state that has a page (BL-231)."""
+    monkeypatch.delenv("XDG_STATE_HOME", raising=False)
+    reading = _reading_of(profile, tmp_path)
+    record = replace(_record(profile=profile), state=state)
+
+    bot = _context_rows(await _telegram(record, reading, {}))
+    console = _context_rows(await _tui(record, reading, {}))
+
+    assert len(bot) == 1 and bot[0].startswith("context  ███████░ 83%")
+    assert console == bot
+
+
+@pytest.mark.parametrize("reading", [None, AgentUsage(), AgentUsage(awaits_screen=True)])
+async def test_the_console_draws_no_context_line_for_no_figure(reading: Reading) -> None:
+    assert _context_rows(await _tui(_record(), reading, {})) == []
+
+
 @pytest.mark.parametrize("profile", [str(p.profile_id) for p in closed_profiles()])
 async def test_a_published_window_draws_the_same_percentage_on_both_surfaces(
     tmp_path: Path, profile: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Each figure but Claude's and Codex's comes from the agent's own reader."""
     monkeypatch.delenv("XDG_STATE_HOME", raising=False)
-    reading: Reading = 830_000
-    if profile == "opencode":
-        reading = _opencode_reading(tmp_path, 830_000, {FLASH: 1_000_000})
-    if profile == "cursor-agent":
-        reading = _grok_reading("830k / 1M")
-    if profile == "pi":
-        context = footer_context(f"{'─' * 50}\n\n{'─' * 50}\n~/project\n83.0%/1.0M (auto)\n")
-        assert context is not None
-        reading = AgentUsage(context=context)
-    if profile == "agy":
-        reading = _antigravity_reading(83)
+    reading = _reading_of(profile, tmp_path)
     record = _record(profile=profile)
 
     row = (await _tui(record, reading, {profile: 80})).splitlines()[0]

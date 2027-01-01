@@ -111,12 +111,12 @@ from remote_agents.application.session_queue import (
 from remote_agents.application.session_views import (
     SessionGit,
     agent_said,
+    context_line,
     context_mark,
     git_line,
     message_line,
     owner_dialog,
     paused_lines,
-    screen_reading_line,
     server_line,
     spend_line,
     waiting_sessions,
@@ -2119,7 +2119,7 @@ class SessionDetailScreen(ChoiceScreen):
         git = await self._git_read(record)
         way = await message_line(self.services.backend.message_delivery, record)
         said = await self._agent_said(record)
-        screen_reading, marked, spent = await self._context_facts(record)
+        context, marked, spent = await self._context_facts(record)
         waits = await owner_dialog(self.services.backend.sessions, record)
         asks = bool(await waiting_sessions(self.services.backend.waiting_reason, (record,)))
         key = str(record.session_id)
@@ -2197,7 +2197,7 @@ class SessionDetailScreen(ChoiceScreen):
             turn_started,
             stuck,
             permission,
-            screen_reading,
+            context,
             family_running=family_running,
             way=way,
             doing=doing,
@@ -2215,14 +2215,13 @@ class SessionDetailScreen(ChoiceScreen):
     async def _context_facts(
         self, record: SessionRecord
     ) -> tuple[str | None, str | None, str | None]:
-        """What this detail says of the context, from one read: that the figure was read off the
-        screen (DEC-107), and `context N% - roll over?` at or over the profile's `mark_at`. With
-        them, what the session used.
+        """What this detail says of the session's use, from one read: its context, `context N% -
+        roll over?` at or over the profile's `mark_at` while it runs, and what it used so far.
 
-        The bot says both under its context fact; this detail has no context line, so each is a
-        fact row of its own (BL-119, DEC-033). Total: a usage read never costs the detail."""
+        The bot's lines, each a fact row of its own here (BL-119, DEC-033), in every state the
+        bot draws them in. Total: a usage read never costs the detail."""
         backend = self.services.backend
-        if backend.usage is None or record.state is not SessionState.RUNNING:
+        if backend.usage is None:
             return None, None, None
         try:
             usage = await backend.usage(record.session_id)
@@ -2231,9 +2230,10 @@ class SessionDetailScreen(ChoiceScreen):
             return None, None, None
         if usage is None:
             return None, None, None
-        threshold = backend.mark_at.get(str(record.profile_id))
+        running = record.state is SessionState.RUNNING
+        threshold = backend.mark_at.get(str(record.profile_id)) if running else None
         return (
-            screen_reading_line(usage.context),
+            context_line(usage.context),
             context_mark(usage.context, threshold),
             spend_line(usage.spend),
         )
@@ -2303,7 +2303,7 @@ class SessionDetailScreen(ChoiceScreen):
         turn_started: object | None = None,
         stuck: bool = False,
         permission: PendingPermission | None = None,
-        screen_reading: str | None = None,
+        context: str | None = None,
         family_running: tuple[str, ...] | None = None,
         way: str | None = None,
         doing: tuple[str, ...] = (),
@@ -2371,8 +2371,8 @@ class SessionDetailScreen(ChoiceScreen):
         # after its facts. A fact row too; choosing it does nothing.
         if said is not None:
             entries.append((AGENT_SAID_ENTRY, said))
-        if screen_reading is not None:
-            entries.append((SCREEN_READING_ENTRY, f"context  {screen_reading}"))
+        if context is not None:
+            entries.append((CONTEXT_ENTRY, f"context  {context}"))
         # The owner's threshold mark, a fact like the git row (BL-119).
         if marked is not None:
             entries.append((CONTEXT_MARK_ENTRY, marked))
@@ -3477,8 +3477,8 @@ GIT_ENTRY = "\x00git"
 AGENT_SAID_ENTRY = "\x00said"
 """The detail's `agent said:` row: the agent's claim, a fact row like `GIT_ENTRY`."""
 
-SCREEN_READING_ENTRY = "\x00context"
-"""The detail's context, for a figure read off the agent's screen: a fact row in the bot's words."""
+CONTEXT_ENTRY = "\x00context"
+"""The detail's context: a fact row in the bot's words."""
 
 CONTEXT_MARK_ENTRY = "\x00mark"
 """The detail's `context N% - roll over?` row: the owner's threshold, a fact row."""
@@ -3522,7 +3522,7 @@ FACT_ENTRIES = frozenset(
         *WORK_ENTRIES,
         GIT_ENTRY,
         AGENT_SAID_ENTRY,
-        SCREEN_READING_ENTRY,
+        CONTEXT_ENTRY,
         CONTEXT_MARK_ENTRY,
         SPEND_ENTRY,
         OWNER_DIALOG_ENTRY,

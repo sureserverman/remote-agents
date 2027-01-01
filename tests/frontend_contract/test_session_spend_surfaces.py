@@ -132,6 +132,15 @@ async def test_a_page_says_what_the_session_used(
 
 
 @pytest.mark.parametrize("surface,page", PAGES)
+async def test_a_session_that_stopped_still_says_what_it_used(surface: str, page) -> None:
+    shown = await page(
+        _record(state=SessionState.PRESERVED), AgentUsage(CONTEXT, spend=SPEND), mark_at={}
+    )
+
+    assert LINE in shown.splitlines(), (surface, shown)
+
+
+@pytest.mark.parametrize("surface,page", PAGES)
 async def test_the_line_stands_under_the_context(surface: str, page) -> None:
     shown = await page(_record(), AgentUsage(CONTEXT, spend=SPEND), mark_at={"opencode": 80})
 

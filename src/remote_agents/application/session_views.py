@@ -1971,12 +1971,12 @@ def context_gauge(context: ContextWindow) -> str:
     return f"{_cells(fraction)} {round(fraction * 100)}%"
 
 
-def screen_reading_line(context: ContextWindow | None) -> str | None:
-    """The context a detail must disclose as read off the agent's screen, else None (DEC-107).
+def context_line(context: ContextWindow | None) -> str | None:
+    """The context a detail states, whoever stated it, or None for no figure.
 
-    For a detail that draws no context of its own, because the row above it already does: the
-    bar cannot say where its figure came from, and this line does, in the bot's words."""
-    return None if context is None or context.seen_at is None else _context_phrase(context)
+    The row's bar gives the share alone. This has the counts, a ceiling that was declared, and
+    that a figure was read off the screen (DEC-061, DEC-107)."""
+    return None if context is None else _context_phrase(context)
 
 
 SCREEN_READING = "read from the screen"
