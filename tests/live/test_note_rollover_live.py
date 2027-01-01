@@ -72,7 +72,6 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
-from agy_drill import share_left
 from codex_home import retire_codex_home, short_codex_home
 from loopback_http import ThreadingLoopbackServer
 from native_isolation import claude_command, owner_codex_login
@@ -109,10 +108,7 @@ from remote_agents.production import ProductionPaths
 from .test_opencode_activity_plugin import _MODEL_VARIABLE, _requirements, _run_opencode
 from .test_opencode_restart_pass_ownership import _make_home
 from .test_rollover_live import (
-    _AGY_FOLDER,
     _AGY_HOME,
-    _AGY_LEAST_LEFT,
-    _AGY_LOGIN,
     _AGY_STAND_IN,
     _CONFINED,
     _CONFINED_ROOT,
@@ -121,7 +117,6 @@ from .test_rollover_live import (
     _agy_prerequisites,
     _answer_trust,
     _assert_confined,
-    _blocked,
     _codex_prerequisites,
     _compose,
     _git,
@@ -133,6 +128,7 @@ from .test_rollover_live import (
     _opted_in,
     _owner_fingerprint,
     _prerequisites,
+    _run_agy_confined,
     _run_confined,
     _stat,
     _stop_processes_under,
@@ -1485,20 +1481,7 @@ async def test_a_real_agy_follows_the_note(
     agy, _plugin = _agy_prerequisites(request.config)
     rehearsed = _AGY_STAND_IN in os.environ
     if os.environ.get(_CONFINED) != "1":
-        login = Path.home() / _AGY_FOLDER / Path(_AGY_LOGIN).name
-        login_before, before = _stat(login), share_left()
-        if not rehearsed and before < _AGY_LEAST_LEFT:
-            _blocked(f"{before:.0%} is left of Antigravity's weekly limit")
-        print(f"Quota before: {before:.2%}")
-        try:
-            logins = () if rehearsed else ((login, _AGY_LOGIN),)
-            print(_run_confined(request, logins=logins, agent="Antigravity"))
-        finally:
-            print(f"Quota after: {share_left():.2%}")
-            assert _stat(login) == login_before, (
-                "the owner's Antigravity login changed during the run, by this run or by the "
-                "owner's own Antigravity"
-            )
+        _run_agy_confined(request, rehearsed=rehearsed)
         return
     model = _AgyNoteModelServer(("127.0.0.1", 0), _AgyNoteModel)
     if rehearsed:

@@ -332,7 +332,7 @@ def _captures() -> dict[str, str]:
 
 
 _ANTIGRAVITY_ASKS = frozenset(
-    {"trust_dialogs/agy.txt", "panes/agy/dialog_trust.txt"}
+    {"trust_dialogs/agy.txt", "panes/agy/dialog_trust.txt", "panes/agy/dialog_trust_v167.txt"}
     | {f"panes/agy/dialog_trust_{width}.txt" for width in (50, 39, 24)}
 )
 

@@ -1395,6 +1395,29 @@ _AGY_IN_CHAT = "and hand this over to a fresh session when Stage 1 is green."
 _AGY_STAND_IN = "RA_AGY_STAND_IN"
 
 
+def _run_agy_confined(request: pytest.FixtureRequest, *, rehearsed: bool) -> None:
+    """Run this test again confined: on the owner's login and weekly quota, which is read before
+    and after, or `rehearsed` on a stand-in, which needs neither."""
+    if rehearsed:
+        print(_run_confined(request, agent="Antigravity"))
+        return
+    login = Path.home() / _AGY_FOLDER / Path(_AGY_LOGIN).name
+    if not login.is_file() or login.stat().st_size == 0:
+        _blocked(f"Antigravity is not logged in (no {login})")
+    login_before, before = _stat(login), share_left()
+    if before < _AGY_LEAST_LEFT:
+        _blocked(f"{before:.0%} is left of Antigravity's weekly limit")
+    print(f"Quota before: {before:.2%}")
+    try:
+        print(_run_confined(request, logins=((login, _AGY_LOGIN),), agent="Antigravity"))
+    finally:
+        assert _stat(login) == login_before, (
+            "the owner's Antigravity login changed during the run, by this run or by the "
+            "owner's own Antigravity"
+        )
+        print(f"Quota after: {share_left():.2%}")
+
+
 def _agy_prerequisites(config: pytest.Config) -> tuple[Path, Path]:
     """The real `agy` and the Antigravity planning plugin of `planning/`, or the gap."""
     if not _opted_in(config):
@@ -1402,9 +1425,6 @@ def _agy_prerequisites(config: pytest.Config) -> tuple[Path, Path]:
     for needed in ("tmux", "git", "bwrap", "agy"):
         if shutil.which(needed) is None:
             _blocked(f"executable_missing: {needed}")
-    login = Path.home() / _AGY_FOLDER / Path(_AGY_LOGIN).name
-    if not login.is_file() or login.stat().st_size == 0:
-        _blocked(f"Antigravity is not logged in (no {login})")
     plugin = PLANNING / "plugins" / "antigravity" / "planning"
     version = str(json.loads((plugin / "plugin.json").read_text(encoding="utf-8"))["version"])
     if tuple(int(piece) for piece in version.split(".")[:3]) < _AGY_PLANNING_AT_LEAST:
@@ -1519,25 +1539,7 @@ async def test_agy_rollover_live(
     agy, plugin = _agy_prerequisites(request.config)
     rehearsed = _AGY_STAND_IN in os.environ
     if os.environ.get(_CONFINED) != "1":
-        login = Path.home() / _AGY_FOLDER / Path(_AGY_LOGIN).name
-        login_before, before = _stat(login), share_left()
-        if not rehearsed and before < _AGY_LEAST_LEFT:
-            _blocked(f"{before:.0%} is left of Antigravity's weekly limit")
-        print(f"Quota before: {before:.2%}")
-        try:
-            print(
-                _run_confined(
-                    request,
-                    logins=() if rehearsed else ((login, _AGY_LOGIN),),
-                    agent="Antigravity",
-                )
-            )
-        finally:
-            print(f"Quota after: {share_left():.2%}")
-            assert _stat(login) == login_before, (
-                "the owner's Antigravity login changed during the run, by this run or by the "
-                "owner's own Antigravity"
-            )
+        _run_agy_confined(request, rehearsed=rehearsed)
         return
     _assert_confined()
     scratch = os.environ["TMPDIR"]

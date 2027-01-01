@@ -14,8 +14,9 @@ another of the same length.
 ## What 1.6.7 changed (2027-01-01)
 
 Antigravity replaced itself with 1.6.7 on 2026-12-31. Each state below was drawn again at 100 and 50
-columns, and the captures ending in `_v167`, with `idle_auto`, are kept beside the older ones. Both
-spellings are read.
+columns, and the captures ending in `_v167`, with `idle_auto`, are kept beside the older ones. Of the
+50-column ones only the command card, the queued message and the Auto box were kept. Both spellings
+are read.
 
 | Where | 1.6.4 | 1.6.7 |
 |---|---|---|
