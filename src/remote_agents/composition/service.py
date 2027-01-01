@@ -216,7 +216,7 @@ from remote_agents.ports.session_store import SessionStore
 from remote_agents.ports.session_telemetry import ReadTelemetryEvent
 from remote_agents.ports.state_events import StoreChanged
 from remote_agents.ports.terminal import PromptDelivery
-from remote_agents.ports.thread_binding import PendingBinding
+from remote_agents.ports.thread_binding import PendingBinding, ThreadBindings
 from remote_agents.ports.thread_watch import ThreadWatchContext
 from remote_agents.ports.tmux_server import SOCKET_NAME
 from remote_agents.ports.turn_markers import ConversationMarks, StartedMarks, TurnMarkers
@@ -549,10 +549,23 @@ def build_restart_resume(
     working: Callable[[SessionId], Awaitable[bool | None]] | None = None,
     owned_profiles: frozenset[str] = frozenset(),
     delivery: MessageDelivery | None = None,
+    bindings: ThreadBindings | None = None,
+    bound_by_thread: Collection[str] = (),
 ) -> RestartResume:
     """The restart resume pass over the bot's stores and terminal (DEC-127)."""
     if delivery is None:
         delivery = MessageDelivery(terminal)  # type: ignore[arg-type]
+
+    def proven_thread(record: SessionRecord, pending: bool) -> str | None:
+        """What the record's pane is proven to hold: the thread its line named, else the one it
+        was resumed in (DEC-207). None where the mark is all there is."""
+        if bindings is None or str(record.profile_id) not in bound_by_thread:
+            return None
+        named = bindings.proven(str(record.session_id))
+        if named is not None:
+            return named.thread
+        # The proof of a pending session is gone, and its mark holds what the first start judged.
+        return None if pending else record.resume_source_id
 
     async def snapshot() -> RestartSnapshot | None:
         try:
@@ -568,6 +581,7 @@ def build_restart_resume(
         handed: list = []
         resumable: frozenset[ProfileId] = frozenset()
         pending: frozenset[str] = frozenset()
+        proven: dict[str, str] = {}
         try:
             # Unreadable is not empty: listed as empty, every session would be skipped for good
             # (`no-conversation`) or resumed without its nudge. Read before the server, so the
@@ -590,6 +604,12 @@ def build_restart_resume(
                 for session, outcome in (await outcomes.outcomes()).items()
                 if outcome == RESUMING
             )
+            for record in records:
+                session = str(record.session_id)
+                if record.state is SessionState.ENDED and session not in pending:
+                    continue
+                if (thread := proven_thread(record, session in pending)) is not None:
+                    proven[session] = thread
             for record in records:
                 # A pending session is ENDED by now, and may have handed off since it was first
                 # judged: its rollover is read on the retry too.
@@ -616,6 +636,7 @@ def build_restart_resume(
             rollovers=tuple(handed),
             resumable_profiles=resumable,
             pending=pending,
+            proven_conversations=proven,
         )
 
     async def forget_marks() -> None:
@@ -658,6 +679,7 @@ def build_restart_resume(
             ready=ready,
             working=working,
             owned_profiles=owned_profiles,
+            keep=conversation_marks.record,
             stopping=stopping,
             now=lambda: datetime.now(UTC),
         ),
@@ -2893,6 +2915,8 @@ def compose_service(
                 turn_markers=turn_markers,
                 conversation_marks=FileConversationMarks(paths.activity_directory),
                 started_marks=FileStartedMarks(paths.activity_directory),
+                bindings=FileThreadBindings(paths.activity_directory),
+                bound_by_thread=profiles_bound_by_thread(descriptors),
                 rollovers=SQLiteRolloverStore(connection),
                 capabilities=backend.conversations.capabilities,
                 outcomes=SQLiteInterruptedResumes(connection),

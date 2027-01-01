@@ -67,6 +67,7 @@ class Rig:
         )
         self.commands: list[ResumeCommand] = []
         self.marks: dict[str, str] = {}
+        self.proven: dict[str, str] = {}
         self.mid_turn: set[str] = set()
         self.clock = NOW
         self.sleeps: list[float] = []
@@ -93,6 +94,7 @@ class Rig:
             server_known=True,
             turn_marker_sessions=frozenset(self.mid_turn),
             conversation_marks=dict(self.marks),
+            proven_conversations=dict(self.proven),
             rollovers=(),
             resumable_profiles=frozenset({CLAUDE}),
             pending=frozenset(
@@ -116,6 +118,7 @@ class Rig:
             resume=resume or recorded,
             folder_of=self.worktrees.folder_for,
             bound_folder_of=bound_folder_of,
+            keep=self.marks.__setitem__,
             key_claimed=self.sessions.idempotency_key_claimed,
             send=self.terminal.send_prompt,
             sleep=self.sleep,
@@ -241,6 +244,39 @@ async def test_a_busy_refusal_leaves_the_intent_and_the_next_start_resumes(
 
     assert report.outcome.startswith("resumed:")
     assert len(rig.commands) == 1
+
+
+async def test_a_session_resumes_on_the_conversation_bound_to_its_pane(rig: Rig) -> None:
+    """BL-210: two conversations in one folder, the one started by hand marked last."""
+    record = await rig.running(mark="by-hand")
+    rig.proven[str(record.session_id)] = "bound-to-the-pane"
+    snapshot = await rig.snapshot(record)
+    await rig.end_as_reconcile_does(record)
+
+    await rig.run_pass().run(snapshot)
+
+    (command,) = rig.commands
+    assert command.conversation.provider_conversation_id.value == "bound-to-the-pane"
+
+
+async def test_a_resume_tried_again_keeps_the_conversation_first_judged(rig: Rig) -> None:
+    """The proof goes with the ended session before the next start reads it again."""
+    record = await rig.running(mark="by-hand")
+    rig.proven[str(record.session_id)] = "bound-to-the-pane"
+    snapshot = await rig.snapshot(record)
+    await rig.end_as_reconcile_does(record)
+
+    async def busy(_command: ResumeCommand):
+        raise CodexRemoteControlBusy("busy")
+
+    (report,) = await rig.run_pass(resume=busy).run(snapshot)
+    assert report.outcome == DEFERRED
+    rig.proven.clear()
+
+    await rig.run_pass().run(await rig.snapshot(await _get(rig, record)))
+
+    (command,) = rig.commands
+    assert command.conversation.provider_conversation_id.value == "bound-to-the-pane"
 
 
 async def test_a_worktree_record_resumes_in_its_worktree(rig: Rig, tmp_path: Path) -> None:

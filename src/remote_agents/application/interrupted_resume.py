@@ -13,7 +13,7 @@ import asyncio
 import hashlib
 import logging
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
@@ -150,6 +150,9 @@ class RestartSnapshot:
     """Sessions an earlier start left at `resuming`. They were judged interrupted then, and
     reconcile has ended them since, so they count whatever their state while no pane is
     listed for them."""
+    proven_conversations: Mapping[str, str] = field(default_factory=dict)
+    """The conversation each pane is proven to hold, by session id, for agents whose panes say it
+    (DEC-207). Theirs is the mark that folder and time place, so it may be another pane's."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -202,11 +205,11 @@ def plan_resumes(snapshot: RestartSnapshot) -> tuple[ResumeDecision, ...]:
         (session.record.profile_id, conversation)
         for session in snapshot.sessions
         if session.pane_listed and session.record.state is not SessionState.ENDED
-        for conversation in _held_conversations(session.record, snapshot.conversation_marks)
+        for conversation in _held_conversations(session.record, snapshot)
     }
     decisions: list[ResumeDecision] = []
     for record in interrupted:
-        conversation = _conversation(record, snapshot.conversation_marks)
+        conversation = _conversation(record, snapshot)
         skip = _skip(record, conversation, snapshot.resumable_profiles, handed_off, held)
         if skip is None and record.session_id in not_adopted:
             skip = ResumeSkip.NOT_ADOPTED
@@ -285,9 +288,12 @@ def _skip(
     return None
 
 
-def _conversation(record: SessionRecord, marks: Mapping[str, str]) -> ProviderConversationId | None:
-    """The session's conversation mark, else its resume source; identifiers only (DEC-067)."""
-    for candidate in (marks.get(str(record.session_id)), record.resume_source_id):
+def _conversation(
+    record: SessionRecord, snapshot: RestartSnapshot
+) -> ProviderConversationId | None:
+    """The conversation its pane proved, else the session's mark, else its resume source;
+    identifiers only (DEC-067)."""
+    for candidate in _said_of(record, snapshot):
         if candidate is None:
             continue
         try:
@@ -305,18 +311,24 @@ def _opened_since(
         other.record.session_id != record.session_id
         and other.record.profile_id == record.profile_id
         and other.record.created_at > record.created_at
-        and conversation.value in _held_conversations(other.record, snapshot.conversation_marks)
+        and conversation.value in _held_conversations(other.record, snapshot)
         for other in snapshot.sessions
     )
 
 
-def _held_conversations(record: SessionRecord, marks: Mapping[str, str]) -> tuple[str, ...]:
-    """Every conversation a live record may be in: its mark and the one it was resumed from."""
-    return tuple(
-        value
-        for value in (marks.get(str(record.session_id)), record.resume_source_id)
-        if value is not None
+def _said_of(record: SessionRecord, snapshot: RestartSnapshot) -> tuple[str | None, ...]:
+    session = str(record.session_id)
+    return (
+        snapshot.proven_conversations.get(session),
+        snapshot.conversation_marks.get(session),
+        record.resume_source_id,
     )
+
+
+def _held_conversations(record: SessionRecord, snapshot: RestartSnapshot) -> tuple[str, ...]:
+    """Every conversation a live record may be in: what its pane proved, its mark, and the one it
+    was resumed from."""
+    return tuple(value for value in _said_of(record, snapshot) if value is not None)
 
 
 @dataclass(frozen=True, slots=True)
@@ -367,6 +379,7 @@ class InterruptedResumePass:
         ready: Callable[[SessionId], Awaitable[Readiness]] | None = None,
         working: Callable[[SessionId], Awaitable[bool | None]] | None = None,
         owned_profiles: frozenset[str] = frozenset(),
+        keep: Callable[[str, str], object] = lambda session, conversation: None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         stopping: Callable[[], bool] = lambda: False,
         now: Callable[[], datetime],
@@ -384,6 +397,9 @@ class InterruptedResumePass:
         self._ready = ready
         self._working = working
         self._owned_profiles = owned_profiles
+        # Writes a session's conversation where the next start reads it again: a proof goes with
+        # its ended session, and a resume may be left for that start.
+        self._keep = keep
         self._sleep = sleep
         self._stopping = stopping
         self._now = now
@@ -412,6 +428,9 @@ class InterruptedResumePass:
                 reports[session] = await self._decide(decision, f"{SKIPPED}:{decision.skip.value}")
                 continue
             if current is None:
+                if session in snapshot.proven_conversations:
+                    assert decision.conversation_id is not None
+                    self._keep(session, decision.conversation_id.value)
                 await self._outcomes.record(session, RESUMING, decided_at=self._now())
             to_resume.append(decision)
         busy: set[ProfileId] = set()

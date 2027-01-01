@@ -65,6 +65,7 @@ def _snapshot(
     server_known: bool = True,
     markers: tuple[SessionRecord, ...] = (),
     marks: dict[SessionRecord, str] | None = None,
+    proven: dict[SessionRecord, str] | None = None,
     rollovers: tuple[Rollover, ...] = (),
     resumable: frozenset[ProfileId] = frozenset({CLAUDE, CODEX}),
 ) -> RestartSnapshot:
@@ -74,6 +75,9 @@ def _snapshot(
         server_known=server_known,
         turn_marker_sessions=frozenset(str(record.session_id) for record in markers),
         conversation_marks={str(record.session_id): mark for record, mark in (marks or {}).items()},
+        proven_conversations={
+            str(record.session_id): thread for record, thread in (proven or {}).items()
+        },
         rollovers=rollovers,
         resumable_profiles=resumable,
     )
@@ -250,6 +254,36 @@ def test_the_conversation_mark_wins_over_the_resume_source() -> None:
     (decision,) = plan_resumes(_snapshot(_lost(record), marks={record: "newer"}))
 
     assert decision.conversation_id == ProviderConversationId("newer")
+
+
+def test_the_conversation_its_pane_proved_wins_over_a_mark_filed_by_folder() -> None:
+    """BL-210: a `codex` started by hand in the same folder wrote the mark last."""
+    bound = _record(profile=CODEX)
+    other = _record(profile=CODEX, created=CREATED + timedelta(minutes=1))
+
+    decisions = plan_resumes(
+        _snapshot(
+            _lost(bound),
+            _lost(other),
+            marks={bound: "by-hand", other: "proven-a"},
+            proven={bound: "proven-a", other: "proven-b"},
+        )
+    )
+
+    assert [(str(item.conversation_id.value), item.skip) for item in decisions] == [
+        ("proven-a", None),
+        ("proven-b", None),
+    ]
+
+
+def test_a_conversation_a_live_pane_proved_is_already_open() -> None:
+    lost, live = _record(profile=CODEX), _record(profile=CODEX)
+
+    (decision,) = plan_resumes(
+        _snapshot(_lost(lost), _live(live), marks={lost: "shared"}, proven={live: "shared"})
+    )
+
+    assert decision.skip is ResumeSkip.ALREADY_OPEN
 
 
 def test_without_a_mark_the_resume_source_is_the_conversation() -> None:

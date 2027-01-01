@@ -17,6 +17,11 @@ import pytest
 from fake_tmux import FakeTerminal
 from owner_channels import bot_boundary, channels_over, served
 
+from remote_agents.adapters.agents.thread_binding import (
+    FileThreadBindings,
+    consume_nonce,
+    mint_nonce,
+)
 from remote_agents.adapters.agents.turn_markers import (
     FileConversationMarks,
     FileStartedMarks,
@@ -53,6 +58,7 @@ from remote_agents.ports.terminal import TerminalObservation
 _SECRETS = TelegramSecrets("token", 7, 11)
 PROJECT = ProjectId("remote-agents")
 CLAUDE = ProfileId("claude")
+CODEX = ProfileId("codex")
 CREATED = datetime(2026, 10, 16, 9, 0, tzinfo=UTC)
 
 
@@ -101,14 +107,18 @@ class Rig:
         mid_turn: bool = False,
         mark: bool = True,
         state: SessionState = SessionState.RUNNING,
+        profile: ProfileId = CLAUDE,
+        resumed: str | None = None,
     ) -> SessionRecord:
         record = SessionRecord(
             SessionId.new(),
             PROJECT,
-            CLAUDE,
-            SessionDisplayIdentity(str(PROJECT), str(CLAUDE), "regular", 1),
+            profile,
+            SessionDisplayIdentity(str(PROJECT), str(profile), "regular", 1),
             state,
             CREATED,
+            None if resumed is None else profile,
+            resumed,
         )
         await self.store.save(record)
         if mark:
@@ -122,7 +132,7 @@ class Rig:
             return self.switch
 
         async def capabilities() -> tuple[ProfileResumeCapability, ...]:
-            return (ProfileResumeCapability(CLAUDE, True, True),)
+            return tuple(ProfileResumeCapability(name, True, True) for name in (CLAUDE, CODEX))
 
         async def notify(reports: tuple[ResumeReport, ...], unchecked: int) -> None:
             self.notices.append((reports, unchecked))
@@ -133,6 +143,8 @@ class Rig:
             turn_markers=self.markers,
             conversation_marks=self.marks,
             started_marks=self.started,
+            bindings=FileThreadBindings(self.activity),
+            bound_by_thread={"codex": "codex"},
             rollovers=SQLiteRolloverStore(self.connection),
             capabilities=capabilities,
             outcomes=self.outcomes,
@@ -206,6 +218,34 @@ async def test_the_snapshot_is_taken_before_reconcile_ends_the_lost_records(rig:
     assert (await rig.store.get(lost.session_id)).state is SessionState.ENDED
     (resumed,) = await rig.by_state(SessionState.RUNNING)
     assert resumed.resume_source_id == f"conv-{lost.session_id}"
+
+
+async def test_each_codex_session_comes_back_on_the_conversation_its_pane_proved(rig: Rig) -> None:
+    """BL-210, through the real store: one bound by its pane's line, one resumed by id and one
+    that was never proven, all marked last by a `codex` started by hand in their folder."""
+    bound = await rig.running(profile=CODEX)
+    nonce = mint_nonce(rig.activity, str(bound.session_id))
+    assert consume_nonce(rig.activity, str(bound.session_id), nonce, "bound-thread") is None
+    resumed = await rig.running(profile=CODEX, resumed="resumed-thread")
+    unproven = await rig.running(profile=CODEX)
+    claude = await rig.running(resumed="before-clear")
+    for record in (bound, resumed, unproven, claude):
+        rig.marks.record(str(record.session_id), f"marked-{record.session_id}")
+
+    await rig.serve(rig.composition())
+
+    (snapshot,) = rig.snapshots
+    assert dict(snapshot.proven_conversations) == {
+        str(bound.session_id): "bound-thread",
+        str(resumed.session_id): "resumed-thread",
+    }
+    back = {record.resume_source_id for record in await rig.by_state(SessionState.RUNNING)}
+    assert back == {
+        "bound-thread",
+        "resumed-thread",
+        f"marked-{unproven.session_id}",
+        f"marked-{claude.session_id}",
+    }
 
 
 async def test_the_worktree_cleanup_first_pass_starts_after_the_resume_pass_returns(
