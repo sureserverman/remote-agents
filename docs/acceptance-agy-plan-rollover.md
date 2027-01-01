@@ -15,13 +15,13 @@ Adoption text: /executing-plans --adopt-handoff {handoff_id}
 
 Reap: `python3 scripts/dev/reap_drill_leftovers.py --check` printed `nothing to reap`.
 
-Quota before: `agy usage --json` in the owner's HOME and login, 2026-12-29 00:35Z, Gemini
+Quota before the runs of sections 1 and 2: `agy usage --json` in the owner's HOME and login, 2026-12-29 00:35Z, Gemini
 Models / gemini-weekly remaining_fraction 0.0041680000722408295 (0.4% left, reset
 2026-12-30T20:28:14Z). This is not the 0% recorded after the 2026-12-28 turn in
 `docs/acceptance-model-defaults.md`: that 0% did not persist as 0 on the next reading,
 whose time and figure are these.
 
-Quota after: `agy usage --json` in the owner's HOME and login, 2026-12-29 01:11Z, Gemini
+Quota after them: `agy usage --json` in the owner's HOME and login, 2026-12-29 01:11Z, Gemini
 Models / gemini-weekly remaining_fraction 0.0041680000722408295 (0.4% left, reset
 2026-12-30T20:28:14Z) — unchanged; no Gemini quota was spent on the OpenRouter route
 
@@ -79,26 +79,42 @@ with the successor's managed session id, and the run resumes to `phase: task`,
 disposition `working`. Under Ask the adoption needs someone (or the service) to approve
 its command cards; the typed text itself starts it in both modes.
 
-## 3. The service's live plan rollover (Task 3.2)
+## 3. The service's live plan rollover (2027-01-01)
 
-Result (live): not run
-Quota after the live run: `agy usage --json` in the owner's HOME and login, 2026-12-29
-01:57Z, Gemini Models / gemini-weekly remaining_fraction 0.0041680000722408295 (0.4% left,
-reset 2026-12-30T20:28:14Z; the command's text shows `Weekly Limit Remaining 0%`) — unchanged;
-no Antigravity turn was started.
+Result (live): passed
+Quota before: 100%
+Quota after: 81.7%
 
-The live Antigravity plan rollover was not run: the quota before it was 0.4% of the week,
-under Task 3.2's one-tenth floor. No Antigravity session or daemon was started and no quota
-was spent. The outcome is listed for the owner on 0.105.0: run a staged plan on Antigravity
-to its handoff gate when the weekly limit allows (it resets 2026-12-30T20:28:14Z); the Task
-1.2 measurement and Stage 2 declaration predict it adopts. The service live rollover harness
-for Antigravity is deferred as BL-202, owned by the owner after the quota reset.
+`tests/live/test_rollover_live.py::test_agy_rollover_live`, run once, on Antigravity CLI 1.6.7 with the
+owner's login and `Gemini Hydrogen (Medium)`, from 18:32 to 18:35 UTC (162 s). Both figures are
+`agy usage --json`, Gemini Models / gemini-weekly. It had not been run on 2026-12-29, when 0.4% was left.
+
+| Step | Seen |
+|---|---|
+| The one message | `/planning:executing-plans <plan> and hand this over to a fresh session when Stage 1 is green.` Nothing was pressed and no request was written |
+| Stage 1 | Done and committed, its gate passed, `Stage 1 green` |
+| At the gate | `context-usage.py` ran once and said `unknown` (this home has no status-line sample). The session took the handoff path all the same, with `reason: rule requested: owner asked for a rollover` |
+| The request file | Not looked for: no command names `request.json`, and none is a `find` |
+| The service | Picked the `ready` envelope up, started a fresh session and typed `/executing-plans --adopt-handoff h-a553e1f474b8ef31afbb`, which Antigravity completed to `/planning:executing-plans` |
+| The successor | Verified, resumed the held run, accepted, and did Stage 2 |
+| The predecessor | Stopped by the service; its row says `continued as #2` |
+
+What it took: 23 answers in the first session and 15 in the second; 155,000 new input tokens, 1,350,000
+cached and 16,000 of output. That was 18 percent of the week, for a plan of two one-line files.
+
+- **Permissions:** both sessions ran under "Full access". Under "Ask" see section 2.
+- **The login** (DEC-145): `antigravity-oauth-token-unified`, bound read-only into a throwaway home,
+  with no session bus, so the keyring was not reached. Two empty files that end in `-session` have to
+  lie beside it, or `agy` says it is not signed in. The owner's file kept its inode, size and time.
+- **No daemon was started.** The owner's own `antigravity-cli-daemon.service`, running since
+  2026-12-27, was the same process before and after.
+- **Rehearsed first, for nothing**, with `RA_AGY_STAND_IN` naming a local stand-in for the Gemini API.
+  The rehearsal found that the service could not read 1.6.7's screens
+  (`docs/acceptance-agy-screens.md` § What 1.6.7 changed). Without that fix this run would have stopped
+  at the folder's trust question.
 
 ## Not measured
 
-Not measured: an Antigravity session or successor launched by the remote-agents service
-or bot (no service ran for Task 1.2; Task 3.2's service live rollover was not run on the
-0.4% weekly quota); whether the service's own card-answering path approves the Ask command
-cards; any Agy version other than 1.6.4 or model other than
-`deepseek/deepseek-v4.1-flash` on OpenRouter; a real run beyond the Stage 1 handoff to
-close-out; a refused or timed-out adoption; more than one consecutive handoff.
+Not measured: whether the service's own card-answering path approves the command cards of a plan run
+under "Ask"; any version other than 1.6.4 and 1.6.7; a refused or timed-out adoption; more than one
+consecutive handoff.

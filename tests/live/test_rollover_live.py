@@ -68,6 +68,11 @@ activity and planning records stay in owned fixture storage. Missing credentials
 provider support or explicit hook review remain BLOCKED. Fixture policy is
 independent of the normal profile, and no model/provider preference is selected.
 
+**The Antigravity case** presses nothing. The handoff is asked for in the message that starts the
+plan, as the owner would in chat, and the service acts on the `ready` envelope alone. It runs
+confined, with the owner's login bound read-only. `RA_AGY_STAND_IN=http://127.0.0.1:<port>`, a local
+stand-in for the Gemini API, rehearses all of it with no login and no quota.
+
 **The Codex case** runs the local marketplace at this repo's
 root, installed only in a short disposable CODEX_HOME. The
 existing login is a read-only bwrap mount over an empty non-symlink placeholder.
@@ -1408,7 +1413,7 @@ def _agy_prerequisites(config: pytest.Config) -> tuple[Path, Path]:
 
 
 def _isolated_agy_home(
-    root: Path, repo: Path, agy: Path, plugin: Path, agy_home: Path
+    root: Path, repo: Path, agy: Path, plugin: Path | None, agy_home: Path
 ) -> ProductionPaths:
     """`_isolated_home` for Antigravity, with `agy_home` as its HOME.
 
@@ -1450,6 +1455,8 @@ def _isolated_agy_home(
         activity_directory=paths.activity_directory,
         provider="agy",
     )
+    if plugin is None:
+        return paths
     installed = subprocess.run(
         [str(agy), "plugin", "install", str(plugin)],
         capture_output=True,
@@ -1558,6 +1565,8 @@ async def test_agy_rollover_live(
             permissions=PermissionPreset.FULL_ACCESS,
             trust_successor=True,
             in_chat=_AGY_IN_CHAT,
+            # The one real run is not repeated, so a slow model is not taken for a failure.
+            deadline=20 * 60,
         )
         assert (repo / "stage-1.txt").read_text(encoding="utf-8").strip() == "done"
         assert _owner_fingerprint() == owners_before, (
@@ -1936,6 +1945,7 @@ async def _drive(
     program: CliGeneration | None = None,
     trust_successor: bool = False,
     in_chat: str | None = None,
+    deadline: float = _DEADLINE,
 ) -> None:
     """Rollover now on a `profile` session executing the fixture plan through `executor`, the
     plugin's own spelling of its executing-plans skill on that agent. `socket` is this run's
@@ -2023,7 +2033,7 @@ async def _drive(
 
     started = time.monotonic()
     rollover = None
-    while time.monotonic() - started < _DEADLINE:
+    while time.monotonic() - started < deadline:
         for envelope in envelopes.events(root):
             harness.seen.add(
                 (envelope.event.value, envelope.handoff_id, envelope.managed_session_id)
@@ -2044,7 +2054,7 @@ async def _drive(
 
     # 1. A COMPLETED rollover row.
     assert rollover is not None and rollover.state is RolloverState.COMPLETED, await _diagnosis(
-        harness, repo, predecessor, f"the rollover did not complete within {_DEADLINE} s"
+        harness, repo, predecessor, f"the rollover did not complete within {deadline} s"
     )
     successor = rollover.successor_session_id
     assert successor is not None and rollover.handoff_id is not None, rollover

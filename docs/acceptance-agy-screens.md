@@ -11,6 +11,31 @@ keeps the colours. A state with no `_50` file was not seen at 50 columns.
 `press ctrl+c again to exit` and `press esc again to rewind` were read on the pane and not kept. The account's address, the drill's folder and one skill's name were changed, each to
 another of the same length.
 
+## What 1.6.7 changed (2027-01-01)
+
+Antigravity replaced itself with 1.6.7 on 2026-12-31. Each state below was drawn again at 100 and 50
+columns, and the captures ending in `_v167`, with `idle_auto`, are kept beside the older ones. Both
+spellings are read.
+
+| Where | 1.6.4 | 1.6.7 |
+|---|---|---|
+| Every row of keys: trust question, cards, lists, pages | `↑/↓ Navigate · enter Confirm` | `↑/↓ navigate · enter confirm` |
+| The command card after `Tab` | `enter Submit` | `enter submit` |
+| The last row with a queued message | `Press up to edit queued messages` | `press ↑ to edit queued messages` |
+| The empty box in Auto mode | not seen | `Auto mode: edits & safe commands auto-approved (shift+tab to cycle)` |
+
+- Until this was read, the Trust button did nothing on 1.6.7, no card or question was known, no `/`
+  command was sent, and a session in Auto mode never took a message: its sentence was taken for a draft.
+- Auto mode is the start of a session on the agent's own default and under "Full access", on this
+  login. Under "Ask" the box is empty. `Shift+Tab` goes from Auto to plan.
+- The cards' own words, the answers and their digits, the spinner, the two rules, the context mark,
+  `Interrupted · ` and `press ctrl+d again to exit` are as they were.
+
+**How they were drawn without a turn.** With `modelProvider: "gemini"` in `settings.json`,
+`GEMINI_API_KEY` set to any word and `GOOGLE_GEMINI_BASE_URL` at a local server, `agy` takes its
+answers from that server and needs no login. Auto mode is not offered there, so its box was captured
+on the owner's login with nothing typed.
+
 ## Launch arguments
 
 `agy --no-server --settings '{"usageIndicators":["context"]}'` opens a session whose turns run in
