@@ -80,6 +80,26 @@ def hooks_line(provider: str, state: HookState, *, review: str | None, waiting: 
     )
 
 
+def telemetry_line(port: int | None, *, held: int | None, taken: bool) -> str:
+    """Whether the service hears what its sessions export: `port` is the one that is set, `held`
+    the one the service listens on now, and `taken` says that something else answers on `port`."""
+    if held is not None:
+        listens = f"on: the service listens on 127.0.0.1:{held}"
+        if held == port:
+            return listens
+        return (
+            f"{listens} until it restarts, and then {'nowhere' if port is None else f'on {port}'}"
+        )
+    if port is None:
+        return "off: [telemetry] port is not set"
+    if taken:
+        return (
+            f"off: another program holds port {port}, so sessions launch without the export"
+            " (set another [telemetry] port, then restart the service)"
+        )
+    return f"off: port {port} is set, and the service does not listen on it"
+
+
 def doctor(
     *,
     database_ready: bool,
@@ -194,6 +214,7 @@ def production_doctor(
     remote_control: Mapping[str, str] | None = None,
     typed_again: tuple[str, ...] = (),
     heard_from_daemon: Mapping[str, bool] | None = None,
+    telemetry: str | None = None,
 ) -> dict[str, object]:
     """Render the installed service's non-secret dependency health report.
 
@@ -276,6 +297,9 @@ def production_doctor(
     # Never a verdict either: what the daemon does not tell, the hooks and the title do.
     if heard_from_daemon:
         report["turns_and_waits"] = {key: _HEARD[on] for key, on in heard_from_daemon.items()}
+    # Nor this one: without the export a session's page says what it said before.
+    if telemetry is not None:
+        report["telemetry"] = telemetry
     # The zone a schedule's wall-clock time is read in, or the UTC fallback named as one.
     # Reported, never aggregated: a host with no readable zone still fires, an hour or so off.
     if schedule_zone is not None:

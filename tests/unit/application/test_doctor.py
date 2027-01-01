@@ -814,3 +814,64 @@ def test_only_a_daemon_that_says_so_has_its_messages_typed_again(monkeypatch, an
     monkeypatch.setattr(registry, "provider_descriptors", lambda **_: built)
 
     assert bootstrap._typed_again() == said
+
+
+@pytest.mark.parametrize(
+    ("port", "held", "taken", "line"),
+    [
+        (None, None, False, "off: [telemetry] port is not set"),
+        (4318, 4318, False, "on: the service listens on 127.0.0.1:4318"),
+        (
+            4318,
+            None,
+            True,
+            "off: another program holds port 4318, so sessions launch without the export"
+            " (set another [telemetry] port, then restart the service)",
+        ),
+        (4318, None, False, "off: port 4318 is set, and the service does not listen on it"),
+        (
+            4319,
+            4318,
+            False,
+            "on: the service listens on 127.0.0.1:4318 until it restarts, and then on 4319",
+        ),
+        (
+            None,
+            4318,
+            False,
+            "on: the service listens on 127.0.0.1:4318 until it restarts, and then nowhere",
+        ),
+    ],
+)
+def test_doctor_says_who_holds_the_telemetry_port_and_never_moves_health(
+    port, held, taken, line
+) -> None:
+    from remote_agents.application.doctor import telemetry_line
+
+    assert telemetry_line(port, held=held, taken=taken) == line
+    report = _healthy_production(telemetry=line)
+    assert report["telemetry"] == line and report["healthy"] is True
+    assert "telemetry" not in _healthy_production()
+
+
+def test_the_installed_doctor_asks_the_port_itself(tmp_path) -> None:
+    import socket
+    from types import SimpleNamespace
+
+    from remote_agents.bootstrap import _telemetry_line
+    from remote_agents.ports.session_telemetry import hold_port
+    from remote_agents.production import ProductionPaths
+
+    paths = ProductionPaths.for_home(tmp_path)
+    paths.ensure_directories()
+    with socket.socket() as other:
+        other.bind(("127.0.0.1", 0))
+        port = other.getsockname()[1]
+        config = SimpleNamespace(telemetry_port=port)
+        other.listen()
+        assert f"another program holds port {port}" in _telemetry_line(config, paths)
+        held = hold_port(paths.telemetry_port_path, port)
+        assert _telemetry_line(config, paths) == f"on: the service listens on 127.0.0.1:{port}"
+        held.close()
+    assert "does not listen on it" in _telemetry_line(config, paths)
+    assert _telemetry_line(SimpleNamespace(telemetry_port=None), paths).startswith("off")

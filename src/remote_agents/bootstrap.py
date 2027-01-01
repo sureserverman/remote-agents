@@ -7,6 +7,7 @@ import asyncio
 import json
 import logging
 import os
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -1055,7 +1056,24 @@ def _doctor_report(paths: ProductionPaths, config, drift: dict[str, object]) -> 
         remote_control=_remote_control_lines(paths),
         typed_again=_typed_again(),
         heard_from_daemon=_heard_from_daemon(),
+        telemetry=_telemetry_line(config, paths),
     )
+
+
+def _telemetry_line(config, paths: ProductionPaths) -> str:
+    """Whether the service hears its sessions' exports, asked of its own hold and of the port."""
+    from remote_agents.application.doctor import telemetry_line
+    from remote_agents.ports.session_telemetry import port_held
+
+    port, held = config.telemetry_port, port_held(paths.telemetry_port_path)
+    taken = False
+    if port is not None and held is None:
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=1):
+                taken = True
+        except OSError:
+            pass
+    return telemetry_line(port, held=held, taken=taken)
 
 
 def _hooks_lines(paths: ProductionPaths) -> dict[str, str]:
