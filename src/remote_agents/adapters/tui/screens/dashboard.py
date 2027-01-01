@@ -1721,7 +1721,11 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
         the watcher reads file metadata and cannot say *what* moved, so every consumer re-reads.
         """
         del change
-        self.app.call_next(self._auto_reload_sessions)
+        if self._reloading_sessions:
+            # Too late for the read under way, which would leave the change unread for a minute.
+            self._missed_change = True
+        else:
+            self.app.call_next(self._auto_reload_sessions)
 
     def _stop_watching_the_store(self) -> None:
         if self._store_watch is None:
@@ -1733,11 +1737,7 @@ class DashboardScreen(LimitsRegion, FeedRegion, ProjectsPaneScreen):
         self._stop_watching_the_store()
 
     async def _auto_reload_sessions(self) -> None:
-        if self._reloading_sessions:
-            # Too late for the read under way, which would leave the change unread for a minute.
-            self._missed_change = True
-            return
-        if not self.showing or self.tui.busy:
+        if not self.showing or self.tui.busy or self._reloading_sessions:
             return
         await self._reload_sessions_pane()
 

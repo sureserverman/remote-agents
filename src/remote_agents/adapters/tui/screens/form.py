@@ -234,6 +234,9 @@ class SessionFormScreen(ChoiceScreen):
         entry.display = True
         entry.placeholder = placeholder
         entry.value = value
+        # Kept words are added to: selected, as a focused box has them, the next key replaces all.
+        entry.select_on_focus = False
+        entry.cursor_position = len(value)
 
     @staticmethod
     def _question_line(form: PendingForm, index: int) -> str:

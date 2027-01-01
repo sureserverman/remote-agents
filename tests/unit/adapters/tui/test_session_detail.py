@@ -630,6 +630,51 @@ async def test_a_request_that_replaces_another_takes_the_cursor_off_its_answers(
         assert _held(app) is None
 
 
+async def test_a_request_that_replaces_another_takes_the_cursor_off_its_words() -> None:
+    """Down and Enter, aimed from the first request at its Allow, would approve the second."""
+    record = _record()
+    listing = _Listing((record,), pending=_asks())
+    app = RemoteAgentsTui(_context(listing))
+    async with app.run_test() as pilot:
+        await app.show_detail(str(record.session_id))
+        await pilot.pause()
+        request = _held(app)
+        await app.screen._auto_reload()
+        assert request is not None and _held(app) == request, "the same request keeps the cursor"
+        listing.pending = _asks("per_2", "rm -rf build")
+        await app.screen._auto_reload()
+        assert "Permission request: $ rm -rf build" in _prompts(app)
+        assert _held(app) is None
+
+
+async def test_a_key_is_answered_while_the_pages_own_timer_reads(monkeypatch) -> None:
+    monkeypatch.setattr(sessions_screens, "_SESSIONS_AUTO_REFRESH", 0.05)
+    record = _record()
+    listing = _Listing((record,))
+    app = RemoteAgentsTui(_context(listing))
+    async with app.run_test() as pilot:
+        await app.show_detail(str(record.session_id))
+        await pilot.pause()
+        listing.gate = asyncio.Event()
+        try:
+            for _ in range(40):
+                await asyncio.sleep(0.05)
+                if app.screen._reading:
+                    break
+            assert app.screen._reading, "the timer never read"
+            chosen: list[str] = []
+
+            async def choose(key: str) -> None:
+                chosen.append(key)
+
+            monkeypatch.setattr(app.screen, "choose", choose)
+            app.screen.query_one("#choices", OptionList).action_select()
+            await asyncio.sleep(0.2)
+            assert chosen == ["attach"]
+        finally:
+            listing.gate.set()
+
+
 async def test_a_refresh_keeps_the_attach_command_in_the_status_line() -> None:
     record = _record()
     listing = _Listing((record,), attach="tmux attach -t =ra")

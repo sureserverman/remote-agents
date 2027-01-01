@@ -683,10 +683,17 @@ class _ReadsItself:
     _reading = False
     _missed = False
 
-    def _read_later(self) -> bool:
-        """Whether a read is under way; if so another follows it."""
-        self._missed = self._reading
-        return self._reading
+    def _on_store_changed(self, change: StoreChanged) -> None:
+        """Hand the read to this screen's own pump and return at once.
+
+        `change` is unread on purpose: `StoreChanged` carries only a time, because the watcher
+        reads file metadata and cannot say what moved.
+        """
+        del change
+        if self._reading:
+            self._missed = True
+        else:
+            self._start_reading()
 
     def _read_ended(self) -> None:
         self._reading = False
@@ -897,17 +904,6 @@ class SessionListingScreen(_ReadsItself, _SessionActionKeys, ChoiceScreen):
             return
         self._store_watch = events.subscribe(self._on_store_changed)
 
-    def _on_store_changed(self, change: StoreChanged) -> None:
-        """Hand the reload to this screen's own pump and return immediately.
-
-        `change` is unread on purpose: `StoreChanged` carries only a time, because the watcher
-        reads file metadata and cannot say what moved. Named and typed rather than a lambda so
-        the parameter says what arrives -- the port held its vocabulary open for a consumer to
-        choose, and an anonymous argument would hide the choice where it is made.
-        """
-        del change
-        self._start_reading()
-
     def _start_reading(self) -> None:
         self.app.call_next(self._auto_reload)
 
@@ -1030,7 +1026,7 @@ class SessionListingScreen(_ReadsItself, _SessionActionKeys, ChoiceScreen):
         toast every interval; Ctrl+R still reports the failure loudly, because that one *was*
         asked for.
         """
-        if self._read_later() or not self.showing or self.tui.busy:
+        if not self.showing or self.tui.busy or self._reading:
             return
         # Captured *before* the await, compared after: the read belongs to the visit it was
         # issued during, and a visit the owner has since left and returned to is a different
@@ -2064,11 +2060,10 @@ class SessionDetailScreen(_ReadsItself, ChoiceScreen):
         if self._store_watch is None and events is not None:
             self._store_watch = events.subscribe(self._on_store_changed)
 
-    def _on_store_changed(self, change: StoreChanged) -> None:
-        del change
-        self.app.call_next(self._start_reading)
-
     def _start_reading(self) -> None:
+        self.app.call_next(self._read_aside)
+
+    def _read_aside(self) -> None:
         """A worker, so that a slow agent holds up neither a key nor the store's watcher."""
         if self.showing:
             self.run_worker(self._auto_reload(), name="session-page", exit_on_error=False)
@@ -2111,7 +2106,7 @@ class SessionDetailScreen(_ReadsItself, ChoiceScreen):
         Not while the cursor is moving, which is the owner choosing: it is read once the cursor
         rested for one refresh. Quiet, since the owner did not ask for this read.
         """
-        if self._read_later() or not self.showing or self.tui.busy:
+        if not self.showing or self.tui.busy or self._reading:
             return
         held = self._held()
         if held != self._cursor_read:
@@ -2335,7 +2330,7 @@ class SessionDetailScreen(_ReadsItself, ChoiceScreen):
             # Enter approves nothing (DEC-007).
             rest = [key for key, _ in entries].index(PERMISSION_ENTRY)
         acts_on = {
-            **dict.fromkeys(PERMISSION_KEYS, permission),
+            **dict.fromkeys((*PERMISSION_KEYS, *_PERMISSION_FACTS), permission),
             **self._queued_rows,
             "form": form,
             "queue-replace": self._queue_replace,
@@ -2359,7 +2354,8 @@ class SessionDetailScreen(_ReadsItself, ChoiceScreen):
         Facts that only changed their words are reworded in place. Any other change is a new
         fill, so a press already made on a row that is not there any more is dropped (DEC-069).
         A row that kept its words and acts on something else, as Allow does for a second
-        request, loses the cursor: nobody has read what it would act on now.
+        request, loses the cursor: nobody has read what it would act on now. So do the words of
+        a request, since its Allow is a few presses further down.
         """
         choices = self.query_one("#choices", PagedRows)
         changed = {key for key, row in self._drawn.items() if before.get(key) != row}
@@ -2372,7 +2368,10 @@ class SessionDetailScreen(_ReadsItself, ChoiceScreen):
             return
         held, read = self._held(), choices.lines_read
         keys = [key for key, _ in entries]
-        stays = held in keys and (held in FACT_ENTRIES or held not in changed)
+        stays = held in keys and (
+            held not in changed
+            or (held in FACT_ENTRIES and before[held][1] == self._drawn[held][1])
+        )
         self.show_choices(
             entries, focus=choices.has_focus, highlight=keys.index(held) if stays else None
         )
@@ -3684,6 +3683,8 @@ PERMISSION_KEYS = {
 WORK_ENTRIES = ("work.0", "work.1", "work.2")
 """The rows of `session_views.work_lines` and `active_lines`: those of the step, the plan and the
 last activity that there are."""
+
+_PERMISSION_FACTS = (PERMISSION_ENTRY, PERMISSION_GRANT_ENTRY, PERMISSION_HELPER_ENTRY)
 
 FACT_ENTRIES = frozenset(
     {

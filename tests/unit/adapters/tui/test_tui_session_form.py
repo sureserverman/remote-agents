@@ -494,6 +494,20 @@ async def test_words_left_with_tab_are_the_fields_answer() -> None:
     assert sessions.answers == [("frm_tui", {"q0": "both hosts", "q1": "careful"})]
 
 
+async def test_words_kept_for_a_field_are_added_to_not_replaced() -> None:
+    sessions = _Sessions(form=_typed_fields())
+    app = _app(sessions)
+    async with app.run_test() as pilot:
+        await _open(app, pilot)
+        await _type_words(app, pilot, "both hosts")
+        await pilot.press("tab")
+        await pilot.pause()
+        await _type_words(app, pilot, " now")
+        await pilot.press("tab")
+        await pilot.pause()
+        assert "✓ Your own answer: both hosts now" in _rows(app)
+
+
 async def test_words_left_with_the_mouse_are_kept_for_their_own_field() -> None:
     """The press that leaves the box also leaves the field: the words belong to the one typed in."""
     sessions = _Sessions(form=_typed_fields())
