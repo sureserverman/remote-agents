@@ -486,11 +486,13 @@ def _drawn_rows(page) -> dict[str, str]:
     return {unmarked(unpadded(one.text)): one.callback_data for row in page.keyboard for one in row}
 
 
-async def test_a_read_that_fails_keeps_the_answers_given_so_far() -> None:
+@pytest.mark.parametrize("raises", (True, False), ids=("says-so", "answers-none"))
+async def test_a_read_that_fails_keeps_the_answers_given_so_far(raises) -> None:
     sessions = _asks_in_words(
         _choice("q0", "Red", "Blue"), _choice("q1", "Loud", "Quiet", custom=True)
     )
     agent, pages = sessions.agent, AskPhone(sessions).boundary.sessions
+    agent.raises = raises
     await pages._form_open(str(sessions.record.session_id))
     (handle,) = pages.form_progress
     await pages._form_pick(handle, 1)
@@ -513,6 +515,50 @@ async def test_a_read_that_fails_keeps_the_answers_given_so_far() -> None:
     agent.reachable = True
     await pages._form_submit(handle)
     assert [answer for _, answer in agent.told] == [{"q0": "Blue", "q1": "very quiet"}]
+
+
+@pytest.mark.parametrize("raises", (True, False), ids=("says-so", "answers-none"))
+@pytest.mark.parametrize("press", ("_form_submit", "_form_dismiss"))
+async def test_a_read_that_fails_as_the_answer_is_sent_keeps_the_answers(press, raises) -> None:
+    """The form is read once for the page and once more right before the one try."""
+    sessions = _asks_in_words(_choice("q0", "Red"), _choice("q1", "Loud"))
+    agent, pages = sessions.agent, AskPhone(sessions).boundary.sessions
+    agent.raises = raises
+    await pages._form_open(str(sessions.record.session_id))
+    (handle,) = pages.form_progress
+    await pages._form_pick(handle, 0)
+    await pages._form_pick(handle, 0)
+    agent.lost_reads = {agent.form_reads + 2}
+    page = await getattr(pages, press)(handle)
+    assert "could not be read" in page.text and "answers so far are kept" in page.text
+    assert agent.told == [] and "Try again" in _drawn_rows(page)
+    agent.lost_reads = set()
+    assert "<b>Red</b>" in (await pages._form_review(handle)).text
+    await pages._form_submit(handle)
+    assert [answer for _, answer in agent.told] == [{"q0": "Red", "q1": "Loud"}]
+
+
+async def test_an_answer_the_agent_did_not_get_is_told_as_that() -> None:
+    sessions = _asks_in_words(_choice("q0", "Red"), _choice("q1", "Loud"))
+    pages = AskPhone(sessions).boundary.sessions
+
+    async def answer_form(_session_id, _form_id, _answer, *, expected):
+        return AskDelivery.NOT_SENT
+
+    sessions.agent.answer_form = answer_form
+    await pages._form_open(str(sessions.record.session_id))
+    (handle,) = pages.form_progress
+    await pages._form_pick(handle, 0)
+    await pages._form_pick(handle, 0)
+    page = await pages._form_submit(handle)
+    assert "did not reach the agent" in page.text
+
+
+async def test_options_too_long_for_the_card_open_the_question_instead() -> None:
+    """The card would else lose every button to its size."""
+    labels = [f"{n} " + "long words " * 120 for n in range(3)]
+    _, text, buttons = await _bot_page(_asks_in_words(_choice("q0", *labels)))
+    assert "Answer question" in buttons and "Which q0?" in text
 
 
 async def test_a_question_that_cannot_be_read_at_first_is_not_called_answered() -> None:

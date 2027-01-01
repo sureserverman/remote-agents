@@ -108,8 +108,12 @@ class AskingAgent:
         self.form: PendingForm | None = None
         self.served = False
         self.reachable = True
+        #: Whether it raises when it cannot be read. A server control says None instead.
+        self.raises = True
         self.told: list[tuple[str, PermissionAnswer]] = []
         self.failure: Exception | None = None
+        self.form_reads = 0
+        self.lost_reads: set[int] = set()
         self.unread: Exception | None = None
 
     async def pending_permission(self, _session_id) -> PendingPermission | None:
@@ -120,7 +124,9 @@ class AskingAgent:
         return self.pending
 
     async def asking(self, _session_id) -> bool | None:
-        return self.pending is not None
+        if not self.reachable or self.form_reads in self.lost_reads:
+            return None
+        return self.pending is not None or self.form is not None
 
     async def answer_permission(self, _session_id, request_id, answer, *, expected) -> AskDelivery:
         self.told.append((request_id, answer))
@@ -130,9 +136,11 @@ class AskingAgent:
         return AskDelivery.TAKEN
 
     async def pending_form(self, _session_id) -> PendingForm | None:
-        if not self.reachable:
+        self.form_reads += 1
+        reachable = self.reachable and self.form_reads not in self.lost_reads
+        if not reachable and self.raises:
             raise AskUnreadable("gone")
-        return self.form
+        return self.form if reachable else None
 
     async def answer_form(self, _session_id, form_id, answer, *, expected) -> AskDelivery:
         self.told.append((form_id, answer))
@@ -201,6 +209,9 @@ class AskSessions(SessionUseCaseDouble):
 
     async def waiting_form(self, session_id):
         return await self.asking.look_for_form(session_id)
+
+    async def settle_form(self, session_id, expected, answer):
+        return await self.asking.answer_form(session_id, expected, answer)
 
     async def answer_form(self, session_id, _form_id, answer, *, expected=None):
         return await self.asking.answer_form(session_id, expected, answer) is AskOutcome.ANSWERED

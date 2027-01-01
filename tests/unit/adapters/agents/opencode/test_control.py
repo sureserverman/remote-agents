@@ -1056,3 +1056,45 @@ def test_interrupt_all_is_not_confirmed_when_seen_work_did_not_answer(monkeypatc
     address = AgentServerAddress("http://127.0.0.1:9", "pw")
     control = _family_control(address, call)
     assert asyncio.run(control.interrupt_all(session)) is None
+
+
+@pytest.mark.parametrize("lost", (None, "session", "form", "all"))
+async def test_a_lost_request_is_not_the_end_of_a_form_that_was_shown(tmp_path, lost) -> None:
+    """Through the rule the surfaces read by: a server that did not answer once has not said that
+    nothing waits, and one that says so has."""
+    from ask_rule import AGENT, AskStore
+
+    from remote_agents.application.ask_answers import AskAnswering
+    from remote_agents.application.reconcile import SessionLocks
+
+    session = SessionId.new()
+    root = f"/api/session/ses_{session.value.hex}"
+    form = {"id": "frm_1", "fields": [{"key": "q", "type": "string", "options": [{"value": "a"}]}]}
+    waits, failing = [form], set()
+
+    async def call(_method, path, _body):
+        if "all" in failing or path in failing:
+            failing.discard(path)
+            return 0, None
+        if path == f"{root}/form":
+            return 200, {"data": list(waits)}
+        if path == root:
+            return 200, {"id": root}
+        return 200, {"data": {} if path.endswith("/active") else []}
+
+    control = OpenCodeControl(
+        servers=FakeServers(AgentServerAddress("http://127.0.0.1:9", "pw")),
+        activity_directory=tmp_path,
+        api_factory=lambda address: OpenCodeApi(address, call=call),
+    )
+    rule = AskAnswering(AskStore(), SessionLocks(), {AGENT: control}, {})
+    if lost is not None:
+        failing.add({"session": root, "form": f"{root}/form", "all": "all"}[lost])
+    read = await rule.look_for_form(session)
+    assert read.readable == (lost != "all")
+    assert (read.question is not None) == (lost != "all")
+
+    failing.clear()
+    waits.clear()
+    over = await rule.look_for_form(session)
+    assert over.readable and over.question is None

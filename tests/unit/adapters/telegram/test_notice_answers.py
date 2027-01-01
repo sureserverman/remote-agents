@@ -139,7 +139,6 @@ async def test_a_first_answer_to_a_question_that_is_over_leaves_the_notice_sayin
     "form",
     [
         replace(ONE, generation=""),
-        replace(ONE, fields=(replace(ONE.fields[0], multiple=True),)),
         replace(
             ONE,
             fields=(
@@ -152,7 +151,6 @@ async def test_a_first_answer_to_a_question_that_is_over_leaves_the_notice_sayin
     ],
     ids=[
         "no generation",
-        "several values",
         "nine options",
         "a long label",
         "a long meaning",

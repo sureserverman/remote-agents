@@ -170,14 +170,37 @@ class AskAnswering:
 
     async def read_form(self, session_id: SessionId) -> PendingForm | None:
         """The agent's own question that waits now. None for one that could not be read, too."""
-        return (await self.look_for_form(session_id)).question
+        try:
+            return await self._form(session_id)
+        except Exception:
+            return None
 
     async def look_for_form(self, session_id: SessionId) -> AskReading:
-        """`read_form`, and whether it could be read at all."""
+        """`read_form` for a form that was shown, and whether it could be read at all."""
         try:
-            return AskReading(None, question=await self._form(session_id))
-        except Exception:
+            agent = await self._agent(session_id)
+            form = None if agent is None else await self._form_still(agent, session_id)
+        except Exception as error:
+            _LOG.warning(
+                "reading the shown form for %s failed: %s", session_id, type(error).__name__
+            )
             return AskReading(None, readable=False)
+        return AskReading(None, question=form)
+
+    async def _form_still(
+        self, agent: AgentControl | AskAnswers, session_id: SessionId
+    ) -> PendingForm | None:
+        """The form that waits, by an agent that was seen to wait on one. A server control says
+        None for "nothing" and for "could not be read" alike, so it is asked which: one lost
+        request must not pass for the end of a question."""
+        form = await agent.pending_form(session_id)
+        if form is None and agent in self._controls.values():
+            waits = await agent.asking(session_id)
+            if waits is None:
+                raise AskUnreadable("the server did not say whether a question waits")
+            if waits:
+                form = await agent.pending_form(session_id)
+        return form
 
     async def _form(self, session_id: SessionId) -> PendingForm | None:
         try:
@@ -200,7 +223,7 @@ class AskAnswering:
             if agent is None:
                 return AskOutcome.GONE
             try:
-                if await agent.pending_form(session_id) != expected:
+                if await self._form_still(agent, session_id) != expected:
                     return AskOutcome.GONE
             except Exception as error:
                 _LOG.warning(

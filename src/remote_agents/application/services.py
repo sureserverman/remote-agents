@@ -2157,6 +2157,12 @@ class SessionService:
         """`pending_form`, and whether it could be read at all."""
         return await self._asking.look_for_form(session_id)
 
+    async def settle_form(
+        self, session_id: SessionId, expected: PendingForm, answer: dict[str, str] | None
+    ) -> AskOutcome:
+        """The owner's one answer to the form they were shown; None dismisses it."""
+        return await self._asking.answer_form(session_id, expected, answer)
+
     async def answer_form(
         self,
         session_id: SessionId,

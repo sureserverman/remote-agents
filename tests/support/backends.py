@@ -340,6 +340,15 @@ class SessionUseCaseDouble:
     async def waiting_form(self, session_id: object) -> AskReading:
         return AskReading(None, question=await self.pending_form(session_id))
 
+    async def settle_form(self, session_id: object, expected: object, answer: object) -> AskOutcome:
+        """What `answer_form` and `cancel_form` say: one place to model an answered form."""
+        taken = await (
+            self.cancel_form(session_id, expected.form_id, expected=expected)
+            if answer is None
+            else self.answer_form(session_id, expected.form_id, answer, expected=expected)
+        )
+        return AskOutcome.ANSWERED if taken else AskOutcome.UNCONFIRMED
+
     async def pending_form(self, session_id: object) -> None:
         del session_id
         return None
