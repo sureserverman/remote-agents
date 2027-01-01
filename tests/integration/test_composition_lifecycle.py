@@ -1332,6 +1332,8 @@ def test_compose_backend_hands_the_readers_the_declared_ceiling(
     connection = open_database(tmp_path / "sessions.sqlite3")
     try:
         compose_backend(config, connection, paths)
+        records = seen[0].pop("telemetry")
+        assert records._directory == paths.activity_directory / "telemetry"
 
         # Against the literal as well as the config, so this cannot pass by both sides being
         # the same default.
@@ -1385,6 +1387,8 @@ def test_an_unstated_ceiling_never_reaches_the_reader(composed_home, tmp_path, m
     connection = open_database(tmp_path / "sessions.sqlite3")
     try:
         compose_backend(config, connection, paths)
+        records = seen[0].pop("telemetry")
+        assert records._directory == paths.activity_directory / "telemetry"
 
         assert config.claude_context_window_stated is False
         assert seen == [

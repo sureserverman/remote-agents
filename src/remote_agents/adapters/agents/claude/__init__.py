@@ -30,7 +30,7 @@ from remote_agents.ports.provider_descriptor import (
     TrustDialog,
 )
 from remote_agents.ports.screen_check import ScreenCheck
-from remote_agents.ports.session_telemetry import AgentTelemetry
+from remote_agents.ports.session_telemetry import AgentTelemetry, TelemetryRecords
 from remote_agents.ports.turn_interrupt import InterruptKey
 from remote_agents.ports.worktree_store import ProjectWorktreeFolders
 
@@ -77,6 +77,7 @@ def descriptor(
     context_directory: Path | None = None,
     limits_switch: Callable[[], str] | None = None,
     home: Path | None = None,
+    telemetry_records: TelemetryRecords | None = None,
 ) -> ProviderDescriptor:
     """This provider's declared capability set (ARCH-04).
 
@@ -136,6 +137,7 @@ def descriptor(
                 limits_path=limits_path,
                 # Where the same hop keeps each managed session's own context figure (DEC-146).
                 context_directory=context_directory,
+                telemetry=telemetry_records,
             ),
             limits_switch,
             home,

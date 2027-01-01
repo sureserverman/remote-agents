@@ -1068,6 +1068,41 @@ def plan_line(plan: PlanProgress) -> str:
     return f"Plan: {plan.done} of {plan.total} step{'' if plan.total == 1 else 's'} done"
 
 
+_STILL_ACTIVE = timedelta(minutes=10)
+
+
+def last_active_line(at: datetime) -> str | None:
+    """ "Active 4 s ago", or nothing for a time that is too long ago to say that it works.
+
+    An agent says nothing during one long command or answer, so an old time is no sign that it is
+    stuck, and is not drawn as one."""
+    if datetime.now(UTC) - at > _STILL_ACTIVE:
+        return None
+    lasted = age_short(at)
+    return f"Active {lasted[:-1]} {lasted[-1]} ago"
+
+
+async def active_lines(
+    read: Callable[[SessionId], Awaitable[datetime | None]] | None,
+    record: SessionRecord,
+    *,
+    at_work: bool,
+) -> tuple[str, ...]:
+    """When a session's agent last said that it worked, or nothing.
+
+    `at_work` is the page's own word that a turn or its background work runs, and waits for nobody.
+    Total, as `work_lines` is."""
+    if read is None or not at_work or record.state is not SessionState.RUNNING:
+        return ()
+    try:
+        at = await read(record.session_id)
+    except Exception:
+        _LOG.debug("when a session was last active could not be read", exc_info=True)
+        return ()
+    line = None if at is None else last_active_line(at)
+    return () if line is None else (line,)
+
+
 async def work_lines(
     read: Callable[[SessionId], Awaitable[CurrentWork | None]] | None,
     record: SessionRecord,

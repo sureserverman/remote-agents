@@ -8,8 +8,8 @@ and Pi, which write the same JSON themselves:
 
 Either half may be missing. A program that writes it cuts the text to 160 characters first,
 because a file over `_FILE_BYTES` is not read at all. It writes under a name that starts with
-`.pending-` and renames that, because only those are collected when it is killed. Each session
-has one writer.
+`.pending-` and renames that, because only those are collected when it is killed. A session
+has one writer, or two that name the same calls: Claude's hook, and the service for its export.
 
 Nothing a file says is believed as it stands: the text is cleaned and cut again as it is read, and
 a file that makes no sense is no step. The rules of the turn markers (`turn_markers`) hold for

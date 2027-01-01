@@ -138,6 +138,7 @@ from remote_agents.ports.live_permissions import LivePermissionsContext
 from remote_agents.ports.message_route import MessageRouteContext
 from remote_agents.ports.provider_descriptor import ProviderDescriptor
 from remote_agents.ports.session_store import SessionStore
+from remote_agents.ports.session_telemetry import TelemetryRecords
 from remote_agents.ports.terminal import SessionFolderLookup
 from remote_agents.ports.thread_binding import PendingBinding
 from remote_agents.ports.turn_interrupt import (
@@ -509,6 +510,18 @@ def current_work_reader(
             return None
         ended = await turn_ended(str(session_id))
         return None if ended is not None and work.written_at <= ended else work
+
+    return read
+
+
+def last_active_reader(
+    records: TelemetryRecords,
+) -> Callable[[SessionId], Awaitable[datetime | None]]:
+    """When a session's agent last said that it worked, from what its export left."""
+
+    async def read(session_id: SessionId) -> datetime | None:
+        told = await asyncio.to_thread(records.read, str(session_id))
+        return None if told is None else told.at
 
     return read
 
@@ -1198,6 +1211,7 @@ def compose_backend(
             SQLiteActivityStore(connection).newest_turn_end,
             profiles_telling_steps(descriptors),
         ),
+        last_active=last_active_reader(FileTelemetryRecords(paths.activity_directory)),
         mark_at=MappingProxyType(dict(config.mark_at)),
         activity_unreported=_unreported_reader(paths.home, descriptors),
         # Over the same connection as the session store: schedules are domain rows, so a change

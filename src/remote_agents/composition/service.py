@@ -52,7 +52,7 @@ from remote_agents.adapters.agents.registry import (
     thread_watches,
 )
 from remote_agents.adapters.agents.reported_roots import FileReportedRoots
-from remote_agents.adapters.agents.session_telemetry import FileTelemetryRecords
+from remote_agents.adapters.agents.session_telemetry import FileTelemetryRecords, take_events
 from remote_agents.adapters.agents.thread_binding import (
     FileThreadBindings,
 )
@@ -1743,7 +1743,11 @@ def telemetry_receiver(
         key_path=paths.telemetry_key_path,
         port_path=paths.telemetry_port_path,
         reader_for=reader_for,
-        heard=FileTelemetryRecords(paths.activity_directory).add,
+        heard=partial(
+            take_events,
+            FileTelemetryRecords(paths.activity_directory),
+            FileCurrentSteps(paths.activity_directory),
+        ),
     )
 
 

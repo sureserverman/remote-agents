@@ -150,6 +150,7 @@ from remote_agents.adapters.agents.opencode.plugin import (
 from remote_agents.adapters.agents.opencode.usage import OpenCodeUsageReader
 from remote_agents.adapters.agents.pi.hooks import PROVIDER as _PI
 from remote_agents.adapters.agents.pi.usage import PiUsageReader
+from remote_agents.adapters.agents.session_telemetry import FileTelemetryRecords
 from remote_agents.domain.cli_generation import ProgramTable
 from remote_agents.domain.models import ProfileId, ProjectId, SessionId
 from remote_agents.domain.profiles import LaunchPermissions, closed_profiles
@@ -430,6 +431,9 @@ def provider_descriptors(
             context_directory=claude_context_directory,
             limits_switch=switch(claude.LIMITS_SOURCE),
             home=claude_home,
+            telemetry_records=(
+                None if activity_directory is None else FileTelemetryRecords(activity_directory)
+            ),
         ),
         codex.descriptor(),
         opencode.descriptor(

@@ -2351,6 +2351,25 @@ def test_a_plan_is_said_as_how_much_is_done(done: int, total: int, line: str) ->
 
 
 @pytest.mark.parametrize(
+    ("seconds", "line"),
+    [
+        (4.5, "Active 4 s ago"),
+        (-3, "Active 0 s ago"),
+        (125, "Active 2 m ago"),
+        (599, "Active 9 m ago"),
+        (601, None),
+        (86_400, None),
+    ],
+)
+def test_an_agent_was_active_in_the_last_ten_minutes_or_nothing_is_said(
+    seconds: float, line: str | None
+) -> None:
+    from remote_agents.application.session_views import last_active_line
+
+    assert last_active_line(datetime.now(UTC) - timedelta(seconds=seconds)) == line
+
+
+@pytest.mark.parametrize(
     ("spend", "line"),
     [
         (SessionSpend(412_000, 38_000, 1.84), "Used: 412k in, 38k out · $1.84"),

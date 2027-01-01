@@ -22,11 +22,13 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from remote_agents.adapters.agents.turn_markers import _clear_abandoned, _is_real_directory
+from remote_agents.ports.current_step import CurrentStep, CurrentSteps, StepKind
 from remote_agents.ports.private_directory import open_private_directory
 from remote_agents.ports.session_identity import safe_session_id
 from remote_agents.ports.session_telemetry import (
     AgentEvent,
     SessionTelemetry,
+    TelemetryRecords,
     conversation_digest,
 )
 
@@ -36,6 +38,28 @@ _FILE_BYTES = 2048
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _READ = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
 _CREATE = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
+
+
+def take_events(
+    records: TelemetryRecords,
+    steps: CurrentSteps,
+    session_id: str,
+    events: Sequence[AgentEvent],
+) -> None:
+    """Keep what a session's export said, and make a call that runs the session's step.
+
+    An agent's own hook names the command or the file, and the export only the tool. So a step that
+    says more stays, and one that ended before its events came is never begun."""
+    records.add(session_id, events)
+    over = {event.ends for event in events if event.ends}
+    for event in events:
+        if event.ends:
+            steps.clear(session_id, call=event.ends)
+        elif event.begins and event.begins not in over:
+            now = steps.read(session_id)
+            if now is None or now.step is None or now.step.kind is StepKind.TOOL:
+                step = CurrentStep(StepKind.TOOL, event.tool, event.at, event.begins)
+                steps.put(session_id, step)
 
 
 class FileTelemetryRecords:

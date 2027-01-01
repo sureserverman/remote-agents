@@ -8,7 +8,9 @@ from pathlib import Path
 
 import pytest
 
-from remote_agents.adapters.agents.session_telemetry import FileTelemetryRecords
+from remote_agents.adapters.agents.current_steps import FileCurrentSteps
+from remote_agents.adapters.agents.session_telemetry import FileTelemetryRecords, take_events
+from remote_agents.ports.current_step import CurrentStep, PlanProgress, StepKind
 from remote_agents.ports.session_telemetry import AgentEvent
 
 NOW = datetime(2027, 1, 1, 12, tzinfo=UTC)
@@ -99,3 +101,59 @@ def test_a_session_that_ended_leaves_nothing(tmp_path: Path) -> None:
     os.utime(abandoned, (0, 0))
     records.forget_except(frozenset({"s2"}))
     assert [path.name for path in (tmp_path / "telemetry").iterdir()] == ["s2"]
+
+
+class Taken:
+    """What a session's two files say after each batch."""
+
+    def __init__(self, folder: Path) -> None:
+        self.records, self.steps = FileTelemetryRecords(folder), FileCurrentSteps(folder)
+
+    def __call__(self, *events: AgentEvent) -> CurrentStep | None:
+        take_events(self.records, self.steps, "s1", events)
+        work = self.steps.read("s1")
+        return None if work is None else work.step
+
+
+def begins(call: str, tool: str = "Bash", after: int = 0) -> AgentEvent:
+    return told("tool_decision", after=after, tool=tool, begins=call)
+
+
+def ends(call: str) -> AgentEvent:
+    return told("tool_result", tool="Bash", ends=call)
+
+
+def test_a_call_is_the_sessions_step_until_its_result(tmp_path: Path) -> None:
+    take = Taken(tmp_path)
+    step = take(begins("t1", after=5))
+    assert step == CurrentStep(StepKind.TOOL, "Bash", NOW + timedelta(seconds=5), "t1")
+    assert take.records.read("s1").event == "tool_decision"
+    assert take(told("user_prompt")) == step
+    assert take(ends("t1")) is None
+
+
+def test_a_call_that_is_over_already_is_no_step(tmp_path: Path) -> None:
+    take = Taken(tmp_path)
+    assert take(begins("t1"), ends("t1")) is None
+    assert not (tmp_path / "steps").exists()
+
+
+def test_a_result_does_not_clear_another_calls_step_or_the_plan(tmp_path: Path) -> None:
+    take = Taken(tmp_path)
+    take.steps.put("s1", PlanProgress(1, 2))
+    take(begins("t1"), begins("t2", "Read"))
+    assert take(ends("t1")).call == "t2"
+    assert take(ends("t2")) is None
+    assert take.steps.read("s1").plan == PlanProgress(1, 2)
+
+
+@pytest.mark.parametrize("kind", [StepKind.COMMAND, StepKind.FILE, StepKind.HELPER])
+def test_a_step_that_says_more_is_left_alone(tmp_path: Path, kind: StepKind) -> None:
+    """The agent's own hook names the command. The export has only the tool's name."""
+    take = Taken(tmp_path)
+    said = CurrentStep(kind, "make test", NOW, "t1")
+    take.steps.put("s1", said)
+    assert take(begins("t1")) == said
+    assert take(begins("t2")) == said
+    assert take(ends("t2")) == said
+    assert take(ends("t1")) is None

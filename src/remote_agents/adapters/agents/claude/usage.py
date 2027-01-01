@@ -38,6 +38,7 @@ from remote_agents.ports.agent_usage_support import (
     _window,
 )
 from remote_agents.ports.session_identity import safe_session_id
+from remote_agents.ports.session_telemetry import TelemetryRecords
 
 _FUTURE_TOLERANCE = timedelta(seconds=90)
 """How far ahead of this clock a recording may be dated before it is a wrong clock, not news.
@@ -193,6 +194,7 @@ class ClaudeUsageReader:
         context_window: int | None = None,
         context_window_stated: bool = False,
         context_directory: Path | None = None,
+        telemetry: TelemetryRecords | None = None,
         now: object = None,
     ) -> None:
         self._sessions_root = sessions_root or Path.home() / ".claude" / "projects"
@@ -222,6 +224,8 @@ class ClaudeUsageReader:
         Handed in from `ProductionPaths.claude_context_directory`, as `limits_path` is, and for
         the same reason; `None` reads the transcript alone.
         """
+        self._telemetry = telemetry
+        """What the sessions that export their events add up to, or `None` where nothing hears."""
         self._now = now
         self._tokens: dict[Path, _ConversationTokens] = {}
         self._counting = threading.Lock()
@@ -233,7 +237,7 @@ class ClaudeUsageReader:
         spend = None
         if transcript is not None and query.resume_source_id is not None:
             # Only of a conversation that is known: the folder's newest may be another session's.
-            spend = self._spend(transcript, recorded.get("cost_usd"))
+            spend = self._exported(query, self._spend(transcript, recorded.get("cost_usd")))
         if reported is not None:
             windows, stale, _ = self._limits()
             return AgentUsage(
@@ -268,6 +272,29 @@ class ClaudeUsageReader:
             observed_at=_moment(self._now),
             stale_source=stale,
             spend=spend,
+        )
+
+    def _exported(self, query: UsageQuery, written: SessionSpend | None) -> SessionSpend | None:
+        """The export's totals where it heard the whole conversation, or `written`.
+
+        It also counts Claude's own small requests, which no transcript has. So totals below the
+        files' mean that something was missed: the service was stopped, or the conversation is
+        older than the session."""
+        if self._telemetry is None or query.session_id is None:
+            return written
+        told = self._telemetry.read(query.session_id)
+        if told is None or not told.is_of(query.resume_source_id):
+            return written
+        if not told.tokens_in and not told.tokens_out:
+            return written
+        if written is not None and (
+            told.tokens_in < written.tokens_in
+            or told.tokens_out < written.tokens_out
+            or told.cost_usd < (written.cost_usd or 0)
+        ):
+            return written
+        return SessionSpend(
+            told.tokens_in, told.tokens_out, told.cost_usd or None, cost_estimated=True
         )
 
     def _spend(self, transcript: Path, cost: object) -> SessionSpend | None:

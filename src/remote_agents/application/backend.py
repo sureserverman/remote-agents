@@ -41,6 +41,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import TYPE_CHECKING
 
 from remote_agents.application.permission_presets import PermissionChange, PermissionSettings
@@ -277,6 +278,11 @@ class Backend:
     current_work: Callable[[SessionId], Awaitable[CurrentWork | None]] | None = None
     """What a running session's agent is doing now, and how far its plan is, from the agent's own
     events. None for a session that says nothing. Shown on its page and kept nowhere.
+    """
+
+    last_active: Callable[[SessionId], Awaitable[datetime | None]] | None = None
+    """When a session's agent last said that it worked, for one that exports its events, or None.
+    Both surfaces draw it through `session_views.active_lines`.
     """
 
     mark_at: Mapping[str, int] = field(default_factory=dict)

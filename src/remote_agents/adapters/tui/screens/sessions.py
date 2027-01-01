@@ -110,6 +110,7 @@ from remote_agents.application.session_queue import (
 )
 from remote_agents.application.session_views import (
     SessionGit,
+    active_lines,
     agent_said,
     context_line,
     context_mark,
@@ -2142,7 +2143,12 @@ class SessionDetailScreen(ChoiceScreen):
         # A page that asks says no step: the call it would name has not been allowed yet.
         waits_on_owner = asks or not (waits is None and form is None and permission is None)
         busy = turn_running and paused is None and not waits_on_owner
-        doing = await work_lines(self.services.backend.current_work, record, busy=busy)
+        at_work = busy or (paused is not None and not waits_on_owner)
+        backend = self.services.backend
+        doing = (
+            *await work_lines(backend.current_work, record, busy=busy),
+            *await active_lines(backend.last_active, record, at_work=at_work),
+        )
         if not self.showing:
             return
         # The name goes to the header and the state's meaning to the status line. They were
@@ -3514,8 +3520,9 @@ PERMISSION_KEYS = {
 }
 """The rows that answer a drawn permission request, and the answer each sends."""
 
-WORK_ENTRIES = ("work.0", "work.1")
-"""The rows of `session_views.work_lines`: the step, the plan, or the one of them there is."""
+WORK_ENTRIES = ("work.0", "work.1", "work.2")
+"""The rows of `session_views.work_lines` and `active_lines`: those of the step, the plan and the
+last activity that there are."""
 
 FACT_ENTRIES = frozenset(
     {
