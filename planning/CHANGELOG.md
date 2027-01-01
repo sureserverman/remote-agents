@@ -5,18 +5,20 @@
 - **A message to a Codex session waits for the session's permissions.** Codex's daemon forgets them when it
   restarts, and the service sets them again within seconds. Before, a message sent in between ran on Codex's own
   configuration. It now waits up to 15 seconds. After that nothing is sent, and the bot says "this session's
-  permissions are not back yet. Send it again". With no daemon running you get that answer too.
-- A session whose pane has not shown which conversation it runs, and one just started, are still sent to without
-  that wait.
+  permissions are not back yet. Send it again", also when no daemon runs. A message that was already queued
+  is kept and goes later.
+- A session just started, and one whose page says "its conversation is not proven", are still sent to without
+  that wait. Such a message can run on Codex's own configuration.
 - **`/fork` and `/side` work in a Codex session that this service started.** In a session whose mode an earlier
-  version set, pick its mode once more first.
+  version set, pick its mode once more first. A rollover's new session that was given a folder outside its project
+  cannot use them until the rollover ends.
 - **Picking the mode that a Codex session's page already shows sets it again** and says "applied again". Use it
   after you changed the mode by hand in the pane.
-- **A Codex conversation that may be open in another pane says so in the project's history**, before you
-  resume it. Resumed, both panes run with this session's permissions.
-- After a restart of tmux, each Codex session comes back in its own conversation, also where a `codex` you
-  started by hand ran in the same folder. Where a pane may have moved on, nothing is typed into it and the
-  notice says so.
+- **A conversation that Codex's daemon has loaded says so in the project's history**, before you resume it: it
+  may be open in another pane. Resumed, both panes run with this session's permissions.
+- After a restart of tmux, a Codex session whose pane had shown its conversation comes back in that one, also
+  where a `codex` you started by hand ran in the same folder. Where a pane may have moved on, nothing is typed
+  into it and the notice says so.
 - With two Codex sessions in one folder, a conversation that one left and the other opens later now belongs to the
   other, so Interrupt, Allow and Deny reach it.
 - **Compact and a message no longer meet on the bot.** One waits for the other, so Compact does not end the turn

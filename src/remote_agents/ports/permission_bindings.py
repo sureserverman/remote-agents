@@ -64,8 +64,8 @@ class PermissionBindings(Protocol):
         daemon: str | None = None,
     ) -> bool:
         """Record why applying `requested` failed, and under which server (`daemon`, None when
-        unknown). False, and nothing written, when the session asks for another preset by now:
-        that failure is not about what it asks for."""
+        unknown and "" when none could be named). False, and nothing written, when the session asks
+        for another preset by now: that failure is not about what it asks for."""
         ...
 
     async def mark_model_failed(

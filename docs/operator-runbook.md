@@ -730,13 +730,15 @@ forgets them, and the service sets them again within seconds. A message or a `/`
 meanwhile waits up to 15 seconds and then goes once. Two replies mean that nothing was sent:
 
 - *this session's permissions are not back yet. Send it again*: look whether Codex's daemon runs
-  (`codex app-server daemon version`), then send the message again. With no daemon every message gets
-  this answer. A message that was already queued is kept until they are back.
+  (`codex app-server daemon version`), then send the message again. With no daemon every message to
+  a session whose mode was set gets this answer. A message that was already queued is kept until they are back.
 - *this session's permissions could not be set again*: pick the mode on the session's page, then send
   the message again.
 
-A session whose page says that Codex has not yet shown which conversation it runs does not wait. A
-message there can run on Codex's own configuration.
+Two sessions do not wait, and a message there can run on Codex's own configuration: one just started, and
+one whose page says "its conversation is not proven". While the page still says "waiting for an empty, idle
+pane to confirm its conversation", a restarted daemon is waited for. Empty the pane's input, or let its turn
+end, then send the message again.
 
 A `codex` you started by hand in the same folder is never sent anything. OpenAI does not promise this
 way in to a second program, so check it after a Codex update, on Linux only and without spending quota:

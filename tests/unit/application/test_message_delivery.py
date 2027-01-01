@@ -778,6 +778,22 @@ async def test_a_queued_message_lost_to_its_preset_only_at_the_send_is_kept(
     assert relay.pending(session).text == "hello" and presets.taken == []
 
 
+async def test_a_preset_that_failed_with_no_daemon_is_waited_for_on_the_next_one(presets) -> None:
+    """Said at once while there is none, as any failure. The pass tries again on the next."""
+    from remote_agents.domain.profiles import PermissionPreset
+
+    session = await presets.session()
+    assert await presets.bindings.mark_failed(
+        session, "no Codex daemon", requested=PermissionPreset.ASK, daemon=""
+    )
+    presets.daemon = None
+    delivery = await presets.delivery.send(session, "hello")
+    assert delivery.reason is PromptReason.PRESET_FAILED
+    presets.daemon = "daemon-2"
+    delivery = await presets.delivery.send(session, "hello")
+    assert delivery.reason is PromptReason.PRESET_PENDING and presets.taken == []
+
+
 async def test_a_queued_message_whose_preset_failed_is_given_back(presets, tmp_path) -> None:
     from remote_agents.ports.message_relay import RelayOutcome, RelayResult
 

@@ -619,6 +619,29 @@ async def test_a_failure_from_before_a_joint_restart_is_tried_again_on_the_new_d
     )
 
 
+async def test_a_failure_with_no_daemon_is_tried_again_by_a_later_service_on_the_next_one() -> None:
+    """The daemon was killed, so the failure can name none. A service started after the next
+    daemon sees only that one, and must not take the failure for one of its own."""
+    first = Rig(_record(resumed_from=THREAD))
+    first.bindings.pending(SESSION, PermissionPreset.ASK)
+    first.server.identity = None
+    first.server.failures = ["no Codex daemon", "no Codex daemon"]
+    await first.tick()
+    await first.tick()
+    failed = first.bindings.states[SESSION]
+    assert failed.failure == "no Codex daemon"
+
+    later = Rig(_record(resumed_from=THREAD))
+    later.bindings.states[SESSION] = failed
+    later.server.identity = "daemon-B"
+    await later.tick()
+
+    assert later.server.calls == [(THREAD, PermissionPreset.ASK)]
+    assert later.bindings.states[SESSION] == PermissionState(
+        PermissionPreset.ASK, PermissionPreset.ASK, "daemon-B", None
+    )
+
+
 async def test_an_unreadable_identity_on_the_first_look_does_not_retry_a_standing_failure() -> None:
     """The daemon still starting answers no identity once; the failure names daemon-A, and the
     next look's daemon-A is the same one, so nothing is tried again (v0.70.1 release review)."""

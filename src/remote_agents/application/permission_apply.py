@@ -452,7 +452,7 @@ class PresetInPlace:
         if state.failure.startswith(CONVERSATION_REFUSALS):
             return None
         # A failure under an earlier server is tried again by the pass under this one.
-        stands = state.daemon is None or state.daemon == identity
+        stands = state.daemon is None or state.daemon == (identity or "")
         return PromptReason.PRESET_FAILED if stands else PromptReason.PRESET_PENDING
 
 
@@ -943,9 +943,12 @@ class PermissionApplyPass:
         """
         key = str(session_id)
         self._attempts.pop(key, None)
-        if (state.failure, state.daemon) != (reason, identity) and not (
+        # "" says that no server ran, or none could be named: any that does later is another one,
+        # for a later run of the service too.
+        under = identity or ""
+        if (state.failure, state.daemon) != (reason, under) and not (
             await self._bindings.mark_failed(
-                session_id, reason, requested=state.requested, daemon=identity
+                session_id, reason, requested=state.requested, daemon=under
             )
         ):
             self._failed_under.pop(key, None)

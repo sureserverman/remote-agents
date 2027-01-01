@@ -283,8 +283,9 @@ still required before these become canonical.
   - A message is never both sent into a turn and held.
   - One whose fate is unknown is reported as not confirmed and is not sent again.
   - A message that was already held is kept until the permissions are back.
-  - A Codex session whose pane has not proven its conversation, and one just launched, are sent to
-    without that wait: no pick could end it. Such a message may run on Codex's own configuration.
+  - A Codex session just launched, and one whose page says "its conversation is not proven", are sent to
+    without that wait: no pick could end it. Such a message may run on Codex's own configuration. While
+    the pane is still to answer which conversation it shows, a session that had its permissions waits.
   - Only the owner's new message goes into a running turn. A schedule, a nudge, a rollover's first
     line and a message that was already held wait for an idle session.
 - **See also:** [WF-OC-003](opencode-control.md); DEC-099, DEC-104, DEC-203, DEC-207, DEC-208,
