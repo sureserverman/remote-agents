@@ -1,5 +1,27 @@
 # Changelog
 
+## 7.8.0 — 2027-01-01
+
+- **Antigravity 1.6.7 works again.** Antigravity replaces itself, and on 2026-12-31 it became 1.6.7, which 7.7.0
+  cannot read: the Trust button did nothing, permission cards and questions were not known, no `/` command was sent,
+  and a session in Auto mode never took a message. No key was sent to a screen that was not known.
+- **An Antigravity session rolls over with a note**, as the other five agents do. Under "Ask" it asks before it
+  writes the note, and the rollover waits for your answer.
+- **A rollover that meets a usage limit:**
+  - does not type its message a second time when the service died in the middle of typing it;
+  - goes on naming the limit that still holds, when a shorter one was seen in between;
+  - holds once more when the agent stops with no reset named after a dated limit has ended;
+  - counts its 24 hours from its own turn when it is queued behind another session's request.
+- **Planning plugin: "hand this over when Stage 1 is green", typed in chat, is taken at the next gate.** The run no
+  longer looks for a request file that nobody wrote.
+- **Planning plugin: CI runs on a pull request and on a manual run.** Before a release tag the plan starts that run
+  once, waits for it and cites it. A merge, push or tag of a commit that has passed waits for no other. Your own
+  workflow files are not changed.
+- `planning/scripts/switch-install-address.sh` brings Claude, Codex and Grok to the new version in whatever order
+  they are moved, and fails by name when one does not get there. It could leave one on the old version and report
+  success.
+- This repository's own CI no longer starts on a push to `main` or on a tag.
+
 ## 7.7.0 — 2027-01-01
 
 - **An answer reaches the Claude helper agent that asked.** With two helpers asking, a press on the first one's
