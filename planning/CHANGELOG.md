@@ -3,14 +3,15 @@
 ## 7.7.0 — 2027-01-01
 
 - **An answer reaches the Claude helper agent that asked.** With two helpers asking, a press on the first one's
-  question was dropped when the second one asked. Reinstall Claude's hooks with `remote-agents install-agent-hooks`.
+  question was dropped when the second one asked.
 - **A helper's question that the bot cannot show with its buttons no longer holds the helper for 30 seconds.** The
   pane asks after 3 seconds, and the notice says to open the pane.
 - **The console's answer form keeps what you typed** when you leave the field. "Review answers" names a question
   that has no answer yet, and a kept answer is shown on its field.
 - **Down pages through a question that is taller than the list** before it goes to the next row.
 - **An open session page in the console shows a new question by itself.** Its sentences name F5, the key that
-  refreshes. A wait that is a question says "Waiting for your answer", no longer "Approval requested".
+  refreshes. A wait that is known only from the pane's title says "Waiting for your answer", no longer "Approval
+  requested": the title does not say which of the two it is.
 - **The bot's question pages lose less.** An option too long for its button stands in the message. A read that
   fails keeps your answers and says so. A long review is cut to one message, and each cut is marked. A question
   that no page can answer names the pane. An answer that is too long shows the question again.

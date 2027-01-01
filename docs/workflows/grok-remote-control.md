@@ -55,8 +55,8 @@ pair (WF-GROK-002) was measured in `docs/acceptance-grok-pairing.md`.
   not written by this service.
 - **Refusals:**
   - The pane is not idle with an empty composer, or its program is not verified as Grok Build: no
-    key is sent (DEC-177). The file the pane runs is asked for its version: from `/proc` on Linux,
-    from the process table on macOS. A trust or sign-in screen is reported and answered by nothing.
+    key is sent (DEC-177). The file the pane runs is asked for its version: found through `/proc` on
+    Linux and with `lsof` on macOS. A trust or sign-in screen is reported and answered by nothing.
   - The panel's title, switch row, footer or confirmation differs from the one that was read, or
     the expected action is not offered: no action key is pressed; a panel this press opened is
     closed. A panel whose shape changed says so and nothing is pressed; the screen-check recipe is
