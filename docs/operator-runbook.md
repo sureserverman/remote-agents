@@ -1624,7 +1624,8 @@ consent for this one rollover.
    request: *Write a handoff note for a fresh session to
    `<root>/.remote-agents-note-<id>/note.md` … Write only that file, then stop.* Not under
    `.claude/`: Claude asks before it writes there. Antigravity under "Ask" asks before it writes the
-   note anywhere, and the rollover waits for your answer to that card. The row reads *rollover with a note · waiting for this session to be idle*, then
+   note anywhere, and the rollover waits for your answer to that card (measured in
+   `docs/acceptance-agy-note-rollover.md`). The row reads *rollover with a note · waiting for this session to be idle*, then
    *… waiting for the session's note*.
 2. Once the note is there and the session is idle again, a fresh session of the same agent
    starts in the same folder (through the usual trust and permission steps) and is typed one

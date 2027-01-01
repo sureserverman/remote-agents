@@ -164,14 +164,19 @@ qualification remains an independent final gate.
      A hold with a reset ends early only when the limit-lift pass decided the session's stop.
      One with no reset ends when newer activity replaces the stop, and after 5 hours at most:
      nothing says when such a limit lifts, so the rollover goes on and the agent's answer tells.
-     A step holds once for such a stop, and again only after its message was typed again.
+     A step holds once for such a stop, also for one that comes after a dated hold of that step
+     has ended, and again only after its message was typed again.
+     Where a sooner reset was noted after a later one that still stands, the later one is noted
+     again: the row names the limit that still holds, and the wait counts from it.
      A session stopped while it writes its handoff or note is not typed the request again: the
      limit resume's "carry on" restarts it. With "resume after a limit" off, or for an agent
      whose limit stops are not read, the owner does, or the request ends unanswered.
      A successor that answered the adoption command with a limit has the command typed again
      once per hold, a minute after the reset, whatever the "resume after a limit" switch says:
      only while neither session works, never over a draft or into a dialog, and never by a
-     process that finds the typing begun by another. Its adoption wait counts from that
+     process that finds the typing begun by another. Such an unfinished typing is given up as
+     unconfirmed before any new hold is noted, and a typing that may have landed is the step's
+     last, whatever holds come after it. Its adoption wait counts from that
      typing. It gets no "carry on" meanwhile, and the predecessor gets none from the moment its
      handoff is taken.
      Every idle check of the predecessor reads the screen first; when it reads busy, the
@@ -225,7 +230,11 @@ qualification remains an independent final gate.
 - **Invariants:** No prose-based destination guessing, raw launch arguments, daemon-starter
   fallback, force stop or automatic trust approval. Uncertainty never authorizes a second launch;
   only the owner's Retry rollover relaunches a handoff, and only one no session answered.
-- **Last verified:** 2026-12-30 on branch `rollover-limit`, for the hold behind a usage limit and
+- **Last verified:** 2027-01-01 on branch `agent-state` (agent-state Sub-plan 7, Tasks 1.1 to 1.3),
+  for the unfinished typing, the hold noted again and the stop with no reset after a dated hold:
+  `tests/unit/application/test_rollover_pass.py` and
+  `tests/integration/test_rollover_across_a_limit.py`. None of the three was seen live. Was:
+  2026-12-30 on branch `rollover-limit`, for the hold behind a usage limit and
   the second typing: `tests/integration/test_rollover_across_a_limit.py`, the replay of the
   2026-12-29 incident in `tests/integration/test_rollover_incidents.py`, and a real tmux pane
   with a stand-in agent in `tests/live/test_rollover_across_a_limit_live.py`. Was: 2026-12-29 on branch `backlog-sweep` (Sub-plan 7, Tasks 1.1, 1.2 and 3.1):
@@ -339,12 +348,20 @@ qualification remains an independent final gate.
   3. Withdraw only that correlated request from its frozen source channel. Compare before
      removal so an old cleanup cannot unlink a different newer live request.
   4. Recover cleanup after interruption from the durable terminal outcome.
+  A request that no handoff and no finished envelope answers is given up as
+  `request-unanswered` after 24 hours, not counting a usage limit that held the session. The
+  hours count from the press. One handoff root has one request slot: a request queued behind
+  another session's counts them from its own turn, and its row says "waiting for another
+  session's request" until then (DEC-119).
 - **Postconditions:** The matching completed workflow no longer occupies the request
   slot; both surfaces show the finished outcome. No successor is created and no pane is stopped.
 - **Side effects:** One terminal routing outcome and removal of matching bounded request files.
 - **Invariants:** Sub-plan completion alone never declares the master finished. No open
   request is silently answered by a stale completion signal.
-- **Last verified:** 2026-12-29 (list of rollable agents updated for Pi and Antigravity under
+- **Last verified:** 2027-01-01 on branch `agent-state` (agent-state Sub-plan 7, Task 1.4), for a
+  queued request's wait: `tests/unit/application/test_rollover_pass.py`,
+  `tests/unit/application/test_rollover_destinations.py` and
+  `tests/integration/test_cross_project_rollover.py`. Was: 2026-12-29 (list of rollable agents updated for Pi and Antigravity under
   Sub-plan 7; the steps remain the 2026-10-29 verification against RA `902f2a9a`, including
   source implementation `97ff2bcc`, and the built writer: composed finished-request,
   correlation, cleanup and interrupted-cleanup cases). These are source checks, not native
