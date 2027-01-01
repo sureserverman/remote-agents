@@ -148,7 +148,8 @@ def test_the_skip_count_is_fully_accounted_for() -> None:
     # Task 4.3), declared by Grok alone and driven by its own unit tests.
     # 87 -> 92 on 2027-01-01: `last_answer` joined the capability set (agent-state Sub-plan 3 Task
     # 4.1), declared by Codex. No kit test drives it -- each reader's own tests do.
-    assert expected_skips() == 92, (
+    # 92 -> 91 the same day: OpenCode declared its reader (Task 4.2).
+    assert expected_skips() == 91, (
         "the kit's skip budget changed; re-derive the gate's grep expectation from this "
         "number rather than editing either side alone"
     )

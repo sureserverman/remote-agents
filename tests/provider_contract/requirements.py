@@ -196,7 +196,7 @@ DECLARATIONS: dict[str, dict[str, tuple[Requirement, str]]] = {
         ),
         "message_route": (SUPPORTED, "a prompt posted to its server, measured 2026-12-29"),
         "compact": (SUPPORTED, "`POST …/compact` on its server, measured 2026-12-30"),
-        "last_answer": (UNSUPPORTED, "the bot shows its pane's screen"),
+        "last_answer": (SUPPORTED, "its server's messages, measured 2027-01-01"),
         "thread_watch": (UNSUPPORTED, "its plugin tells turns and asks as events"),
         "standing_card": (UNSUPPORTED, "reports no other ask while one question waits"),
     },

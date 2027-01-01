@@ -7,15 +7,20 @@ folder, not in a row of the store, not in a line of the log.
 from __future__ import annotations
 
 import contextlib
+import json
 import logging
+import threading
 from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
 from codex_daemon import THREAD, AnsweringDaemon, _client, refused, said, turn
 
 from remote_agents.adapters.agents.codex.last_answer import CodexLastAnswer
+from remote_agents.adapters.agents.opencode.control import OpenCodeControl
+from remote_agents.adapters.agents.opencode.last_answer import OpenCodeLastAnswer
 from remote_agents.adapters.agents.registry import provider_descriptors
 from remote_agents.adapters.sqlite.database import open_database
 from remote_agents.adapters.sqlite.migrations import MIGRATIONS
@@ -29,6 +34,7 @@ from remote_agents.domain.models import (
     SessionRecord,
     SessionState,
 )
+from remote_agents.ports.agent_server import AgentServerAddress
 from remote_agents.ports.last_answer import AnswerState, LastAnswerReader
 
 _MARKER = "zq-answer-91ab04-never-kept"
@@ -50,9 +56,51 @@ async def _codex(*, refuses: bool) -> AsyncIterator[LastAnswerReader]:
         yield CodexLastAnswer(_client(daemon.path)[0], proven, title)
 
 
+@contextlib.asynccontextmanager
+async def _opencode(*, refuses: bool) -> AsyncIterator[LastAnswerReader]:
+    """Over a real server on this computer, since it is the client's own read that is looked at."""
+    content = [{"type": "text", "text": _MARKER}]
+    page = {"data": [{"type": "assistant", "finish": "stop", "content": content}]}
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_: object) -> None:
+            pass
+
+        def do_GET(self) -> None:
+            path = self.path.partition("?")[0]
+            told = {"data": [{"id": "ses_own", "title": "Fix the tabs"}]}
+            if path.endswith("/message"):
+                told = {"message": _MARKER} if refuses else page
+            elif path != "/api/session":
+                told = {"data": {"title": "Fix the tabs"}}
+            body = json.dumps(told).encode()
+            self.send_response(500 if refuses else 200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    class Servers:
+        async def address(self, _session: SessionId) -> AgentServerAddress:
+            return AgentServerAddress(f"http://127.0.0.1:{server.server_port}", "pw")
+
+        async def conversation(self, _session: SessionId) -> str:
+            return "ses_own"
+
+    async def title(_session: SessionId) -> str:
+        return "OC | Fix the tabs"
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            yield OpenCodeLastAnswer(OpenCodeControl(Servers()), title)
+        finally:
+            server.shutdown()
+
+
 #: Each agent whose answer is read, over a stand-in whose last answer, or refusal, holds the marker.
 _READERS: dict[str, Callable[..., contextlib.AbstractAsyncContextManager[LastAnswerReader]]] = {
     "codex": _codex,
+    "opencode": _opencode,
 }
 
 

@@ -43,6 +43,9 @@ QUIET_SECONDS = 0.3
 #: a turn of its own.
 INTERRUPT_AGAIN_SECONDS = 1.0
 
+#: What ten messages may weigh. Ten were 77 KB, and one answer of 1.2 million characters 1.2 MB.
+_MAX_PAGE_BYTES = 16 * 1024 * 1024
+
 #: How many sessions one search by title may answer.
 SEARCH_LIMIT = 100
 
@@ -188,6 +191,26 @@ class OpenCodeApi:
         if not all(isinstance(row, Mapping) and isinstance(row.get("id"), str) for row in data):
             return None
         return [(row["id"], row.get("title")) for row in data]
+
+    async def messages(
+        self, conversation: str, cursor: str | None = None
+    ) -> tuple[int, list[Mapping[str, Any]] | None, str | None]:
+        """Ten messages of a session, the newest first, as (status, messages, the next cursor).
+        The messages are None when they could not be read. A cursor carries the order with it."""
+        at = "order=desc" if cursor is None else f"cursor={quote(cursor, safe='')}"
+        status, document = await self._request(
+            "GET", f"/api/session/{conversation}/message?limit=10&{at}", max_bytes=_MAX_PAGE_BYTES
+        )
+        data = document.get("data") if isinstance(document, Mapping) else None
+        if status != 200 or not isinstance(data, list):
+            return status, None, None
+        after = document.get("cursor")
+        following = after.get("next") if isinstance(after, Mapping) else None
+        return (
+            status,
+            [each for each in data if isinstance(each, Mapping)],
+            following if isinstance(following, str) and following else None,
+        )
 
     async def permission_rules(self, conversation: str) -> tuple[int, list[object] | None]:
         """This session's own permission rules, as (status, rules); None when it has none.

@@ -39,7 +39,7 @@ from remote_agents.ports.message_route import (
 )
 from remote_agents.ports.terminal import PromptDelivery, PromptOutcome, PromptReason
 
-_TITLE_PREFIX = "OC | "
+TITLE_PREFIX = "OC | "
 _CUT_MARK = "…"
 _CUT_AT_LEAST = 20
 """A title past 40 characters is drawn as its first 37 and the mark. Counted in UTF-16 units
@@ -233,9 +233,9 @@ def _only_match(
 
 def _shows(shown: str, title: str) -> bool:
     """Whether a pane titled `shown` shows a conversation titled `title`."""
-    if not shown.startswith(_TITLE_PREFIX):
+    if not shown.startswith(TITLE_PREFIX):
         return False
-    drawn, whole = _flat(shown.removeprefix(_TITLE_PREFIX)), _flat(title)
+    drawn, whole = _flat(shown.removeprefix(TITLE_PREFIX)), _flat(title)
     if drawn == whole:
         return True
     cut = len(drawn) > _CUT_AT_LEAST and drawn.endswith(_CUT_MARK)
