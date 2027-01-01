@@ -24,6 +24,7 @@ from remote_agents.adapters.agents.registry import provider_descriptors
 from remote_agents.adapters.telegram.service import build_private_bot
 from remote_agents.adapters.tui.app import RemoteAgentsTui
 from remote_agents.adapters.tui.context import TuiContext
+from remote_agents.adapters.tui.keys import name_refresh_key
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.services import SessionService
 from remote_agents.application.session_actions import (
@@ -286,7 +287,9 @@ async def test_nothing_is_offered_with_no_declaration_or_no_turn(surface, drive)
 async def test_each_outcome_is_said_in_the_shared_words(surface, drive, outcome) -> None:
     turn = _Agent(outcome)
     _labels, said = await drive(_Sessions(STRANGER, "its own", turn), press=True)
-    assert interrupt_sentence(outcome) in said, surface
+    sentence = interrupt_sentence(outcome)
+    # The same words; the console names its key where they say to refresh.
+    assert (name_refresh_key(sentence) if surface == "tui" else sentence) in said, surface
 
 
 @pytest.mark.parametrize("surface,drive", SURFACES)

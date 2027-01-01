@@ -25,7 +25,7 @@ from textual.widget import Widget
 from textual.widgets import Footer, Header, Input, OptionList, Static, TextArea
 from textual.widgets.option_list import Option
 
-from remote_agents.adapters.tui.keys import BAR_KEYS
+from remote_agents.adapters.tui.keys import BAR_KEYS, name_refresh_key
 from remote_agents.adapters.tui.model import _BACK, _EMPTY
 from remote_agents.adapters.tui.screens.confirm import ForceConfirmModal
 from remote_agents.application.session_actions import (
@@ -314,6 +314,17 @@ class PagedRows(OptionList):
             return None
         first = self._index_to_line[row]
         return first, first + self._heights[row] - view
+
+    @property
+    def lines_read(self) -> int:
+        """How far into a tall row the list is scrolled, in lines; 0 for a row that fits."""
+        place = self._tall_row()
+        return 0 if place is None else max(0, self.scroll_offset.y - place[0])
+
+    def read_on(self, key: str, lines: int) -> None:
+        """Return to *lines* into the row *key* after a refill, if the cursor is still on it."""
+        if held_option_id(self) == key and (place := self._tall_row()) is not None:
+            self._show_line(min(place[0] + lines, place[1]))
 
     def _show_line(self, line: int) -> None:
         self.scroll_to(y=line, animate=False, force=True, immediate=True)
@@ -1101,6 +1112,8 @@ class ChoiceScreen(Screen[None]):
         if "\n" in plain:
             _LOG.warning("a multi-line status was truncated to its first line: %r", plain)
             text = plain.split("\n", 1)[0]
+        if isinstance(text, str):
+            text = name_refresh_key(text)
         region = self.query_one("#status", Static)
         region.set_class(not (text if isinstance(text, str) else text.plain), "-empty")
         region.set_class(severity == "error", "-error")

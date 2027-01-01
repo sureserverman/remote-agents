@@ -35,6 +35,7 @@ from remote_agents.adapters.tui.screens.base import (
     AGE_TICK_SECONDS,
     NEVER_EMPTY,
     ChoiceScreen,
+    PagedRows,
     held_option_id,
     row_width,
 )
@@ -672,7 +673,30 @@ class _SessionActionKeys:
         await perform_row_remote_control(session_value, screen=self)
 
 
-class SessionListingScreen(_SessionActionKeys, ChoiceScreen):
+class _ReadsItself:
+    """One quiet read at a time, and one more for a change that came while it read.
+
+    That change is too late for the read under way, and nothing else would say it again for a
+    minute: a session went on reading `running` after its wait was stored (BL-232).
+    """
+
+    _reading = False
+    _missed = False
+
+    def _read_later(self) -> bool:
+        """Whether a read is under way; if so another follows it."""
+        self._missed = self._reading
+        return self._reading
+
+    def _read_ended(self) -> None:
+        self._reading = False
+        if self._missed:
+            self._missed = False
+            if self.showing:
+                self._start_reading()
+
+
+class SessionListingScreen(_ReadsItself, _SessionActionKeys, ChoiceScreen):
     """Every managed session, including ones this process never launched.
 
     The one position in this surface whose answer goes stale with nobody touching it: the
@@ -743,8 +767,6 @@ class SessionListingScreen(_SessionActionKeys, ChoiceScreen):
         #: listening. Held rather than re-derived because `Unsubscribe` is the only handle the
         #: port hands back -- there is no "am I subscribed" to ask.
         self._store_watch: Unsubscribe | None = None
-        #: Whether a listing read is already in flight on this screen, keyed or scheduled.
-        self._reading = False
         #: Which *visit* to this screen is current. Bumped every time the owner returns to it,
         #: and compared by `_auto_reload` across its await — see that method and `_visiting`.
         #: `showing` cannot answer this, because it is `True` again on the way back.
@@ -850,7 +872,7 @@ class SessionListingScreen(_SessionActionKeys, ChoiceScreen):
             _LOG.debug("the session context gauges could not be seeded", exc_info=True)
             return
         finally:
-            self._reading = False
+            self._read_ended()
         if visiting != self._visit or filled != self._resting_generation:
             return
         self._draw_listing(records, keep_cursor=True)
@@ -884,6 +906,9 @@ class SessionListingScreen(_SessionActionKeys, ChoiceScreen):
         choose, and an anonymous argument would hide the choice where it is made.
         """
         del change
+        self._start_reading()
+
+    def _start_reading(self) -> None:
         self.app.call_next(self._auto_reload)
 
     def _stop_watching_the_store(self) -> None:
@@ -1005,7 +1030,7 @@ class SessionListingScreen(_SessionActionKeys, ChoiceScreen):
         toast every interval; Ctrl+R still reports the failure loudly, because that one *was*
         asked for.
         """
-        if not self.showing or self.tui.busy or self._reading:
+        if self._read_later() or not self.showing or self.tui.busy:
             return
         # Captured *before* the await, compared after: the read belongs to the visit it was
         # issued during, and a visit the owner has since left and returned to is a different
@@ -1019,7 +1044,7 @@ class SessionListingScreen(_SessionActionKeys, ChoiceScreen):
             _LOG.warning("the background session re-read failed", exc_info=True)
             return
         finally:
-            self._reading = False
+            self._read_ended()
         if visiting != self._visit:
             return
         self._draw_listing(records, keep_cursor=True)
@@ -1119,7 +1144,7 @@ class SessionListingScreen(_SessionActionKeys, ChoiceScreen):
             self.tui.report_store_failure(error, self)
             return
         finally:
-            self._reading = False
+            self._read_ended()
         self._draw_listing(records, rest_on_nothing=rest_on_nothing, keep_cursor=keep_cursor)
 
     def draw_failure_rows(self, entries: tuple[tuple[str, str | Content], ...]) -> None:
@@ -1955,7 +1980,7 @@ class SessionsPaneScreen(SessionListingScreen):
         await self.tui.show_detail(key)
 
 
-class SessionDetailScreen(ChoiceScreen):
+class SessionDetailScreen(_ReadsItself, ChoiceScreen):
     """One session's state, what it means, and the actions the policy allows on it."""
 
     #: always at least Back, plus whatever the policy allows.
@@ -1990,6 +2015,15 @@ class SessionDetailScreen(ChoiceScreen):
         #: that has since been replaced. None when no row was drawn.
         self._interrupt_started: object | None = None
         self._interrupt_all_expected: tuple[str, ...] | None = None
+        #: The rows last drawn: each one's words, and what a press on it would act on.
+        self._drawn: dict[str, tuple[str, object]] = {}
+        self._draws = 0
+        #: The status line this page wrote, so a result written over it since is left there.
+        self._status_drawn = ""
+        #: Where the cursor was when the page last read itself.
+        self._cursor_read: str | None = None
+        self._auto: Timer | None = None
+        self._store_watch: Unsubscribe | None = None
 
     position = "SESSION_DETAIL"
 
@@ -2022,11 +2056,81 @@ class SessionDetailScreen(ChoiceScreen):
             await self.tui.load_sessions(panes=False)
         except Exception:
             _LOG.debug("the session's readiness could not be read again", exc_info=True)
-        await self.on_reveal()
+        await self.render_detail(keep_cursor=True)
+
+    def _watch_the_store(self) -> None:
+        """Read again when the store changes, as the sessions list does. Idempotent."""
+        events = self.services.backend.state_events
+        if self._store_watch is None and events is not None:
+            self._store_watch = events.subscribe(self._on_store_changed)
+
+    def _on_store_changed(self, change: StoreChanged) -> None:
+        del change
+        self.app.call_next(self._start_reading)
+
+    def _start_reading(self) -> None:
+        """A worker, so that a slow agent holds up neither a key nor the store's watcher."""
+        if self.showing:
+            self.run_worker(self._auto_reload(), name="session-page", exit_on_error=False)
+
+    def _stop_watching_the_store(self) -> None:
+        if self._store_watch is not None:
+            self._store_watch()
+            self._store_watch = None
+
+    def on_unmount(self) -> None:
+        self._stop_watching_the_store()
+
+    def on_screen_suspend(self) -> None:
+        """Read nothing for a page that something covers."""
+        super().on_screen_suspend()
+        if self._auto is not None:
+            self._auto.pause()
+        self._stop_watching_the_store()
+
+    def on_screen_resume(self) -> None:
+        super().on_screen_resume()
+        if self._auto is not None:
+            self._auto.resume()
+            self._watch_the_store()
+
+    def _held(self) -> str | None:
+        return held_option_id(self.query_one("#choices", OptionList))
+
+    def _place(self) -> tuple[int, int, str | None]:
+        """What was last drawn here, and the row the cursor is on."""
+        return self._draws, self._resting_generation, self._held()
+
+    def _overtaken(self, began: tuple[int, int, str | None] | None) -> bool:
+        """Whether the owner acted, or the page was drawn, since a quiet read began."""
+        return not self.showing or self.tui.busy or self._place() != began
+
+    async def _auto_reload(self) -> None:
+        """Read the page again by itself: a question that came while it is open is drawn (BL-228).
+
+        Not while the cursor is moving, which is the owner choosing: it is read once the cursor
+        rested for one refresh. Quiet, since the owner did not ask for this read.
+        """
+        if self._read_later() or not self.showing or self.tui.busy:
+            return
+        held = self._held()
+        if held != self._cursor_read:
+            self._cursor_read = held
+            return
+        self._reading = True
+        try:
+            await self.render_detail(keep_cursor=True, background=True)
+        except Exception:
+            _LOG.warning("the background read of the session failed", exc_info=True)
+        finally:
+            self._read_ended()
 
     async def populate(self) -> None:
         self.hide_entry()
         await self.render_detail()
+        if self._auto is None:
+            self._auto = self.set_interval(_SESSIONS_AUTO_REFRESH, self._auto_reload)
+            self._watch_the_store()
         # Read and cleared in one step, before anything can act on it.
         action, self._opening_action = self._opening_action, None
         if action is None:
@@ -2097,20 +2201,31 @@ class SessionDetailScreen(ChoiceScreen):
         """
         await self.render_detail()
 
-    async def render_detail(self, *, resting: bool = True) -> None:
+    async def render_detail(
+        self, *, resting: bool = True, keep_cursor: bool = False, background: bool = False
+    ) -> None:
         """Show the session's state, re-read from the shared store.
 
         `resting=False` after a press that acted here: its row may be gone, so a second quick
         press must find no row under the cursor (`show_choices`, `highlight=None`).
 
+        `keep_cursor` leaves the cursor on its row, or on nothing where that row now means
+        something else. `background` is a read nobody asked for: it reports no failure, and it
+        draws nothing once the owner did something while it read.
+
         The record is looked up again rather than trusted from the list: the store has two
         writers, so a session can be stopped elsewhere while this list is on screen.
         """
         tui = self.tui
+        began = self._place() if background else None
         try:
             record = await tui.current_record(self.session_value)
         except Exception as error:
+            if background:
+                raise
             tui.report_store_failure(error, self)
+            return
+        if background and self._overtaken(began):
             return
         if record is None:
             self.show_choices(((_BACK, "Back"),))
@@ -2131,7 +2246,6 @@ class SessionDetailScreen(ChoiceScreen):
         # that did not answer is not waited for twice.
         asked = permission is None and reading.readable
         form = await self._pending_form(record) if asked else None
-        self._permission_shown = permission
         queued = await self._queued(record)
         turn_running, turn_started = await self._turn(record)
         family_running = await self._family_at_work(record)
@@ -2149,14 +2263,6 @@ class SessionDetailScreen(ChoiceScreen):
             *await work_lines(backend.current_work, record, busy=busy),
             *await active_lines(backend.last_active, record, at_work=at_work),
         )
-        if not self.showing:
-            return
-        # The name goes to the header and the state's meaning to the status line. They were
-        # three lines in one region, and the first of them — the session's own name — is the
-        # part that was true of the whole position rather than of any moment in it, which is
-        # exactly the split the breadcrumb exists to take.
-        self._display = record.display.rendered
-        self.show_breadcrumb()
         permission_fact = ""
         settings = self.services.backend.permission_presets
         if settings is not None and record.profile_id in settings.profiles:
@@ -2178,6 +2284,16 @@ class SessionDetailScreen(ChoiceScreen):
             except Exception:
                 _LOG.exception("the launch permission snapshot could not be read")
                 permission_fact = " Launch permissions: snapshot unavailable."
+        # Nothing below waits: what a press acts on changes together with the rows that say it.
+        if not self.showing or (background and self._overtaken(began)):
+            return
+        self._permission_shown = permission
+        # The name goes to the header and the state's meaning to the status line. They were
+        # three lines in one region, and the first of them — the session's own name — is the
+        # part that was true of the whole position rather than of any moment in it, which is
+        # exactly the split the breadcrumb exists to take.
+        self._display = record.display.rendered
+        self.show_breadcrumb()
         if record.state is not SessionState.RUNNING:
             paused = None
         # A question is explained before the pause it may be asked in; the pause is said either way.
@@ -2185,11 +2301,13 @@ class SessionDetailScreen(ChoiceScreen):
         if asks or paused is None:
             meaning.insert(0, explain_state(record.state, record.orphan_provenance, waiting=asks))
         word = state_word(record.state, None, waiting=asks, paused=paused is not None)
-        self.set_status(
-            f"State: {word}. {' '.join(meaning)}"
-            + (f" {STUCK_PANE} {RECONNECT_WARNING}" if stuck else "")
-            + permission_fact
-        )
+        if not background or self._status_text() == self._status_drawn:
+            self.set_status(
+                f"State: {word}. {' '.join(meaning)}"
+                + (f" {STUCK_PANE} {RECONNECT_WARNING}" if stuck else "")
+                + permission_fact
+            )
+            self._status_drawn = self._status_text()
         entries = self.detail_entries(
             record,
             rollover,
@@ -2216,7 +2334,50 @@ class SessionDetailScreen(ChoiceScreen):
             # On the request, not on its Allow: the page opens at the request's top, and a first
             # Enter approves nothing (DEC-007).
             rest = [key for key, _ in entries].index(PERMISSION_ENTRY)
-        self.show_choices(entries, highlight=rest if resting else None)
+        acts_on = {
+            **dict.fromkeys(PERMISSION_KEYS, permission),
+            **self._queued_rows,
+            "form": form,
+            "queue-replace": self._queue_replace,
+            INTERRUPT: self._interrupt_started,
+            INTERRUPT_ALL: self._interrupt_all_expected,
+        }
+        before = self._drawn
+        self._draws += 1
+        self._drawn = {key: (str(words), acts_on.get(key)) for key, words in entries}
+        if keep_cursor:
+            self._redraw(entries, before)
+        else:
+            self.show_choices(entries, highlight=rest if resting else None)
+        self._cursor_read = self._held()
+
+    def _redraw(
+        self, entries: tuple[tuple[str, str | Content], ...], before: dict[str, tuple[str, object]]
+    ) -> None:
+        """Draw *entries* and leave the cursor on its row, where that row still means the same.
+
+        Facts that only changed their words are reworded in place. Any other change is a new
+        fill, so a press already made on a row that is not there any more is dropped (DEC-069).
+        A row that kept its words and acts on something else, as Allow does for a second
+        request, loses the cursor: nobody has read what it would act on now.
+        """
+        choices = self.query_one("#choices", PagedRows)
+        changed = {key for key, row in self._drawn.items() if before.get(key) != row}
+        if [option.id for option in choices.options] == list(self._drawn) and (
+            changed <= FACT_ENTRIES
+        ):
+            for key, words in entries:
+                if key in changed:
+                    choices.replace_option_prompt(key, words)
+            return
+        held, read = self._held(), choices.lines_read
+        keys = [key for key, _ in entries]
+        stays = held in keys and (held in FACT_ENTRIES or held not in changed)
+        self.show_choices(
+            entries, focus=choices.has_focus, highlight=keys.index(held) if stays else None
+        )
+        if stays and read and held not in changed:
+            self.call_after_refresh(choices.read_on, held, read)
 
     async def _context_facts(
         self, record: SessionRecord

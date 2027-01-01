@@ -30,7 +30,9 @@ from remote_agents.domain.models import (
 from remote_agents.ports.agent_control import PendingPermission, PermissionAnswer
 
 _EXISTING = CatalogProject("opaque-existing", "existing", "infra", "Registered")
-_CHANGED = "The request changed since this was shown. Nothing was sent. Refresh the session."
+_CHANGED = (
+    "The request changed since this was shown. Nothing was sent. Press F5 to refresh the session."
+)
 
 
 def _record() -> SessionRecord:

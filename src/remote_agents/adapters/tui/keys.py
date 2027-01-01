@@ -91,6 +91,20 @@ FUNCTION_KEYS: tuple[FunctionKey, ...] = (
 )
 
 
+_REFRESH_KEY = next(entry.key for entry in FUNCTION_KEYS if entry.action == "refresh").upper()
+
+
+def name_refresh_key(sentence: str) -> str:
+    """*sentence*, saying which key refreshes where it says to.
+
+    The sentences of `application/` are both surfaces' own, and the bot has a button where the
+    console has a key, so the key is named here, on the way to this screen.
+    """
+    return sentence.replace(
+        "Refresh the session", f"Press {_REFRESH_KEY} to refresh the session"
+    ).replace("Refresh and try again", f"Press {_REFRESH_KEY} to refresh, and try again")
+
+
 #: F11 as the console's status bar draws it: dim, labelled, and **bound nowhere** (DEC-093).
 #:
 #: Drawn so the owner reading `F10 close console  F12 projects` does not wonder where 11 went;

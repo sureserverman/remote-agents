@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import ast
 import asyncio
+import re
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 from backends import SessionUseCaseDouble, backend_for
@@ -13,8 +16,11 @@ from tui_feedback import announcements, breadcrumb
 from tui_feedback import status as _status
 from tui_positions import position, until_asked
 
+import remote_agents
 from remote_agents.adapters.tui.app import RemoteAgentsTui
 from remote_agents.adapters.tui.context import TuiContext
+from remote_agents.adapters.tui.keys import name_refresh_key
+from remote_agents.adapters.tui.screens import sessions as sessions_screens
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_catalog import CatalogProject
 from remote_agents.application.session_actions import explain_state
@@ -28,6 +34,7 @@ from remote_agents.domain.models import (
     SessionState,
 )
 from remote_agents.domain.remote_control import RemoteControlState
+from remote_agents.ports.agent_control import PendingPermission
 from remote_agents.ports.agent_usage import AgentUsage, SessionSpend
 
 _EXISTING = CatalogProject("opaque-existing", "existing", "infra", "Registered")
@@ -56,6 +63,17 @@ class _Listing(SessionUseCaseDouble):
     #: never reaches `current_record`, so this is how a test tells "refused" from "issued
     #: and failed" without reaching into the surface's internals.
     reads: int = 0
+    #: What the session is blocked on, as its agent says it now.
+    pending: PendingPermission | None = None
+    #: Held open by a test that lets something happen while the page reads.
+    gate: asyncio.Event | None = None
+    attach: str | None = None
+
+    async def pending_permission(self, _session_id):
+        pending = self.pending
+        if self.gate is not None:
+            await self.gate.wait()
+        return pending
 
     async def refresh_readiness(self) -> tuple[SessionRecord, ...]:
         return self.records
@@ -65,7 +83,7 @@ class _Listing(SessionUseCaseDouble):
         return self.records
 
     async def copy_attach(self, _session_id) -> str | None:
-        return None
+        return self.attach
 
 
 def _context(launcher: _Listing) -> TuiContext:
@@ -521,3 +539,140 @@ async def test_the_cursor_does_not_rest_on_what_the_session_used() -> None:
 
         assert "Used: 412k in, 38k out · ~$1.84" in rows
         assert rows[choices.highlighted] == "Copy attach"
+
+
+def _asks(request_id: str = "per_1", command: str = "git push origin main") -> PendingPermission:
+    return PendingPermission(request_id, "bash", (command,), ())
+
+
+def _choices(app: RemoteAgentsTui) -> OptionList:
+    return app.screen.query_one("#choices", OptionList)
+
+
+def _held(app: RemoteAgentsTui) -> str | None:
+    choices = _choices(app)
+    return None if choices.highlighted is None else choices.options[choices.highlighted].id
+
+
+def _prompts(app: RemoteAgentsTui) -> list[str]:
+    return [str(option.prompt) for option in _choices(app).options]
+
+
+async def test_an_open_page_draws_a_question_that_arrives(monkeypatch) -> None:
+    """By the page's own timer: nothing is pressed after the question came."""
+    monkeypatch.setattr(sessions_screens, "_SESSIONS_AUTO_REFRESH", 0.1)
+    record = _record()
+    listing = _Listing((record,))
+    app = RemoteAgentsTui(_context(listing))
+    async with app.run_test() as pilot:
+        await app.show_detail(str(record.session_id))
+        await pilot.pause()
+        assert _held(app) == "attach"
+        listing.pending = _asks()
+        for _ in range(40):
+            await pilot.pause(0.05)
+            if any("git push origin main" in row for row in _prompts(app)):
+                break
+        assert "Permission request: $ git push origin main" in _prompts(app)
+        assert "Allow once" in _prompts(app)
+        assert _held(app) == "attach", "a refresh never moves the cursor"
+
+
+async def test_a_refresh_waits_while_the_cursor_moves_and_reads_once_it_rests() -> None:
+    record = _record()
+    listing = _Listing((record,))
+    app = RemoteAgentsTui(_context(listing))
+    async with app.run_test() as pilot:
+        await app.show_detail(str(record.session_id))
+        await pilot.pause()
+        listing.pending = _asks()
+        await pilot.press("down")
+        held = _held(app)
+        await app.screen._auto_reload()
+        assert "Allow once" not in _prompts(app)
+        await app.screen._auto_reload()
+        assert "Allow once" in _prompts(app)
+        assert _held(app) == held
+
+
+async def test_a_press_made_while_the_page_reads_is_not_drawn_over() -> None:
+    record = _record()
+    listing = _Listing((record,))
+    app = RemoteAgentsTui(_context(listing))
+    async with app.run_test() as pilot:
+        await app.show_detail(str(record.session_id))
+        await pilot.pause()
+        listing.pending, listing.gate = _asks(), asyncio.Event()
+        reading = asyncio.ensure_future(app.screen._auto_reload())
+        await pilot.press("down")
+        held = _held(app)
+        listing.gate.set()
+        await asyncio.wait_for(reading, timeout=5)
+        assert "Allow once" not in _prompts(app) and _held(app) == held
+
+
+async def test_a_request_that_replaces_another_takes_the_cursor_off_its_answers() -> None:
+    """Allow is the same words for both requests: the cursor left on it would approve the one
+    nobody read."""
+    record = _record()
+    listing = _Listing((record,), pending=_asks())
+    app = RemoteAgentsTui(_context(listing))
+    async with app.run_test() as pilot:
+        await app.show_detail(str(record.session_id))
+        await pilot.pause()
+        choices = _choices(app)
+        choices.highlighted = choices.get_option_index("ask.once")
+        await app.screen._auto_reload()
+        assert _held(app) == "ask.once", "the same request keeps the cursor"
+        listing.pending = _asks("per_2", "rm -rf build")
+        await app.screen._auto_reload()
+        assert "Permission request: $ rm -rf build" in _prompts(app)
+        assert _held(app) is None
+
+
+async def test_a_refresh_keeps_the_attach_command_in_the_status_line() -> None:
+    record = _record()
+    listing = _Listing((record,), attach="tmux attach -t =ra")
+    app = RemoteAgentsTui(_context(listing))
+    async with app.run_test() as pilot:
+        await app.show_detail(str(record.session_id))
+        await pilot.pause()
+        await app.screen.choose("attach")
+        await pilot.pause()
+        said = _status(app)
+        assert "tmux attach" in said
+        listing.pending = _asks()
+        await app.screen._auto_reload()
+        assert "Allow once" in _prompts(app)
+        assert _status(app) == said
+
+
+async def test_a_sentence_that_says_to_refresh_names_the_key() -> None:
+    record = _record()
+    app = RemoteAgentsTui(_context(_Listing((record,))))
+    async with app.run_test() as pilot:
+        await app.show_detail(str(record.session_id))
+        await pilot.pause()
+        app.screen.announce("It changed. Refresh the session to see it.")
+        app.screen.set_status("It changed. Refresh and try again.")
+        await pilot.pause()
+        assert "It changed. Press F5 to refresh the session to see it." in announcements(app)
+        assert _status(app) == "It changed. Press F5 to refresh, and try again."
+
+
+def test_every_sentence_the_console_can_show_names_the_key() -> None:
+    """Found in the source, so a new sentence that says to refresh is checked too."""
+    package = Path(remote_agents.__file__).parent
+    said = [
+        node.value
+        for folder in ("application", "adapters/tui")
+        for path in (package / folder).rglob("*.py")
+        for node in ast.walk(ast.parse(path.read_text()))
+        if isinstance(node, ast.Constant)
+        and isinstance(node.value, str)
+        and re.search(r"(^|[.;:,] )Refresh (the|and) ", node.value)
+        and "\n" not in node.value
+    ]
+    shown = [sentence for sentence in said if not sentence.startswith("Press ")]
+    assert len(shown) >= 6, shown
+    assert [sentence for sentence in shown if "F5" not in name_refresh_key(sentence)] == []

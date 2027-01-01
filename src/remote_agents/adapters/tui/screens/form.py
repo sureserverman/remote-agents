@@ -26,12 +26,18 @@ from remote_agents.adapters.tui.model import _BACK
 from remote_agents.adapters.tui.screens.base import NEVER_EMPTY, ChoiceScreen
 from remote_agents.application.session_form import (
     MAX_ANSWER_CHARS,
+    QUESTION_GONE,
     answerable_form,
     form_exact,
-    not_the_one_shown,
 )
 from remote_agents.domain.models import SessionId
 from remote_agents.ports.agent_control import FormField, PendingForm
+
+#: `QUESTION_CHANGED` tells its reader to refresh the session. From here that is the way back,
+#: which reads the session again; this screen has nothing of its own to refresh.
+_CHANGED = (
+    "The question changed since this was shown. Nothing was sent. Go back to the session to see it."
+)
 
 
 class SessionFormScreen(ChoiceScreen):
@@ -103,7 +109,7 @@ class SessionFormScreen(ChoiceScreen):
             self._settle("The question could not be read. Nothing was sent.")
             return None
         if form is None or form_exact(form) != self._exact:
-            self._settle(not_the_one_shown(form))
+            self._settle(QUESTION_GONE if form is None else _CHANGED)
             return None
         return form
 

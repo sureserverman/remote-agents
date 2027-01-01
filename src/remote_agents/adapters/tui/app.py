@@ -29,6 +29,7 @@ from remote_agents.adapters.tui.keys import (
     CONSOLE_FOOTER_LABELS,
     SESSION_STOP_ACTIONS,
     function_key_bindings,
+    name_refresh_key,
 )
 from remote_agents.adapters.tui.model import (
     _BACK,
@@ -1245,7 +1246,7 @@ class RemoteAgentsTui(App[AttachRequest | None]):
         status line, which is the rule the attach command is already handled by.
         """
         timeout = _FAILURE_TIMEOUT if severity != "information" else None
-        self.notify(message, severity=severity, markup=False, timeout=timeout)
+        self.notify(name_refresh_key(message), severity=severity, markup=False, timeout=timeout)
 
     @property
     def body(self) -> ChoiceScreen | None:

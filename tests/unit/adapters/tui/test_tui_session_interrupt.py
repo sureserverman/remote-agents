@@ -218,7 +218,7 @@ async def test_a_second_press_of_interrupt_presses_no_other_row() -> None:
 
 def test_every_press_that_redraws_the_detail_leaves_the_cursor_on_no_row() -> None:
     """The same for every action on this screen: only opening it and coming back to it rest the
-    cursor on a row."""
+    cursor on a row. A refresh is no press: it keeps the cursor where it was."""
     tree = ast.parse(textwrap.dedent(inspect.getsource(SessionDetailScreen)))
     redraws = {
         method.name: [keyword.arg for keyword in call.keywords]
@@ -230,7 +230,9 @@ def test_every_press_that_redraws_the_detail_leaves_the_cursor_on_no_row() -> No
         and call.func.attr == "render_detail"
     }
 
-    assert {name for name, given in redraws.items() if "resting" not in given} == {
+    assert {
+        name for name, given in redraws.items() if not {"resting", "keep_cursor"} & set(given)
+    } == {
         "populate",
         "on_reveal",
     }
