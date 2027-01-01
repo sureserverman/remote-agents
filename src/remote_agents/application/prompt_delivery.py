@@ -17,8 +17,8 @@ class DeliveryVerdict(StrEnum):
     SENT = "sent"
     WAIT = "wait"
     """Nothing was typed, and a later try may land: busy, another sender at the keys, a
-    permission change under way, or tmux failing before the paste (a partway failure is
-    UNCONFIRMED)."""
+    permission change under way, permissions not on the agent's server yet, or tmux failing
+    before the paste (a partway failure is UNCONFIRMED)."""
     NOT_RUNNING = "not_running"
     DIALOG = "dialog"
     """A dialog is up, or a command menu would run something other than what was typed."""
@@ -41,6 +41,8 @@ _WAITS = frozenset(
         PromptReason.KEYS_BUSY,
         PromptReason.TMUX_ERROR,
         PromptReason.MODE_CHANGING,
+        PromptReason.PRESET_PENDING,
+        PromptReason.PRESET_FAILED,
     }
 )
 _DIALOGS = frozenset({PromptReason.DIALOG, PromptReason.MENU})

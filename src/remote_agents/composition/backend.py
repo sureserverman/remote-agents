@@ -89,7 +89,11 @@ from remote_agents.application.last_answer import LastAnswers
 from remote_agents.application.message_delivery import MessageDelivery
 from remote_agents.application.model_defaults import ModelDefaultSettings, model_default
 from remote_agents.application.pane_reconnect import PaneReconnect
-from remote_agents.application.permission_apply import PermissionFailureWatch, preset_owed
+from remote_agents.application.permission_apply import (
+    PermissionFailureWatch,
+    PresetInPlace,
+    preset_owed,
+)
 from remote_agents.application.permission_presets import PermissionSettings, SessionPermissions
 from remote_agents.application.profiles import ProfileAvailability
 from remote_agents.application.project_admin import ProjectCreationService
@@ -1125,6 +1129,15 @@ def compose_backend(
             runtime.terminal,
             message_routes(route_context, descriptors),
             mode_changing=FileModeChanges(paths.mode_change_directory).held,
+            preset_missing=PresetInPlace(
+                SQLitePermissionBindings(connection),
+                {
+                    str(descriptor.profile_id): descriptor.thread_permissions
+                    for descriptor in descriptors
+                    if descriptor.thread_permissions is not None
+                },
+                record_of=backend_store.get,
+            ),
         ),
         last_answers=LastAnswers(backend_store, last_answer_readers(route_context, descriptors)),
         host_pairing=host_pairing,

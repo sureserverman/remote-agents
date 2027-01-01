@@ -314,6 +314,11 @@ _RELAY_REASON_WORDS: dict[PromptReason, str] = {
     PromptReason.NO_TURN: "the agent isn't working",
     PromptReason.CANNOT_STEER: "the message couldn't go into the running turn",
     PromptReason.MODE_CHANGING: "its permissions are being changed",
+    PromptReason.PRESET_PENDING: "this session's permissions are not back yet. Send it again",
+    PromptReason.PRESET_FAILED: (
+        "this session's permissions could not be set again. Pick its mode on the session's page, "
+        "then send the message again"
+    ),
 }
 """Why a relayed message did not simply go, in the owner's words (DEC-099). Every reason has
 one, so a new reason fails the Send message flow tests rather than reaching the chat as a key."""

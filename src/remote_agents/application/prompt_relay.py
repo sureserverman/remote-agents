@@ -15,6 +15,9 @@ The owner's rulings, in order:
   context, on whatever turn next finished. Those are refused with their reason.
 - **Queued too while the pane's permission mode is being changed**, for every agent that has one:
   the end of that change delivers it, so no "finished" event is needed.
+- **Given back, not queued, when the session's permissions did not come back in time** after the
+  agent's server restarted (BL-222). The message has waited for them already (`MessageDelivery`),
+  and no "finished" event would send it later.
 - **An agent with no "finished" event this project drains refuses rather than queues**, because
   nothing would ever deliver the message. Which agents those are is the composition's to say
   (`queues_for`), read off what each provider installs -- never a provider's name here.

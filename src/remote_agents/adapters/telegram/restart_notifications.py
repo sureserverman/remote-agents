@@ -84,6 +84,8 @@ _WHY_NOT_NUDGED = {
     "keys_busy": "someone else was typing into it",
     "not_confirmed": "the agent did not confirm that it took the message",
     "mode_changing": "its permissions were being changed",
+    "preset_pending": "its permissions were not back yet",
+    "preset_failed": "its permissions could not be applied",
     "generation_unverified": "it was not verified that it runs Grok",
     "not_running": "the resumed session was not running",
     "stuck_pane": "its pane showed a question that was no longer waiting",

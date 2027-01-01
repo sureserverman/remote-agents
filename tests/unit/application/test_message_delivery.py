@@ -479,3 +479,242 @@ async def test_a_steer_waits_for_a_message_on_its_way(session: SessionId) -> Non
         (text, token) for _at, text, token in route.sent + route.steered
     )
     assert one != two
+
+
+# --- A message waits for the session's preset (BL-222) ------------------------------------------
+
+
+class _PresetRig:
+    """Codex sessions over the real store, a daemon that can restart, and a clock a wait moves.
+
+    `steps` runs once per look the wait takes, as `serve`'s own pass would meanwhile."""
+
+    def __init__(self, folder) -> None:
+        from remote_agents.adapters.sqlite.database import open_database
+        from remote_agents.adapters.sqlite.permission_bindings import SQLitePermissionBindings
+        from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
+        from remote_agents.application.permission_apply import PresetInPlace
+
+        self.connection = open_database(folder / "sessions.sqlite3")
+        self.store = SQLiteSessionStore(self.connection)
+        self.bindings = SQLitePermissionBindings(self.connection)
+        self.daemon: str | None = "daemon-1"
+        self.clock = 0.0
+        self.steps: list[Callable[[], Awaitable[None]]] = []
+        self.terminal = _Terminal()
+        self.route = _Route()
+        self.gate = PresetInPlace(
+            self.bindings,
+            {"codex": self},  # type: ignore[dict-item]
+            record_of=self.store.get,
+            sleep=self._sleep,
+            clock=lambda: self.clock,
+        )
+        self.delivery = MessageDelivery(
+            self.terminal,  # type: ignore[arg-type]
+            {_ROUTED: self.route},  # type: ignore[dict-item]
+            preset_missing=self.gate,
+        )
+
+    async def server_identity(self) -> str | None:
+        return self.daemon
+
+    async def _sleep(self, seconds: float) -> None:
+        self.clock += seconds
+        await asyncio.sleep(0)
+        if self.steps:
+            await self.steps.pop(0)()
+
+    async def session(self, *, profile: str = "codex", preset="ask", applied: bool = True):
+        from datetime import UTC, datetime
+
+        from remote_agents.domain.models import (
+            ProjectId,
+            SessionDisplayIdentity,
+            SessionRecord,
+            SessionState,
+        )
+        from remote_agents.domain.profiles import PermissionPreset
+
+        record = SessionRecord(
+            SessionId.new(),
+            ProjectId("p"),
+            ProfileId(profile),
+            SessionDisplayIdentity("p", profile, "regular", 1),
+            SessionState.RUNNING,
+            datetime.now(UTC),
+        )
+        chosen = None if preset is None else PermissionPreset(preset)
+        await self.store.save(record, permissions=chosen)
+        if applied and chosen is not None:
+            await self.bindings.mark_applied(record.session_id, chosen, self.daemon or "")
+        return record.session_id
+
+    def applies(self, session_id: SessionId):
+        async def step() -> None:
+            state = await self.bindings.state(session_id)
+            await self.bindings.mark_applied(session_id, state.requested, self.daemon or "")
+
+        return step
+
+    def fails(self, session_id: SessionId):
+        async def step() -> None:
+            state = await self.bindings.state(session_id)
+            await self.bindings.mark_failed(
+                session_id, "refused", requested=state.requested, daemon=self.daemon
+            )
+
+        return step
+
+    @property
+    def taken(self) -> list[str]:
+        """Every message that reached the agent, by either way."""
+        return [text for _session, text, _token in self.route.sent] + [
+            text for _session, text in self.terminal.pasted
+        ]
+
+
+async def _nothing_yet() -> None:
+    return None
+
+
+@pytest.fixture
+def presets(tmp_path):
+    rig = _PresetRig(tmp_path)
+    yield rig
+    rig.connection.close()
+
+
+@pytest.mark.parametrize("text", ["hello", "/status"], ids=["a message", "a command"])
+async def test_a_message_after_a_daemon_restart_waits_for_the_preset(presets, text) -> None:
+    session = await presets.session()
+    presets.daemon = "daemon-2"
+    early: list[list[str]] = []
+
+    async def look() -> None:
+        early.append(presets.taken)
+
+    presets.steps = [look, look, presets.applies(session)]
+    await presets.delivery.send(session, text)
+    assert early == [[], []], "it was sent before the preset was back"
+    assert presets.taken == [text]
+
+
+async def test_a_message_is_not_sent_when_the_preset_does_not_come_back(presets) -> None:
+    session = await presets.session()
+    presets.daemon = "daemon-2"
+    delivery = await presets.delivery.send(session, "hello")
+    assert delivery == PromptDelivery(PromptOutcome.REFUSED, PromptReason.PRESET_PENDING)
+    assert presets.taken == []
+    assert presets.clock == 15.0
+
+
+async def test_a_daemon_that_is_gone_is_not_the_one_the_preset_is_on(presets) -> None:
+    """Typed now, the text would run on whichever daemon the pane reaches next."""
+    session = await presets.session()
+    presets.daemon = None
+    delivery = await presets.delivery.send(session, "hello")
+    assert delivery.reason is PromptReason.PRESET_PENDING and presets.taken == []
+
+
+async def test_a_preset_that_failed_to_come_back_is_said_at_once(presets) -> None:
+    """Waiting changes nothing then: the pass tries again only when the owner picks a mode."""
+    session = await presets.session()
+    presets.daemon = "daemon-2"
+    presets.steps = [_nothing_yet, presets.fails(session)]
+    delivery = await presets.delivery.send(session, "hello")
+    assert delivery == PromptDelivery(PromptOutcome.REFUSED, PromptReason.PRESET_FAILED)
+    assert presets.taken == [] and presets.clock < 2.0
+
+
+async def test_an_old_daemon_s_failure_is_waited_out(presets) -> None:
+    """The pass applies again under a new daemon, so an earlier failure is not the last word."""
+    session = await presets.session()
+    await presets.fails(session)()
+    presets.daemon = "daemon-2"
+    presets.steps = [_nothing_yet, presets.applies(session)]
+    await presets.delivery.send(session, "hello")
+    assert presets.taken == ["hello"]
+
+
+@pytest.mark.parametrize(
+    "made",
+    [
+        {},
+        {"applied": False},
+        {"preset": "provider_default"},
+        {"preset": None},
+        {"profile": "claude"},
+    ],
+    ids=["in place", "just launched", "the agent's own", "no record", "another agent"],
+)
+async def test_a_session_owed_nothing_is_sent_to_at_once(presets, made) -> None:
+    session = await presets.session(**made)
+    await presets.delivery.send(session, "hello")
+    assert presets.taken == ["hello"] and presets.clock == 0.0
+
+
+async def test_an_unproven_conversation_does_not_shut_the_owner_out(presets) -> None:
+    """No pick can clear it, so a message held for it could never be sent from a phone."""
+    from remote_agents.ports.turn_interrupt import UNPROVEN_CONVERSATION_PREFIX
+
+    session = await presets.session()
+    state = await presets.bindings.state(session)
+    await presets.bindings.mark_failed(
+        session, UNPROVEN_CONVERSATION_PREFIX, requested=state.requested, daemon="daemon-1"
+    )
+    await presets.delivery.send(session, "hello")
+    assert presets.taken == ["hello"] and presets.clock == 0.0
+
+
+async def test_a_waiting_message_holds_up_no_other_session(presets) -> None:
+    waiting = await presets.session()
+    presets.daemon = "daemon-2"
+    ready = await presets.session()
+
+    async def other() -> None:
+        await asyncio.wait_for(presets.delivery.send(ready, "to the other"), 5)
+
+    presets.steps = [other, presets.applies(waiting)]
+    await presets.delivery.send(waiting, "held")
+    assert presets.taken == ["to the other", "held"]
+
+
+async def test_a_session_that_ends_meanwhile_gets_the_pane_s_own_refusal(presets) -> None:
+    session = await presets.session()
+    presets.daemon = "daemon-2"
+
+    async def ends() -> None:
+        with presets.connection:
+            presets.connection.execute("UPDATE sessions SET state = 'ended'")
+
+    presets.steps = [ends]
+    presets.route.state = RouteState.unavailable("no_server")
+    assert await presets.delivery.send(session, "hello") is _PASTED
+    assert presets.clock < 2.0
+
+
+async def test_a_record_that_cannot_be_read_sends_nothing(presets) -> None:
+    session = await presets.session()
+
+    async def broken(_session_id):
+        raise OSError("the store is locked")
+
+    presets.bindings.state = broken
+    delivery = await presets.delivery.send(session, "hello")
+    assert delivery.reason is PromptReason.PRESET_PENDING and presets.taken == []
+
+
+async def test_a_message_refused_for_its_text_does_not_wait(presets) -> None:
+    session = await presets.session()
+    presets.daemon = "daemon-2"
+    delivery = await presets.delivery.send(session, "!ls")
+    assert delivery.reason is PromptReason.SHELL and presets.clock == 0.0
+
+
+async def test_an_agent_with_no_route_waits_at_the_same_door(presets) -> None:
+    session = await presets.session()
+    presets.daemon = "daemon-2"
+    pasting = MessageDelivery(presets.terminal, preset_missing=presets.gate)  # type: ignore[arg-type]
+    assert (await pasting.send(session, "hello")).reason is PromptReason.PRESET_PENDING
+    assert presets.taken == []

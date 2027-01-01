@@ -2835,6 +2835,17 @@ async def test_a_route_is_told_no_conversation_of_a_session_with_no_permission_r
         assert await proven(older) == "01a2b7a4-0000-7000-8000-000000000001"
         assert await routed(older) is None
         assert await routed(ours) == "01a2b7a4-0000-7000-8000-000000000002"
+
+        # The same chooser waits for a preset the daemon running now was not given (BL-222).
+        from remote_agents.adapters.sqlite.permission_bindings import SQLitePermissionBindings
+        from remote_agents.ports.terminal import PromptReason
+
+        bindings = SQLitePermissionBindings(connection)
+        missing = backend.message_delivery._preset_missing._missing
+        assert await missing(ours) is None
+        await bindings.mark_applied(ours, PermissionPreset.ASK, "an earlier daemon")
+        assert await missing(ours) is PromptReason.PRESET_PENDING
+        assert await missing(older) is None
     finally:
         connection.close()
 

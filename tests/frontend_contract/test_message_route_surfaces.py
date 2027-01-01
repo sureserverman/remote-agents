@@ -180,3 +180,42 @@ async def test_a_page_says_whether_the_extension_in_the_pane_takes_the_message(
         (folder / "ready").write_text(mark, encoding="utf-8")
     delivery = MessageDelivery(_Terminal(), {AGENT: PiMessageRoute(inboxes)})
     assert await detail(record, delivery) == [said], surface
+
+
+@pytest.mark.parametrize(
+    ("reason", "said"),
+    [
+        ("preset_pending", "This session's permissions are not back yet. Send it again."),
+        (
+            "preset_failed",
+            "This session's permissions could not be set again. Pick its mode on the session's "
+            "page, then send the message again.",
+        ),
+    ],
+)
+async def test_the_owner_reads_why_a_message_did_not_wait_out_its_preset(reason, said) -> None:
+    """BL-222. The bot is the one surface that sends an owner's message; the console's owner
+    types in the pane (`test_the_console_sends_no_message_of_the_owner_s`)."""
+    from remote_agents.ports.message_relay import RelayOutcome, RelayResult
+    from remote_agents.ports.terminal import PromptReason
+
+    record = _record()
+    boundary = build_private_bot(7, 11, backend=backend_for(sessions=_Sessions(record)))
+    reply = await boundary.sessions._relay_reply(
+        str(record.session_id), RelayResult(RelayOutcome.REFUSED, PromptReason(reason))
+    )
+    text = html.unescape(re.sub(r"<[^>]+>", "", reply.text))
+    assert "Not sent" in text and said in text
+
+
+def test_the_console_sends_no_message_of_the_owner_s() -> None:
+    """A sender added there has to say the two sentences above too."""
+    from pathlib import Path
+
+    console = Path(__file__).resolve().parents[2] / "src/remote_agents/adapters/tui"
+    senders = [
+        path.name
+        for path in console.rglob("*.py")
+        if re.search(r"message_relay|message_delivery\.(send|steer)", path.read_text("utf-8"))
+    ]
+    assert senders == []

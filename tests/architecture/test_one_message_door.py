@@ -64,3 +64,24 @@ def test_the_sweep_leaves_prose_and_the_binding_line_alone() -> None:
     )
 
     assert _names_the_paste(source) == []
+
+
+def test_the_door_is_built_once_and_waits_for_the_preset() -> None:
+    """BL-222: both programs build their chooser in one place, and it is given the wait. One
+    built without it would send an owner's message before the session's preset is back."""
+    built = {}
+    for path in _SOURCE.rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "MessageDelivery"
+            ):
+                given = {keyword.arg for keyword in node.keywords}
+                built.setdefault(str(path.relative_to(_SOURCE)), []).append(
+                    "preset_missing" in given
+                )
+
+    assert built.pop("composition/backend.py") == [True]
+    # The stand-ins of a caller that is handed no chooser: `serve` always hands it this one.
+    assert set(built) == {"application/prompt_relay.py", "composition/service.py"}

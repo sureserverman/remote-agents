@@ -830,3 +830,13 @@ def test_the_relay_alone_steers() -> None:
         if re.search(r"\.steer\b", path.read_text(encoding="utf-8"))
     }
     assert callers == {"application/message_delivery.py", "application/prompt_relay.py"}
+
+
+@pytest.mark.parametrize("reason", [PromptReason.PRESET_PENDING, PromptReason.PRESET_FAILED])
+def test_a_message_whose_preset_is_not_back_is_given_back_not_queued(world, reason) -> None:
+    """BL-222: it already waited at the door, and no "finished" event would send it later."""
+    session = world.session()
+    world.arm(_refused(reason))
+    result = asyncio.run(world.relay.submit(session, "hello"))
+    assert result == RelayResult(RelayOutcome.REFUSED, reason)
+    assert world.relay.pending(session) is None

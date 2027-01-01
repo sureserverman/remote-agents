@@ -34,6 +34,7 @@ import asyncio
 import logging
 import os
 import stat
+import time
 import unicodedata
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -56,6 +57,7 @@ from remote_agents.ports.model_default import (
 )
 from remote_agents.ports.permission_bindings import PermissionBindings, PermissionState
 from remote_agents.ports.rollover_store import Rollover
+from remote_agents.ports.terminal import PromptReason
 from remote_agents.ports.thread_permissions import ThreadPermissions, ThreadPermissionsError
 from remote_agents.ports.turn_interrupt import (
     CONVERSATION_REFUSALS,
@@ -74,6 +76,10 @@ LOAD_GRACE_SECONDS = 60.0
 APPLY_PATIENCE_SECONDS = 30.0
 #: How often such a caller looks again.
 _WAIT_SECONDS = 1.0
+#: How long a message waits for a preset a restarted server forgot, and how often it looks. One
+#: pass and its retry fit in it.
+PRESET_PATIENCE_SECONDS = 15.0
+_PRESET_LOOK_SECONDS = 0.5
 _TRIES = 2
 
 #: Said in the one notice a failed binding gets when a preset is owed (`preset_owed`), so it
@@ -375,6 +381,75 @@ def handoff_grants(
         return ()
 
     return grants
+
+
+class PresetInPlace:
+    """Whether a session still runs with the preset it was confirmed on, for a message about to go.
+
+    A restarted server forgets a session's preset until the pass sets it again, and a turn begun
+    meanwhile runs on the agent's own configuration. So a message waits, at most
+    `PRESET_PATIENCE_SECONDS`. It is read off the stored record and the server's identity alone:
+    the pass runs in `serve`, and any program that sends can ask.
+
+    Held only is a preset that was on the session once. A session just launched, one on the
+    agent's own configuration, and one whose conversation is not proven (no pick can clear that)
+    are sent to as before; automatic work has its own, stricter wait (`wait_ready`).
+    """
+
+    def __init__(
+        self,
+        bindings: PermissionBindings,
+        appliers: Mapping[str, ThreadPermissions],
+        *,
+        record_of: Callable[[SessionId], Awaitable[SessionRecord | None]],
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._bindings = bindings
+        self._appliers = dict(appliers)
+        self._record_of = record_of
+        self._sleep = sleep
+        self._clock = clock
+
+    async def __call__(self, session_id: SessionId) -> PromptReason | None:
+        """Why a message may not go now, once the wait for it is over; None when it may."""
+        deadline = self._clock() + PRESET_PATIENCE_SECONDS
+        while True:
+            missing = await self._missing(session_id)
+            if missing is not PromptReason.PRESET_PENDING or self._clock() >= deadline:
+                return missing
+            await self._sleep(_PRESET_LOOK_SECONDS)
+
+    async def _missing(self, session_id: SessionId) -> PromptReason | None:
+        try:
+            record = await self._record_of(session_id)
+            if record is None or record.state is not SessionState.RUNNING:
+                return None
+            applier = self._appliers.get(str(record.profile_id))
+            if applier is None:
+                return None
+            state = await self._bindings.state(session_id)
+            if (
+                state is None
+                or state.confirmed is None
+                or state.requested is PermissionPreset.PROVIDER_DEFAULT
+            ):
+                return None
+            identity = await applier.server_identity()
+        except Exception:
+            _LOG.exception(
+                "whether the permissions of %s are in place could not be read", session_id
+            )
+            return PromptReason.PRESET_PENDING
+        if state.failure is None:
+            # Confirmed under a server with no readable identity, it is stored as "".
+            in_place = state.daemon is not None and state.daemon == (identity or "")
+            return None if in_place else PromptReason.PRESET_PENDING
+        if state.failure.startswith(CONVERSATION_REFUSALS):
+            return None
+        # A failure under an earlier server is tried again by the pass under this one.
+        stands = state.daemon is None or state.daemon == identity
+        return PromptReason.PRESET_FAILED if stands else PromptReason.PRESET_PENDING
 
 
 class PermissionApplyPass:

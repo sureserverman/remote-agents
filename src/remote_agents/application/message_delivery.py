@@ -11,6 +11,9 @@ lifted limit, a rollover successor's first line, a schedule's first prompt -- an
   arrived, so it is UNCONFIRMED: a double submit is worse than a lost message.
 - **A `/` message is always pasted.** Only the pane reads it as a command. A `!` message is
   refused, as the paste refuses it.
+- **A message waits for the session's permissions** where a restarted server forgot them
+  (`permission_apply.PresetInPlace`), before either way is tried and with no lock held. Not back
+  in time, nothing is sent (BL-222).
 
 `MessageDelivery.steer` is for the owner's relay alone: it puts a message into the turn that runs,
 by a route that can, and never pastes. An unattended sender waits for an idle session instead.
@@ -65,6 +68,7 @@ class MessageDelivery:
         routes: Mapping[ProfileId, MessageRoute] | None = None,
         *,
         mode_changing: Callable[[SessionId], bool] | None = None,
+        preset_missing: Callable[[SessionId], Awaitable[PromptReason | None]] | None = None,
         ready_bound: float = READY_BOUND,
         send_bound: float = SEND_BOUND,
         turn_bound: float = TURN_BOUND,
@@ -72,6 +76,7 @@ class MessageDelivery:
         self._terminal = terminal
         self._routes = dict(routes or {})
         self._mode_changing = mode_changing
+        self._preset_missing = preset_missing
         self._ready_bound = ready_bound
         self._send_bound = send_bound
         self._turn_bound = turn_bound
@@ -79,6 +84,10 @@ class MessageDelivery:
 
     async def send(self, session_id: SessionId, text: str) -> PromptDelivery:
         """Deliver one message, once. The signature and answers are `TerminalPort.send_prompt`'s."""
+        if self._preset_missing is not None and text_refusal(text) is None:
+            missing = await self._preset_missing(session_id)
+            if missing is not None:
+                return PromptDelivery(PromptOutcome.REFUSED, missing)
         if not self._routes:
             return await self._terminal.send_prompt(session_id, text)
         route = await self._route_of(session_id)
