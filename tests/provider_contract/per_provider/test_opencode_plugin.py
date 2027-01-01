@@ -34,6 +34,7 @@ import pytest
 from remote_agents.adapters.agents.current_steps import FileCurrentSteps
 from remote_agents.adapters.agents.hook_identity import RosterEntry, roster_path, write_roster
 from remote_agents.adapters.agents.opencode.plugin import PLUGIN_RELATIVE_PATH, plugin_source
+from remote_agents.adapters.agents.turn_markers import FileConversationOwners
 from remote_agents.ports.current_step import CurrentStep, StepKind
 from remote_agents.production import ProductionPaths
 
@@ -1222,6 +1223,34 @@ def test_v2_a_session_that_is_not_managed_has_no_step(tmp_path: Path) -> None:
     steps = [_start("ses_owner"), *_call("shell", session="ses_owner", command="ls"), _LOOK]
 
     assert _looks(tmp_path, steps) == [{}, {}]
+
+
+@pytest.mark.parametrize(
+    ("owner", "shown"), [("managed-1", "managed-1"), (None, None), ("managed-7", None)]
+)
+def test_v2_a_conversation_of_two_sessions_is_shown_by_its_owner(
+    tmp_path: Path, owner: str | None, shown: str | None
+) -> None:
+    """A resume shares the conversation. Without an owner on the roster nobody is guessed."""
+    if owner is not None:
+        assert FileConversationOwners(tmp_path / "spool").record("ses_root", owner)
+    steps = [_start(), *_call("shell", command="ls"), _LOOK, _over(), _LOOK]
+
+    looks = _looks(tmp_path, steps, ("ses_root", "ses_root"))
+
+    step = _step(StepKind.COMMAND, "ls")
+    assert looks == [{} if shown is None else {shown: step}, {}, {}]
+
+
+def test_v2_a_step_goes_from_every_session_of_its_conversation(tmp_path: Path) -> None:
+    """The owner may change while a call runs, and the earlier one's page must not keep it."""
+    left = tmp_path / "spool" / "steps"
+    left.mkdir(parents=True, mode=0o700)
+    for session in ("managed-0", "managed-1"):
+        (left / session).write_text('{"step": 1}', encoding="utf-8")
+    assert FileConversationOwners(tmp_path / "spool").record("ses_root", "managed-1")
+
+    assert _looks(tmp_path, [_start(), _LOOK], ("ses_root", "ses_root")) == [{}, {}]
 
 
 def test_v2_several_copies_write_one_step_and_a_slow_one_brings_none_back(tmp_path: Path) -> None:

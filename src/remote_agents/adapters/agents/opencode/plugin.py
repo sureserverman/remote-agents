@@ -71,7 +71,10 @@ import json
 from pathlib import Path
 
 from remote_agents.adapters.agents.hook_settings import embedded_command
-from remote_agents.adapters.agents.turn_markers import STEPS_DIRECTORY
+from remote_agents.adapters.agents.turn_markers import (
+    CONVERSATION_OWNERS_DIRECTORY,
+    STEPS_DIRECTORY,
+)
 from remote_agents.ports.current_step import MAXIMUM_STEP_CHARACTERS
 
 #: Both generations resolve the package directory to its index module.
@@ -272,23 +275,23 @@ const ROSTER = join(ACTIVITY, "identity", "opencode.json");
 const ROSTER_BYTES = 262144;
 const CONVERSATIONS = 256;
 
-// The managed session the service lists this conversation as, if any. Read again for every
+// The managed sessions the service lists this conversation as, if any. Read again for every
 // event, because sessions come and go while a server runs. No roster, or one that cannot be
 // read, names nobody. The type and size are checked first: opening a pipe would block the host.
 function listed(conversation) {
   try {
     const found = lstatSync(ROSTER);
-    if (!found.isFile() || found.size > ROSTER_BYTES) return undefined;
-    return JSON.parse(readFileSync(ROSTER, "utf8")).sessions.find(
+    if (!found.isFile() || found.size > ROSTER_BYTES) return [];
+    return JSON.parse(readFileSync(ROSTER, "utf8")).sessions.filter(
       (session) => session.conversation_id === conversation,
     );
   } catch (error) {
-    return undefined;
+    return [];
   }
 }
 
 function managed(conversation) {
-  return listed(conversation) !== undefined;
+  return listed(conversation).length > 0;
 }
 
 // A shared service loads this file several times in one process, and every copy sees every event.
@@ -318,18 +321,36 @@ const WORK = (globalThis[Symbol.for("remote-agents.activity.work")] ??= {
 //   names    each call's tool, until the call ends: only its first event says it
 //   open     each call that has begun and not ended: its session, and the step it is
 const STEPS_FOLDER = join(ACTIVITY, %(steps)s);
+const OWNERS = join(ACTIVITY, %(owners)s);
 const STEP_CHARACTERS = %(characters)d;
 const STEPS = (globalThis[Symbol.for("remote-agents.activity.steps")] ??= {
   seen: new Set(), running: new Map(), names: new Map(), open: new Map(),
 });
 
-// Replace the step a page reads for this conversation, or remove it. Through a file of its own
-// name, so that no reader finds half of one. Never through a link in the folder's place.
+// Which of these sessions the conversation is now, by the rule the spool has: a resume shares a
+// conversation, and the service records its owner. With none recorded, two are nobody.
+function ownerOf(conversation, sessions) {
+  let owner;
+  try {
+    const file = join(OWNERS, conversation);
+    const found = lstatSync(file);
+    if (found.isFile() && found.size <= 128) owner = readFileSync(file, "utf8");
+  } catch (error) {}
+  if (owner !== undefined && SESSION_TOKEN.test(owner)) {
+    return sessions.find((session) => session === owner);
+  }
+  return sessions.length === 1 ? sessions[0] : undefined;
+}
+
+// Replace the step a page reads for this conversation, or remove it from every session that had
+// it. Through a file of its own name, so that no reader finds half of one. Never through a link in
+// the folder's place.
 function showStep(conversation, step) {
-  const session = listed(conversation);
-  if (session === undefined || typeof session.session_id !== "string") return;
-  if (!SESSION_TOKEN.test(session.session_id)) return;
-  const file = join(STEPS_FOLDER, session.session_id);
+  const sessions = listed(conversation)
+    .map((session) => session.session_id)
+    .filter((session) => typeof session === "string" && SESSION_TOKEN.test(session));
+  const owner = step === null ? undefined : ownerOf(conversation, sessions);
+  if (step === null ? sessions.length === 0 : owner === undefined) return;
   const next = join(STEPS_FOLDER, `.pending-${randomUUID()}`);
   try {
     if (step !== null) {
@@ -337,7 +358,7 @@ function showStep(conversation, step) {
     }
     if (!lstatSync(STEPS_FOLDER).isDirectory()) return;
     if (step === null) {
-      rmSync(file, { force: true });
+      for (const session of sessions) rmSync(join(STEPS_FOLDER, session), { force: true });
       return;
     }
     const descriptor = openSync(next, "wx", 0o600);
@@ -347,7 +368,7 @@ function showStep(conversation, step) {
     } finally {
       closeSync(descriptor);
     }
-    renameSync(next, file);
+    renameSync(next, join(STEPS_FOLDER, owner));
   } catch (error) {
     try { rmSync(next, { force: true }); } catch (failed) {}
   }
@@ -759,6 +780,7 @@ def plugin_source(command: list[str]) -> str:
         "wait": _WAIT_MILLISECONDS,
         "settle": _SETTLE_MILLISECONDS,
         "steps": json.dumps(STEPS_DIRECTORY),
+        "owners": json.dumps(CONVERSATION_OWNERS_DIRECTORY),
         "characters": MAXIMUM_STEP_CHARACTERS,
     }
 

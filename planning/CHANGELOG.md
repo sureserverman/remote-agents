@@ -8,8 +8,8 @@
   waits for no answer.
 - **Codex also shows how far its plan is**: "Plan: 3 of 7 steps done". Codex offers its model a plan only
   where its `config.toml` has `enabled = true` under `[tools.update_plan]`.
-- What the line says is kept only while the step runs, in one private file for each session. It is in no
-  notice, no feed and no log. On the bot it goes to Telegram with the page, as a question's command does.
+- What the line says is kept in one private file for each session, until the step ends; if the agent is
+  killed in the middle of one, until the session ends. It is in no notice, no feed and no log. On the bot it goes to Telegram with the page, as a question's command does.
 - **After the upgrade run `remote-agents install-agent-hooks` with `--provider claude`, `--provider
   opencode` and `--provider pi`**, each where you use that agent, and start running Claude and Pi sessions
   again. Until then their pages have no such line.
