@@ -1,0 +1,40 @@
+  ⎿  Exited /model command
+
+> /help
+  ⎿  Exited /help command
+
+────────────────────────────────────────────────────────────
+> do-slow
+
+● Ran (sleep 12) (ctrl+o to expand)
+
+────────────────────────────────────────────────────────────
+> 1do-create
+
+● Edited 1 file (new-file.txt) (ctrl+o to expand)
+
+  Done.
+
+────────────────────────────────────────────────────────────
+> do-edit
+
+● Edited 1 file (there.txt) (ctrl+o to expand)
+
+  Done.
+
+────────────────────────────────────────────────────────────
+> do-ask
+
+? Which one do you want?
+
+Question
+────────────────────────────────────────────────────────────────────────────────────────────────────
+
+Question 1/1: Which one do you want?
+
+> 1. First
+  2. Second
+  3. Write-in...
+
+  ↑/↓ navigate · enter select · esc skip
+esc to cancel                                    Gemini 4 Neon · high · ⚑ 1 needs you · alt+[ agents

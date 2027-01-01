@@ -22,23 +22,25 @@ AGY_TRUST_DIALOG = TrustDialog(
     identifies_by="\nAntigravity CLI requires",
     # Its keys, the model's row, and room for a notice. The further rows of a card's command start
     # at the left edge as well, but the card's own answers and keys are under them.
-    last_row=r" +↑/↓ Navigate(?: · |\n +)enter Confirm[^\n]*"
+    last_row=r" +↑/↓ (?i:Navigate)(?: · |\n +)enter (?i:Confirm)[^\n]*"
     r"(?:\n(?![─>!]|esc to cancel|\? for|Keyboard:| *(?:↑/↓|←/→))[^\n]*){0,3}",
 )
 
+#: A row of keys is matched in either case: 1.6.4 wrote `Navigate`, 1.6.7 writes `navigate`.
 _RULE = r"─{10,}"
 #: The box's lower rule carries the context mark, which the launch asks for. No other line does.
 _LOWER = r"─+ ctx \d+% ─+"
 #: Between it and the last row stand the panel of what runs in the background, the command list, or
 #: nothing. Any other row there is a page that has the keys, over a box that is still drawn empty.
 _BACKGROUND = rf"  ● [^\n]*\n(?:  [^\n]*\n)*{_RULE} *\n"
-_COMMANDS = r"(?:[^\n]*\n){1,8}  ↑/↓ Navigate · enter Select · tab[^\n]*\n"
+_COMMANDS = r"(?:[^\n]*\n){1,8}  ↑/↓ (?i:Navigate · enter Select) · tab[^\n]*\n"
 _UNDER = rf"\n(?:{_BACKGROUND}|{_COMMANDS})?[^\n]*\Z"
 _MARK_AND_DRAFT = r"[^\n]*(?:\n  [^\n]*)*"
 
-#: What the empty box holds in the modes that Shift+Tab cycles through (1.6.4), cut in a narrow
-#: pane.
+#: What the empty box holds in the modes that Shift+Tab cycles through (1.6.4; Auto 1.6.7), cut in
+#: a narrow pane.
 _HINTS = (
+    "Auto mode: edits & safe commands auto-approved (shift+tab to cycle)",
     "Accept-edits mode: file edits auto-approved (shift+tab to cycle)",
     "Plan mode: research & plan only (shift+tab to cycle)",
 )
@@ -66,16 +68,17 @@ AGY_COMPOSER = ComposerScreen(
         rf"[>!]{_MARK_AND_DRAFT}\n{_LOWER}{_UNDER}",
         # Directly under the box: the command list has the same words, with rows in between.
         rf"^{_LOWER}\n(?:{_BACKGROUND})?esc to cancel[^\n]*\Z",
-        r"^  Press up to edit queued messages[^\n]*\Z",
+        # 1.6.4 wrote `Press up`, 1.6.7 writes `press ↑`.
+        r"^  (?:Press up|press ↑) to edit queued messages[^\n]*\Z",
     ),
     # Every card, list and page ends in its keys, and then the last row. The command list does too,
     # but its keys are for the draft in the box.
     dialogs=(
-        r"^ {2,3}↑/↓ (?:Scroll|Navigate(?! · enter Select · tab))[^\n]*(?:\n[^\n]*){0,3}\Z",
+        r"^ {2,3}↑/↓ (?i:Scroll|Navigate(?! · enter Select · tab))[^\n]*(?:\n[^\n]*){0,3}\Z",
         r"^ {2,3}←/→ switch view[^\n]*(?:\n[^\n]*){0,3}\Z",
         r"^Keyboard: [^\n]*(?:\n[^\n]*){0,3}\Z",
         # The command card after `Tab`, while the owner types what to do next into it (1.6.4).
-        r"^  enter Submit *(?:\n[^\n]*){0,3}\Z",
+        r"^  enter (?i:Submit) *(?:\n[^\n]*){0,3}\Z",
     ),
     folded=(r"\[Pasted text #\d+ (?:\+\d+ lines|\d+ chars)\]",),
     # On the mark's own row, over the end of a draft the pane has no room for.

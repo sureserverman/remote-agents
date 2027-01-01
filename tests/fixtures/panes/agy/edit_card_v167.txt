@@ -1,0 +1,40 @@
+> /config
+  ⎿  Exited /config command
+
+> /model
+  ⎿  Exited /model command
+
+> /help
+  ⎿  Exited /help command
+
+────────────────────────────────────────────────────────────
+> do-slow
+
+● Ran (sleep 12) (ctrl+o to expand)
+
+────────────────────────────────────────────────────────────
+> 1do-create
+
+● Edited 1 file (new-file.txt) (ctrl+o to expand)
+
+  Done.
+
+────────────────────────────────────────────────────────────
+> do-edit
+
+● Edited 1 file (there.txt) (ctrl+o to expand)
+
+Pending edit
+────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/tmp/a-throwaway-folder/of-one-drill/for-agy-v167/x/projec/there.txt  +1 -1
+  1  -  alpha
+  1  +  beta
+
+  shift+tab to auto-approve file edits
+Accept this file edit?
+> 1. Yes, accept this change
+  2. No, reject this change
+
+  ↑/↓ navigate · f full diff
+esc to cancel                                    Gemini 4 Neon · high · ⚑ 1 needs you · alt+[ agents

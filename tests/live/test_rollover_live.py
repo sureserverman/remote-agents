@@ -1,5 +1,5 @@
 """Opt-in live proof: "Rollover now" hands a real plan to a fresh session, on Claude, Codex,
-OpenCode, Grok and Pi.
+OpenCode, Grok and Pi; on Antigravity the handoff is asked for in chat, with no press.
 
 The master plan's gate runs this on a real host:
 
@@ -148,6 +148,7 @@ import pytest
 import yaml
 from _pytest.mark.expression import Expression
 from agent_panes import answer_hook_review
+from agy_drill import share_left
 from codex_home import managed_daemons, retire_codex_home, short_codex_home
 from cross_project_writer import WriterJourney
 from native_checks import NativeChecks
@@ -1375,6 +1376,213 @@ async def test_pi_rollover_live(
                     shutil.rmtree(tmux_directory, ignore_errors=True)
 
 
+#: The staged-planning release whose Antigravity host takes a handoff asked for in chat.
+_AGY_PLANNING_AT_LEAST = (7, 0, 0)
+#: The weekly share under which no Antigravity turn is spent (agent-state Sub-plan 7).
+_AGY_LEAST_LEFT = 0.1
+_AGY_HOME = "agy-home"
+_AGY_FOLDER = Path(".gemini") / "antigravity-cli"
+_AGY_LOGIN = f"{_AGY_HOME}/{_AGY_FOLDER}/antigravity-oauth-token-unified"
+_AGY_MODEL = "Gemini Hydrogen (Medium)"
+_AGY_IN_CHAT = "and hand this over to a fresh session when Stage 1 is green."
+#: The address of a local stand-in for the Gemini API. With it the whole drive is rehearsed with
+#: no login and no quota: Antigravity runs in API-key mode against that address only.
+_AGY_STAND_IN = "RA_AGY_STAND_IN"
+
+
+def _agy_prerequisites(config: pytest.Config) -> tuple[Path, Path]:
+    """The real `agy` and the Antigravity planning plugin of `planning/`, or the gap."""
+    if not _opted_in(config):
+        pytest.skip("BLOCKED: native acceptance was not requested")
+    for needed in ("tmux", "git", "bwrap", "agy"):
+        if shutil.which(needed) is None:
+            _blocked(f"executable_missing: {needed}")
+    login = Path.home() / _AGY_FOLDER / Path(_AGY_LOGIN).name
+    if not login.is_file() or login.stat().st_size == 0:
+        _blocked(f"Antigravity is not logged in (no {login})")
+    plugin = PLANNING / "plugins" / "antigravity" / "planning"
+    version = str(json.loads((plugin / "plugin.json").read_text(encoding="utf-8"))["version"])
+    if tuple(int(piece) for piece in version.split(".")[:3]) < _AGY_PLANNING_AT_LEAST:
+        _blocked(f"the Antigravity planning plugin at {plugin} is {version}; 7.0.0+ is needed")
+    return Path(str(shutil.which("agy"))).resolve(), plugin.resolve()
+
+
+def _isolated_agy_home(
+    root: Path, repo: Path, agy: Path, plugin: Path, agy_home: Path
+) -> ProductionPaths:
+    """`_isolated_home` for Antigravity, with `agy_home` as its HOME.
+
+    The owner's login is the token file, bound read-only there by `_run_confined`; the two empty
+    `-session` files beside it are what makes `agy` read it, and no session bus is reachable, so
+    the keyring is never asked. What the owner answered on the first-run pages is copied."""
+    folder = agy_home / _AGY_FOLDER
+    (folder / "cache").mkdir(mode=0o700, parents=True, exist_ok=True)
+    (agy_home / ".gemini" / "config").mkdir(mode=0o700, parents=True, exist_ok=True)
+    shutil.copyfile(
+        Path.home() / _AGY_FOLDER / "cache" / "onboarding.json",
+        folder / "cache" / "onboarding.json",
+    )
+    (agy_home / ".gemini" / "antigravity-unified-session").touch(mode=0o600)
+    (folder / f"{Path(_AGY_LOGIN).name}-session").touch(mode=0o600)
+    stand_in = os.environ.get(_AGY_STAND_IN)
+    settings = {"model": _AGY_MODEL} if stand_in is None else {"modelProvider": "gemini"}
+    (folder / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
+    alone = {
+        "HOME": str(agy_home),
+        "DBUS_SESSION_BUS_ADDRESS": "unix:path=/nonexistent",
+        **({} if stand_in is None else {"GEMINI_API_KEY": "none"}),
+        **({} if stand_in is None else {"GOOGLE_GEMINI_BASE_URL": stand_in}),
+    }
+    paths = _isolated_home(
+        root,
+        repo,
+        {
+            "agy": "export "
+            + " ".join(f"{name}={shlex.quote(value)}" for name, value in alone.items())
+            + f'\nexport PATH={shlex.quote(str(root / ".local" / "bin"))}:"$PATH"\n'
+            f'exec {shlex.quote(str(agy))} "$@"',
+            "remote-agents": f'exec {shlex.quote(sys.executable)} -m remote_agents "$@"',
+        },
+    )
+    install_agent_hooks(
+        agy_home / ".gemini" / "config" / "hooks.json",
+        executable=Path(sys.executable),
+        activity_directory=paths.activity_directory,
+        provider="agy",
+    )
+    installed = subprocess.run(
+        [str(agy), "plugin", "install", str(plugin)],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+        env={**os.environ, **alone},
+        cwd=agy_home,
+    )
+    assert installed.returncode == 0, installed.stdout + installed.stderr
+    vault = repo.parent / "vault"
+    (vault / "Portfolio").mkdir(parents=True)
+    (agy_home / ".claude").mkdir(parents=True, exist_ok=True)
+    (agy_home / ".claude" / "portfolio-config.yaml").write_text(
+        f"version: 1\nvault_dir: {json.dumps(str(vault))}\n", encoding="utf-8"
+    )
+    (agy_home / ".claude" / "projects-registry.yaml").write_text(
+        "version: 1\nprojects: []\n", encoding="utf-8"
+    )
+    return paths
+
+
+def _agy_did(agy_home: Path) -> list[str]:
+    """What each conversation was told, ran and read, in order, and the tokens it took."""
+    lines = []
+    for log in sorted(
+        (agy_home / _AGY_FOLDER / "brain").glob("*/.system_generated/logs/transcript_full.jsonl"),
+        key=lambda path: path.stat().st_ctime_ns,
+    ):
+        lines.append(f"Antigravity conversation {log.parents[2].name}:")
+        spent = dict.fromkeys(("input_tokens", "cache_read_tokens", "output_tokens"), 0)
+        calls = 0
+        for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
+            with contextlib.suppress(ValueError):
+                step = json.loads(line)
+                if step.get("type") == "USER_INPUT":
+                    lines.append(f"  told: {str(step.get('content'))[:400]!r}")
+                if step.get("type") == "PLANNER_RESPONSE":
+                    calls += 1
+                    for name in spent:
+                        spent[name] += int(step.get(name) or 0)
+                for call in step.get("tool_calls") or []:
+                    said = json.dumps(call.get("args"), ensure_ascii=False)
+                    lines.append(f"  {call.get('name')}: {said[:600]}")
+        lines.append(f"  answers {calls}, {spent}")
+    return lines
+
+
+@pytest.mark.live_acceptance
+async def test_agy_rollover_live(
+    request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """BL-202: a real Antigravity takes the plan to its gate, where the handoff asked for in chat
+    (BL-SP-090) is published, and the service starts the successor with no press. Confined as the
+    Grok case is, with the owner's login bound read-only (DEC-145) and its stat compared after.
+    Real turns on the owner's weekly quota, unless `RA_AGY_STAND_IN` names a stand-in."""
+    agy, plugin = _agy_prerequisites(request.config)
+    rehearsed = _AGY_STAND_IN in os.environ
+    if os.environ.get(_CONFINED) != "1":
+        login = Path.home() / _AGY_FOLDER / Path(_AGY_LOGIN).name
+        login_before, before = _stat(login), share_left()
+        if not rehearsed and before < _AGY_LEAST_LEFT:
+            _blocked(f"{before:.0%} is left of Antigravity's weekly limit")
+        print(f"Quota before: {before:.2%}")
+        try:
+            print(
+                _run_confined(
+                    request,
+                    logins=() if rehearsed else ((login, _AGY_LOGIN),),
+                    agent="Antigravity",
+                )
+            )
+        finally:
+            print(f"Quota after: {share_left():.2%}")
+            assert _stat(login) == login_before, (
+                "the owner's Antigravity login changed during the run, by this run or by the "
+                "owner's own Antigravity"
+            )
+        return
+    _assert_confined()
+    scratch = os.environ["TMPDIR"]
+    agy_home = Path(os.environ[_CONFINED_ROOT]) / _AGY_HOME
+    tmux_directory: Path | None = None
+    repo_parent: Path | None = None
+    connection = None
+    periodic: list[asyncio.Task] = []
+    owners_before = _owner_fingerprint()
+    try:
+        tmux_directory = Path(tempfile.mkdtemp(prefix="ra-roll-", dir=scratch))
+        monkeypatch.setenv("TMUX_TMPDIR", str(tmux_directory))
+        socket = tmux_directory / f"tmux-{os.getuid()}" / "remote-agents"
+        repo_parent = Path(tempfile.mkdtemp(prefix="ra-rag-", dir=scratch))
+        repo = _fixture_repository(repo_parent)
+        home = tmp_path / "home"
+        home.mkdir(mode=0o700)
+        paths = _isolated_agy_home(home, repo, agy, plugin, agy_home)
+        config = load_config(paths.config_path)
+        connection = open_database(paths.database_path, migrations=MIGRATIONS)
+        await _drive(
+            _compose(config, connection, paths, agy_home=agy_home),
+            repo,
+            periodic,
+            ProfileId("agy"),
+            "/executing-plans",
+            socket,
+            permissions=PermissionPreset.FULL_ACCESS,
+            trust_successor=True,
+            in_chat=_AGY_IN_CHAT,
+        )
+        assert (repo / "stage-1.txt").read_text(encoding="utf-8").strip() == "done"
+        assert _owner_fingerprint() == owners_before, (
+            "the run changed the owner's project registry, Portfolio roll-ups or root reports"
+        )
+    finally:
+        try:
+            for task in periodic:
+                task.cancel()
+            await asyncio.gather(*periodic, return_exceptions=True)
+            if tmux_directory is not None:
+                _kill_server(tmux_directory / f"tmux-{os.getuid()}" / "remote-agents")
+            if connection is not None:
+                connection.close()
+            print("\n".join(_agy_did(agy_home)))
+        finally:
+            try:
+                left = _stop_processes_under(agy_home)
+                assert not left, f"processes of the Antigravity home outlived the run: {left}"
+            finally:
+                for made in (repo_parent, tmux_directory):
+                    if made is not None:
+                        shutil.rmtree(made, ignore_errors=True)
+
+
 #: Set in the inner run of `test_opencode_rollover_live`, which `_run_confined` starts.
 _CONFINED = "RA_OPENCODE_LIVE_CONFINED"
 #: The inner run's writable root, where `_run_confined` put the login placeholders.
@@ -1608,6 +1816,7 @@ def _compose(
     applier_tries: list[str] | None = None,
     note_rollable: frozenset[ProfileId] = frozenset(),
     pi_home: Path | None = None,
+    agy_home: Path | None = None,
 ) -> _Harness:
     """`_private_boundary`'s wiring of everything the rollover needs, with no bot boundary.
 
@@ -1626,6 +1835,7 @@ def _compose(
         claude_home=paths.home,
         cursor_home=paths.home,
         pi_home=pi_home,
+        agy_home=agy_home,
     )
     if apply_presets_in is not None:
         applier = CodexThreadPermissions(
@@ -1725,6 +1935,7 @@ async def _drive(
     permissions: PermissionPreset | None = None,
     program: CliGeneration | None = None,
     trust_successor: bool = False,
+    in_chat: str | None = None,
 ) -> None:
     """Rollover now on a `profile` session executing the fixture plan through `executor`, the
     plugin's own spelling of its executing-plans skill on that agent. `socket` is this run's
@@ -1733,7 +1944,9 @@ async def _drive(
     `program` is the program the profile's alias must be read to run, for one that runs several
     (Grok behind `cursor-agent`): the rollover is keyed by it, and the predecessor must be bound
     to it before Rollover now is pressed. With `trust_successor`, a successor the pass holds on
-    its folder-trust question is answered as the owner's trust button answers it."""
+    its folder-trust question is answered as the owner's trust button answers it. With `in_chat`,
+    nothing is pressed: those words follow the plan's path in the message, and no request is
+    written."""
     backend = harness.backend
     sessions = backend.sessions
     assert controls_key(str(profile), program) in {str(key) for key in profiles_that_roll_over()}
@@ -1786,23 +1999,27 @@ async def _drive(
         harness, repo, predecessor, "the predecessor never bound its thread"
     )
 
-    # Rollover now, through the call both surfaces make.
-    said = await backend.rollovers.press(ROLLOVER, record, backend.auto_rollover)
-    assert said == rollover_outcome(ROLLOVER, done=True), said
-    opened = await backend.rollovers.open_for(predecessor)
-    assert opened is not None and opened.state is RolloverState.REQUESTED, opened
-
-    # The pass writes the request on its own tick; the plan starts only once it is there, so
-    # the Stage 1 gate is certain to read it.
     envelopes = FileHandoffEnvelopes()
-    started = time.monotonic()
-    while envelopes.requested(root) != str(predecessor):
-        assert time.monotonic() - started < _REQUEST_SECONDS, await _diagnosis(
-            harness, repo, predecessor, "the pass never wrote the owner's request"
-        )
-        await asyncio.sleep(_POLL_SECONDS)
+    if in_chat is None:
+        # Rollover now, through the call both surfaces make.
+        said = await backend.rollovers.press(ROLLOVER, record, backend.auto_rollover)
+        assert said == rollover_outcome(ROLLOVER, done=True), said
+        opened = await backend.rollovers.open_for(predecessor)
+        assert opened is not None and opened.state is RolloverState.REQUESTED, opened
 
-    await _type(harness, predecessor, f"{executor} {repo / _PLAN}")
+        # The pass writes the request on its own tick; the plan starts only once it is there, so
+        # the Stage 1 gate is certain to read it.
+        started = time.monotonic()
+        while envelopes.requested(root) != str(predecessor):
+            assert time.monotonic() - started < _REQUEST_SECONDS, await _diagnosis(
+                harness, repo, predecessor, "the pass never wrote the owner's request"
+            )
+            await asyncio.sleep(_POLL_SECONDS)
+
+    words = "" if in_chat is None else f" {in_chat}"
+    await _type(harness, predecessor, f"{executor} {repo / _PLAN}{words}")
+    if in_chat is not None:
+        assert envelopes.requested(root) is None, "a request was written, but nothing was pressed"
 
     started = time.monotonic()
     rollover = None

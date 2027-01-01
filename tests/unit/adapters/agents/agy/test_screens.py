@@ -1,4 +1,4 @@
-"""Every capture of Antigravity 1.6.3 and 1.6.4 reads as its own state
+"""Every capture of Antigravity 1.6.3, 1.6.4 and 1.6.7 reads as its own state
 (`docs/acceptance-agy-screens.md`, `docs/acceptance-agy-remote-control.md`)."""
 
 from __future__ import annotations
@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from remote_agents.adapters.agents.agy.ask_card import card_on
 from remote_agents.adapters.agents.registry import provider_descriptors
 from remote_agents.adapters.tmux.composer import (
     PaneState,
@@ -17,6 +18,8 @@ from remote_agents.adapters.tmux.composer import (
     enter_refusal,
     in_shell_mode,
 )
+from remote_agents.adapters.tmux.trust import classify_trust_capture, plan_trust_keys
+from remote_agents.domain.trust import TrustState
 from remote_agents.ports.prompt_rules import pre_paste_refusal
 from remote_agents.ports.terminal import PromptReason
 
@@ -65,6 +68,45 @@ def test_a_capture_reads_as_what_it_shows(name: str) -> None:
     assert classify(screen(name), AGY) is state_of(name)
 
 
+#: A row of keys, styled or not: what stands before its first capital stays.
+_KEYS = re.compile(r"(?m)^( {2,3}(?:\x1b\[[0-9;]*m)*(?:↑/↓|←/→|enter)|Keyboard: )(.*)$")
+
+
+@pytest.mark.parametrize("name", [name for name in NAMES if _KEYS.search(screen(name))])
+def test_a_row_of_keys_reads_the_same_in_lower_case(name: str) -> None:
+    """1.6.7 writes `navigate` where 1.6.4 wrote `Navigate`."""
+    lowered = _KEYS.sub(lambda row: row[1] + row[2].lower(), screen(name))
+    assert classify(lowered, AGY) is state_of(name)
+    assert (card_on(lowered) is None) is (card_on(screen(name)) is None)
+
+
+@pytest.mark.parametrize(
+    ("name", "words"),
+    [
+        ("command_card_v167_styled", "$ sleep 12"),
+        ("edit_card_v167", "/tmp/a-throwaway-folder/of-one-drill/for-agy-v167/x/projec/there.txt"),
+        ("question_card_v167", "Which one do you want?"),
+    ],
+)
+def test_a_card_of_the_new_version_is_told_by_its_words(name: str, words: str) -> None:
+    card = card_on(screen(name))
+    assert card is not None and card.shows(words) and not card.shows("something else")
+
+
+@pytest.mark.parametrize("name", ["busy_queued", "busy_queued_v167"])
+def test_the_row_of_a_queued_message_says_busy_by_itself(name: str) -> None:
+    """The spinner may be drawn between two frames."""
+    shown = re.sub(r"(?m)^[⠀-⣿] .*$", "", screen(name))
+    assert shown != screen(name) and classify(shown, AGY) is PaneState.BUSY
+
+
+def test_the_trust_question_is_answered_in_either_spelling() -> None:
+    assert AGY.trust_dialog is not None
+    for name in ("dialog_trust", "dialog_trust_v167"):
+        assert classify_trust_capture(screen(name), AGY.trust_dialog) is TrustState.AWAITING, name
+        assert plan_trust_keys(screen(name), AGY.trust_dialog) is not None, name
+
+
 @pytest.mark.parametrize("name", [name for name in NAMES if state_of(name) is PaneState.DIALOG])
 def test_no_message_is_ever_submitted_onto_a_card(name: str) -> None:
     """A digit typed there answers it, so the message `4` would cancel a command."""
@@ -83,7 +125,7 @@ def test_a_page_under_an_empty_box_is_never_an_idle_prompt(name: str) -> None:
     assert classify("\n".join(rows), AGY) is PaneState.UNKNOWN
 
 
-@pytest.mark.parametrize("mode", ["accept_edits", "plan"])
+@pytest.mark.parametrize("mode", ["accept_edits", "plan", "auto"])
 @pytest.mark.parametrize("width", ["", "_50"])
 def test_the_hint_of_a_mode_is_no_draft(mode: str, width: str) -> None:
     """Shift+Tab in the pane: the empty box then holds a sentence of Antigravity's own."""

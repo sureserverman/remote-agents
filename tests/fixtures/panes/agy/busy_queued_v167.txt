@@ -1,0 +1,40 @@
+
+      ▄▀▀▄        Antigravity CLI 1.6.7
+     ▀▀▀▀▀▀       Gemini API key
+    ▀▀▀▀▀▀▀▀      Gemini 4 Neon (High)
+   ▄▀▀    ▀▀▄     /tmp/a-throwaway-folder/of-one-drill/for-agy-v167/x/projec
+  ▄▀▀      ▀▀▄
+
+> /hooks
+  ⎿  Exited /hooks command
+
+────────────────────────────────────────────────────────────
+> do-slow
+
+● Ran (sleep 12) (ctrl+o to expand)
+
+────────────────────────────────────────────────────────────
+> do-slow
+
+○ Running (sleep 12) (ctrl+o to expand)
+⣯ Running command... 5s
+└ Tip: View and review artifacts with /artifact.
+▸ queued words (alt+m to send immediately)
+────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────── ctx 3% ──
+  press ↑ to edit queued messages                                               Gemini 4 Neon · high
+
+
+
+
+
+
+
+
+
+
+
+
+
+

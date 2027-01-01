@@ -29,10 +29,11 @@ _OVER = "Requesting permission for:"
 #: and 75 were not), and nothing but that width tells a wrapped row from a line of its own.
 MARGIN = 6
 #: The keys of each kind, on one of the two rows above the pane's last. A list has other ones.
+#: Compared in lower case: 1.6.4 wrote `Navigate`, 1.6.7 writes `navigate`.
 _KEYS = {
-    "  ↑/↓ Navigate · tab Amend": ("Command",),
-    "  ↑/↓ Navigate · f full diff": ("Pending edit", "Create file"),
-    "  ↑/↓ Navigate · enter Select · esc Skip": ("Question",),
+    "  ↑/↓ navigate · tab amend": ("Command",),
+    "  ↑/↓ navigate · f full diff": ("Pending edit", "Create file"),
+    "  ↑/↓ navigate · enter select · esc skip": ("Question",),
 }
 _FIRST_CHOICE = re.compile(r"[> ] 1\. ")
 _NUMBERED = re.compile(r"Question \d+/\d+: ")
@@ -127,8 +128,9 @@ def _bold(screen: str) -> list[bool]:
 
 
 def _is_keys(row: str, keys: str) -> bool:
-    """The row is cut at the pane's width; past `Navigate · ` one sign tells the kinds apart."""
-    return row.startswith(keys) or (len(row) > len("  ↑/↓ Navigate · ") and keys.startswith(row))
+    """The row is cut at the pane's width; past `navigate · ` one sign tells the kinds apart."""
+    row = row.lower()
+    return row.startswith(keys) or (len(row) > len("  ↑/↓ navigate · ") and keys.startswith(row))
 
 
 def _at_the_bottom(rows: list[str], bold: list[bool], kind: tuple[str, ...]) -> AskCard:
