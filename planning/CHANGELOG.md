@@ -1,5 +1,29 @@
 # Changelog
 
+## 7.6.0 — 2027-01-01
+
+- **A message to a Codex session waits for the session's permissions.** Codex's daemon forgets them when it
+  restarts, and the service sets them again within seconds. Before, a message sent in between ran on Codex's own
+  configuration. It now waits up to 15 seconds. After that nothing is sent, and the bot says "this session's
+  permissions are not back yet. Send it again". With no daemon running you get that answer too.
+- A session whose pane has not shown which conversation it runs, and one just started, are still sent to without
+  that wait.
+- **`/fork` and `/side` work in a Codex session that this service started.** In a session whose mode an earlier
+  version set, pick its mode once more first.
+- **Picking the mode that a Codex session's page already shows sets it again** and says "applied again". Use it
+  after you changed the mode by hand in the pane.
+- **A Codex conversation that may be open in another pane says so in the project's history**, before you
+  resume it. Resumed, both panes run with this session's permissions.
+- After a restart of tmux, each Codex session comes back in its own conversation, also where a `codex` you
+  started by hand ran in the same folder. Where a pane may have moved on, nothing is typed into it and the
+  notice says so.
+- With two Codex sessions in one folder, a conversation that one left and the other opens later now belongs to the
+  other, so Interrupt, Allow and Deny reach it.
+- **Compact and a message no longer meet on the bot.** One waits for the other, so Compact does not end the turn
+  that a message just started. Compact pressed in the console is not covered. A Codex session whose helper
+  agent still works now answers that it is busy.
+- The planning plugin is unchanged; its number follows the service's.
+
 ## 7.5.0 — 2027-01-01
 
 - **A Claude session's page says when it was last active:** "Active 4 s ago", on the bot and in the console,
