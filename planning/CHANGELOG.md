@@ -1,5 +1,22 @@
 # Changelog
 
+## 7.3.0 — 2027-01-01
+
+- **A session's page says what its agent is doing now**, on the bot and in the console: "Now: running
+  `make test` (12 s)", "Now: editing service.py (3 s)" or "Now: a helper agent (2 m)". Claude, Codex,
+  OpenCode, Pi and Antigravity have it; Grok does not yet. The line is there only while a turn runs and
+  waits for no answer.
+- **Codex also shows how far its plan is**: "Plan: 3 of 7 steps done". Codex offers its model a plan only
+  where its `config.toml` has `enabled = true` under `[tools.update_plan]`.
+- What the line says is kept only while the step runs, in one private file for each session. It is in no
+  notice, no feed and no log. On the bot it goes to Telegram with the page, as a question's command does.
+- **After the upgrade run `remote-agents install-agent-hooks` with `--provider claude`, `--provider
+  opencode` and `--provider pi`**, each where you use that agent, and start running Claude and Pi sessions
+  again. Until then their pages have no such line.
+- Claude gets six more hooks, and waits for them at each tool call, about 20 ms before it and as long after
+  it, in every Claude session on the computer. Before you go back below 7.3.0, take them out first: the runbook says how.
+- The planning plugin is unchanged; its number follows the service's.
+
 ## 7.2.0 — 2026-12-31
 
 - **A paused session says so.** When a turn ends while the agent's own shells or helper agents still

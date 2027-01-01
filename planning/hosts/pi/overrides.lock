@@ -1,5 +1,5 @@
 README.md:
-  base_sha256: 0a68d0312871b8f7027eae53ba6314e9fdee728a888622acd3ad7c860bb0d7e8
+  base_sha256: cc453a1bb4fc660ce693b4020b475874462eae5f0cdf161857d1c857ab438283
 agents/architecture-researcher.md:
   base_sha256: a86aa8da79eddb2182f9a90fc0a87846a36e9ae432d2aa6f6803e0e002cc4090
 agents/code-reviewer.md:
