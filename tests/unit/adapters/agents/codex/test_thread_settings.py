@@ -15,20 +15,22 @@ from remote_agents.domain.profiles import PermissionPreset
 
 #: The exact params each preset sends. Pinned in full: this is a security policy, and the
 #: approve-for-me row is the Codex CLI's own expansion of its flag (codex-rs/cli/src/main.rs).
+#: The sandbox goes by its name, as Codex's own pane sends it: after a `sandboxPolicy` the pane
+#: refuses `/fork` and `/side` (BL-223, `docs/acceptance-codex-message-route.md`).
 EXPECTED = {
     PermissionPreset.APPROVE_FOR_ME: {
         "approvalPolicy": "on-request",
         "approvalsReviewer": "auto_review",
-        "sandboxPolicy": {"type": "workspaceWrite"},
+        "permissions": ":workspace",
     },
     PermissionPreset.ASK: {
         "approvalPolicy": "on-request",
         "approvalsReviewer": "user",
-        "sandboxPolicy": {"type": "workspaceWrite"},
+        "permissions": ":workspace",
     },
     PermissionPreset.FULL_ACCESS: {
         "approvalPolicy": "never",
-        "sandboxPolicy": {"type": "dangerFullAccess"},
+        "permissions": ":danger-full-access",
     },
 }
 
@@ -680,10 +682,11 @@ async def test_a_workspace_write_preset_carries_exactly_the_granted_folder(prese
         await client.apply(THREAD, preset, writable_roots=(_GRANT,))
     params = daemon.received[-1]["params"]
     assert params["sandboxPolicy"] == {"type": "workspaceWrite", "writableRoots": [str(_GRANT)]}
-    # Everything else is the preset's pinned row, unchanged.
+    # Everything else is the preset's pinned row. Codex refuses the two sandbox forms together,
+    # and a name cannot carry a folder.
     assert {k: v for k, v in params.items() if k != "sandboxPolicy"} == {
         "threadId": THREAD,
-        **{k: v for k, v in EXPECTED[preset].items() if k != "sandboxPolicy"},
+        **{k: v for k, v in EXPECTED[preset].items() if k != "permissions"},
     }
 
 
@@ -693,7 +696,7 @@ async def test_no_grant_sends_the_pinned_row_with_no_writable_roots(preset) -> N
         client, _ = _client(daemon.path)
         await client.apply(THREAD, preset, writable_roots=())
     assert daemon.received[-1]["params"] == {"threadId": THREAD, **EXPECTED[preset]}
-    assert "writableRoots" not in daemon.received[-1]["params"]["sandboxPolicy"]
+    assert "sandboxPolicy" not in daemon.received[-1]["params"]
 
 
 async def test_full_access_is_never_given_a_writable_root() -> None:

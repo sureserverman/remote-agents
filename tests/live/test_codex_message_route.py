@@ -88,8 +88,13 @@ def test_the_relay_hands_a_real_codex_pane_each_message_once(tmp_path: Path) -> 
     assert facts["the_one_by_hand_was_sent"] == ["BY_HAND hello"]
     assert facts["the_daemon_says_it_takes_them"] is True
     assert facts["it_says_so_of_a_method_it_lacks"] is False
-    # Codex keeps the pane up and tries to reach its daemon, so the message waits in the input.
-    assert facts["with_no_daemon"]["pastes"] == 1 and facts["with_no_daemon"]["typed"]
+    # Left in the input, it would run without its preset on the next daemon, so it is not typed.
+    assert facts["with_no_daemon"] == {
+        "outcome": "refused",
+        "reason": "preset_pending",
+        "pastes": 0,
+        "typed": False,
+    }
     assert facts["the_page_says_with_no_daemon"] == "typed into its pane"
 
 
@@ -336,6 +341,8 @@ hide_rate_limit_model_nudge = true
         # The composed route, reaching the private daemon in place of this host's.
         backend.message_delivery._routes[codex_id]._daemon = daemon
         backend.sessions._asking._asks[codex_id]._daemon = daemon
+        # What holds a message until its preset is back (BL-222) compares this daemon too.
+        backend.message_delivery._preset_missing._appliers["codex"] = daemon
         common = {
             "store": store,
             "descriptors": descriptors,
@@ -537,6 +544,7 @@ async def _drill(model: _Model) -> dict[str, Any]:
         before, gone = len(service.pastes), await relay.submit(session, "MARK_GONE hello")
         facts["with_no_daemon"] = {
             "outcome": gone.outcome.value,
+            "reason": gone.reason and gone.reason.value,
             "pastes": len(service.pastes) - before,
             "typed": await shows("› MARK_GONE hello"),
         }

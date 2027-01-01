@@ -136,10 +136,62 @@ Asked of the route itself, in the state each one leaves:
 A fork and a side thread carry `forkedFromId`; `parentThreadId` is a sub-agent's alone. Both commands
 failed in a session whose preset the service had set (`The server did not confirm the requested fork
 permissions or directories`), Ask me and Full access alike, and the pane stayed on its conversation.
-They worked without it.
+They worked without it. *(2027-01-01: why, and what was done, is in the next section.)*
 
 Verdict: other commands of the pane -- none lets a message in beside it or into a conversation the
 pane does not show.
+
+## `/fork` on a real session, and the form of the preset
+
+Date: 2027-01-01, Codex 0.180.0. One managed session, started through the installed service
+(v7.5.0) in an empty folder with the owner's login and configuration, and sent no message. The
+service had set Approve for me by itself. `/fork` was typed once, and the pane answered:
+
+> Failed to fork current session through the app server: The server did not confirm the requested
+> fork permissions or directories.
+
+It stayed on its conversation. Codex had made the fork (`01a2d0c0-d28d-…`) and archived it again. The
+session (`28812ee3-…`, conversation `01a2d0c0-a672-…`) was then closed with *Stop and close*, and its
+folder removed.
+
+**What the pane compares.** After a fork it holds the new thread's folder, roots, active permission
+profile, approval policy, reviewer and file rules against its own copy of the old thread's, and
+refuses on any difference (`tui/src/app_server_session.rs`, `rust-v0.180.0`). On the real session
+only the file rules differed. We set the sandbox as a `sandboxPolicy`, which leaves the thread with no
+active profile and a list of rules the fork does not repeat as they stand.
+
+**The form both agree on** is the profile's name, `permissions: ":workspace"` or
+`":danger-full-access"`, which the pane itself sends. Codex has taken it since 0.167.2 at the latest.
+Measured on the stand-in, each in a session of its own:
+
+| preset | sent as `sandboxPolicy` | sent by name |
+|---|---|---|
+| Ask me | `/fork` refused | `/fork` and `/side` work |
+| Approve for me | `/fork` refused | `/fork` and `/side` work |
+| Full access | `/fork` works | `/fork` works |
+
+That Full access forked either way differs from the line above, which had both presets failing.
+
+**It allows no more than before.** For all three presets the turn recorded the same approval policy,
+reviewer, sandbox and set of file rules in both forms. So did Ask me after Full access, and after a
+handoff folder's grant was withdrawn. With `network_access = true` and both temporary folders excluded
+in the configuration, neither form took any of it over.
+
+The name cannot carry a folder, and Codex refuses it beside a `sandboxPolicy`. So a rollover's
+successor in another project keeps the old form while its grant stands, and cannot `/fork` until the
+rollover ends. A session whose preset an earlier release set can after its mode is picked again.
+
+Verdict: fork on a real session -- refused, as on the stand-in, and made to work by sending the
+preset by its profile's name. The repaired form was measured on the stand-in, not on a second real
+session.
+
+## With no daemon
+
+Since a message waits for its session's preset (BL-222), one sent while the daemon is gone is refused
+after 15 seconds and nothing is typed. Before, it was pasted and waited in the input, to run on the
+next daemon without its preset.
+
+Verdict: no daemon -- refused, and the owner is told to send it again.
 
 Not measured: a real provider's turn, since the stand-in showed every case. A pane with
 `tui.terminal_title` changed (it would not match, so its messages stay pasted). `/fork` and `/new`

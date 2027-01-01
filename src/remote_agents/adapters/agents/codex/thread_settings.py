@@ -39,24 +39,28 @@ from remote_agents.domain.profiles import PermissionPreset
 from remote_agents.ports.loaded_threads import LoadedThread
 from remote_agents.ports.thread_permissions import ThreadPermissionsError
 
-_WORKSPACE = MappingProxyType({"type": "workspaceWrite"})
+#: The built-in permission profile of both presets that write in the workspace.
+_WORKSPACE = ":workspace"
 
 #: Preset -> the `thread/settings/update` params it sets, besides `threadId`. Closed, and pinned
 #: by an exact-match test: these are a security policy, so a value is never assembled from input.
+#: The sandbox goes by its profile's name, as Codex's own pane sends it. A `sandboxPolicy` gives
+#: the turn the same rules but the thread no profile, and then the pane refuses `/fork` and `/side`
+#: (0.180.0, `docs/acceptance-codex-message-route.md`).
 CODEX_THREAD_SETTINGS: Mapping[PermissionPreset, Mapping[str, object]] = MappingProxyType(
     {
         PermissionPreset.APPROVE_FOR_ME: MappingProxyType(
             {
                 "approvalPolicy": "on-request",
                 "approvalsReviewer": "auto_review",
-                "sandboxPolicy": _WORKSPACE,
+                "permissions": _WORKSPACE,
             }
         ),
         PermissionPreset.ASK: MappingProxyType(
             {
                 "approvalPolicy": "on-request",
                 "approvalsReviewer": "user",
-                "sandboxPolicy": _WORKSPACE,
+                "permissions": _WORKSPACE,
             }
         ),
         # No reviewer: with `never` nothing is asked, so whichever reviewer the thread held
@@ -64,7 +68,7 @@ CODEX_THREAD_SETTINGS: Mapping[PermissionPreset, Mapping[str, object]] = Mapping
         PermissionPreset.FULL_ACCESS: MappingProxyType(
             {
                 "approvalPolicy": "never",
-                "sandboxPolicy": MappingProxyType({"type": "dangerFullAccess"}),
+                "permissions": ":danger-full-access",
             }
         ),
     }
@@ -176,10 +180,12 @@ class CodexThreadPermissions:
     ) -> None:
         """Set `thread_id`'s settings to `preset`'s. `thread_id` is the service's own binding.
 
-        `writable_roots` go only into a `workspaceWrite` sandbox, as its `writableRoots`, and
-        only as one handoff folder (`_grantable`): the owner granted a cross-project successor its
+        `writable_roots` go only to a preset that writes in the workspace, and only as one
+        handoff folder (`_grantable`): the owner granted a cross-project successor its
         source's `.claude/handoffs` and nothing else (BL-144, DEC-139: on the thread, never as a
-        launch flag). Full access has no sandbox to widen and ignores them.
+        launch flag). Full access has no sandbox to widen and ignores them. A profile's name
+        cannot carry a folder, so while the grant stands the same sandbox is sent as a
+        `workspaceWrite` policy, and the pane cannot `/fork`.
         """
         try:
             params = CODEX_THREAD_SETTINGS.get(PermissionPreset(preset))
@@ -193,10 +199,10 @@ class CodexThreadPermissions:
             if not _grantable(root):
                 raise ThreadPermissionsError("a writable root that is not a handoff folder")
         update = {"threadId": thread_id, **_plain(params)}
-        sandbox = update.get("sandboxPolicy")
-        if writable_roots and isinstance(sandbox, dict) and sandbox.get("type") == "workspaceWrite":
+        if writable_roots and update["permissions"] == _WORKSPACE:
+            del update["permissions"]  # Codex refuses the two together.
             update["sandboxPolicy"] = {
-                **sandbox,
+                "type": "workspaceWrite",
                 "writableRoots": [str(root) for root in writable_roots],
             }
         await self._session(thread_id, (("thread/settings/update", update),))
