@@ -105,7 +105,7 @@ class MessageDelivery:
         if refusal is not None:
             return PromptDelivery(PromptOutcome.REFUSED, refusal)
         cleaned = prompt_text(text)
-        async with self._turn_of(session_id) as mine:
+        async with self.turn_of(session_id) as mine:
             if not mine:
                 return _KEYS_BUSY
             if cleaned.startswith("/") or not await self._is_ready(route, session_id):
@@ -136,7 +136,7 @@ class MessageDelivery:
         route = await self._route_of(session_id) if self._routes else None
         if route is None or not route.steers or cleaned.startswith("/"):
             return _CANNOT_STEER
-        async with self._turn_of(session_id) as mine:
+        async with self.turn_of(session_id) as mine:
             if not mine:
                 return _KEYS_BUSY
             closed = await self._closed(route, session_id)
@@ -151,10 +151,13 @@ class MessageDelivery:
             return _CANNOT_STEER
 
     @contextlib.asynccontextmanager
-    async def _turn_of(self, session_id: SessionId) -> AsyncIterator[bool]:
+    async def turn_of(self, session_id: SessionId) -> AsyncIterator[bool]:
         """One message at a time, as the pane's key lock has it for the paste. Two senders at once
         would both find the session idle, and the second message would land in the turn the first
-        one starts. False when the one before took too long."""
+        one starts. False when the one before took too long.
+
+        A compact takes its turn here too: it would end the turn a message starts (BL-226). Taken
+        before a session's lock, never while holding one."""
         turn = self._turns.setdefault(session_id, asyncio.Lock())
         try:
             await asyncio.wait_for(turn.acquire(), self._turn_bound)

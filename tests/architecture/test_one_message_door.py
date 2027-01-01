@@ -85,3 +85,18 @@ def test_the_door_is_built_once_and_waits_for_the_preset() -> None:
     assert built.pop("composition/backend.py") == [True]
     # The stand-ins of a caller that is handed no chooser: `serve` always hands it this one.
     assert set(built) == {"application/prompt_relay.py", "composition/service.py"}
+
+
+def test_a_compact_waits_at_the_door() -> None:
+    """BL-226: without the door's turn, a compact can end the turn a message just started."""
+    source = (_SOURCE / "composition/backend.py").read_text(encoding="utf-8")
+    (service,) = (
+        node
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "SessionService"
+    )
+    given = {keyword.arg: ast.unparse(keyword.value) for keyword in service.keywords}
+
+    assert given["message_turn"] == "message_delivery.turn_of"

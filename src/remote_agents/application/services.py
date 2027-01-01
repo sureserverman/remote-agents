@@ -345,10 +345,15 @@ class SessionService:
         cancel_rollover: Callable[[SessionId, str], Awaitable[bool]] | None = None,
         asks: Mapping[ProfileId, AskAnswers] | None = None,
         compacts: Mapping[ProfileId, SessionCompact] | None = None,
+        message_turn: Callable[[SessionId], contextlib.AbstractAsyncContextManager[bool]]
+        | None = None,
     ) -> None:
         self._store = store
         # Which agents can be asked to compact from outside their pane, and how.
         self._compacts = dict(compacts or {})
+        # A session's turn among its messages (`MessageDelivery.turn_of`), so that a compact and a
+        # message never both find the agent idle. None in a composition that sends none.
+        self._message_turn = message_turn
         # Ends the session's open rollover, naming the owner, before Fresh launches or finds
         # its replacement and again before it closes the original (R10,
         # `RolloverBook.cancel_for_owner`). The owner's Stop and Force stop cancel in
@@ -1880,7 +1885,17 @@ class SessionService:
 
         None when the session no longer runs. Whether it is idle, and which conversation its pane
         shows, is looked at by the agent's own adapter right before it asks (DEC-219).
+
+        A message being sent to the session goes first, and one sent meanwhile waits (BL-226).
+        Busy when that message does not finish in time. Its turn is taken before the lock: no
+        sender holds the lock, and the session's other presses do not wait for the message.
         """
+        if self._message_turn is None:
+            return await self._compact(session_id)
+        async with self._message_turn(session_id) as mine:
+            return await self._compact(session_id) if mine else CompactResult(CompactOutcome.BUSY)
+
+    async def _compact(self, session_id: SessionId) -> CompactResult | None:
         async with self._locks.for_session(session_id):
             record = await self._store.get(session_id)
             if record is None or record.state is not SessionState.RUNNING:

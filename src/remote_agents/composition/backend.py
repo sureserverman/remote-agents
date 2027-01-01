@@ -1063,6 +1063,20 @@ def compose_backend(
         lambda session_id: runtime.terminal.pane_title(session_id),
         lambda session_id: runtime.terminal.capture(session_id),
     )
+    message_delivery = MessageDelivery(
+        runtime.terminal,
+        message_routes(route_context, descriptors),
+        mode_changing=FileModeChanges(paths.mode_change_directory).held,
+        preset_missing=PresetInPlace(
+            SQLitePermissionBindings(connection),
+            {
+                str(descriptor.profile_id): descriptor.thread_permissions
+                for descriptor in descriptors
+                if descriptor.thread_permissions is not None
+            },
+            record_of=backend_store.get,
+        ),
+    )
     return Backend(
         permission_presets=permission_settings,
         model_defaults=model_settings,
@@ -1106,6 +1120,7 @@ def compose_backend(
                 descriptors,
             ),
             compacts=session_compacts(route_context, descriptors),
+            message_turn=message_delivery.turn_of,
             cancel_rollover=rollover_book.cancel_for_owner,
             binding_verified=binding_verified,
             request_binding=_binding_requester(descriptors, paths.activity_directory),
@@ -1125,20 +1140,7 @@ def compose_backend(
             ),
         ),
         pane_reconnect=PaneReconnect(backend_store, runtime.terminal, backend_locks, controls),
-        message_delivery=MessageDelivery(
-            runtime.terminal,
-            message_routes(route_context, descriptors),
-            mode_changing=FileModeChanges(paths.mode_change_directory).held,
-            preset_missing=PresetInPlace(
-                SQLitePermissionBindings(connection),
-                {
-                    str(descriptor.profile_id): descriptor.thread_permissions
-                    for descriptor in descriptors
-                    if descriptor.thread_permissions is not None
-                },
-                record_of=backend_store.get,
-            ),
-        ),
+        message_delivery=message_delivery,
         last_answers=LastAnswers(backend_store, last_answer_readers(route_context, descriptors)),
         host_pairing=host_pairing,
         host_remote_controls=_host_remote_controls(
