@@ -146,6 +146,10 @@ import typing
 #: (Task 4.3, BL-219), which grew the capability half: `standing_card` tells the question on the
 #: screen from the next one, for an agent that reports other asks while one waits. A real `None`:
 #: only Grok reports such asks.
+#: It moved 40 -> 41 on 2027-01-01 by the plan
+#: `2026-12-31-agent-state-sub-03-spend-and-last-answer-plan.md` (Task 4.1), which grew the
+#: capability half: `last_answer` reads a session's last finished answer from the agent's server. A
+#: real `None`: an agent that cannot be asked, whose pane the bot shows instead.
 _IDENTITY_FIELDS = ("profile_id", "glyph", "name")
 _CAPABILITY_FIELDS = (
     "permission_presets",
@@ -178,6 +182,7 @@ _CAPABILITY_FIELDS = (
     "model_defaults",
     "message_route",
     "compact",
+    "last_answer",
     "thread_watch",
     "standing_card",
 )

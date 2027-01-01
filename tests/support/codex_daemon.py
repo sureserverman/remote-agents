@@ -256,6 +256,50 @@ class ThreadsDaemon(FakeDaemon):
         return ({"id": message["id"], "result": result},)
 
 
+def said(text: str, phase: str | None = "final_answer") -> dict[str, object]:
+    return {"type": "agentMessage", "id": "item-9", "text": text, "phase": phase}
+
+
+def turn(*items: dict, status: str = "completed", full: list[dict] | None = None) -> dict:
+    """A turn as `summary` shows it, and as `full` does where that differs."""
+    asked = {"type": "userMessage", "id": "item-1", "content": []}
+    return {
+        "id": f"turn-{id(items)}",
+        "status": status,
+        "summary": [asked, *items],
+        "full": [asked, *(items if full is None else full)],
+    }
+
+
+class AnsweringDaemon(ThreadsDaemon):
+    """One that pages through each thread's `turns`, the newest first, as measured on 0.180.0
+    (`docs/acceptance-last-answer.md`)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.turns: dict[str, list[dict]] = {}
+        self.refusal: dict | None = None
+
+    @property
+    def listed(self) -> list[dict]:
+        return [m["params"] for m in self.received if m.get("method") == "thread/turns/list"]
+
+    def _answered(self, message):
+        if message.get("method") != "thread/turns/list":
+            return super()._answered(message)
+        if self.refusal is not None:
+            return ({"id": message["id"], "error": self.refusal},)
+        params = message["params"]
+        turns = self.turns.get(params["threadId"], [])
+        at, limit = int(params.get("cursor") or 0), params["limit"]
+        page = [
+            {"id": each["id"], "status": each["status"], "items": each[params["itemsView"]]}
+            for each in turns[at : at + limit]
+        ]
+        after = str(at + limit) if at + limit < len(turns) else None
+        return ({"id": message["id"], "result": {"data": page, "nextCursor": after}},)
+
+
 class ListenedDaemon(FakeDaemon):
     """A daemon with one loaded thread, which a client resumes and then hears from through `say`.
     As measured on 0.180.0 (`docs/acceptance-codex-thread-watch.md`)."""

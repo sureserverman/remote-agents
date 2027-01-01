@@ -63,6 +63,7 @@ if TYPE_CHECKING:
         HostPairingService,
         HostRemoteControlService,
     )
+    from remote_agents.application.last_answer import LastAnswers
     from remote_agents.application.limit_accounts import LimitAccountSetting
     from remote_agents.application.message_delivery import MessageDelivery
     from remote_agents.application.model_defaults import ModelDefaultSettings
@@ -311,6 +312,11 @@ class Backend:
     backend's other controls address. The service's senders take it from here. A surface asks it
     which way a message goes (`session_views.message_line`), and sends an owner's message through
     its relay, which holds one for a working session, never through this.
+    """
+
+    last_answers: LastAnswers | None = None
+    """An agent's last finished answer, read when the owner asks and kept nowhere
+    (`application.last_answer`), or `None`. An agent it does not read shows its pane instead.
     """
 
     host_pairing: HostPairingService | None = None

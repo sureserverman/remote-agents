@@ -2514,11 +2514,12 @@ def test_what_composition_wires_into_each_backend_field_meets_its_annotation(
     assert wrong == []
     # Every field that names one of this project's classes is wired on this home, in both
     # processes; one left `None` would go unchecked, so the count is exact rather than a floor.
-    # Seventeen: fifteen typed before this, `model_defaults`, which both surfaces draw their
-    # Model and effort rows from, and `message_delivery`, which every sender calls.
+    # Eighteen: fifteen typed before this, `model_defaults`, which both surfaces draw their
+    # Model and effort rows from, `message_delivery`, which every sender calls, and
+    # `last_answers`, which the bot asks for an agent's last answer.
     # `host_remote_controls` is a mapping now that several may declare one.
     named = sum(1 for hint in hints.values() if named_class(hint) is not None)
-    assert named == 17
+    assert named == 18
     assert checked == {"serve": named, "console": named}
 
 

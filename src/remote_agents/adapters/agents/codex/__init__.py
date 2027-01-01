@@ -11,6 +11,7 @@ from remote_agents.adapters.agents.codex.compact import CodexCompact
 from remote_agents.adapters.agents.codex.hook_review import highlighted
 from remote_agents.adapters.agents.codex.hook_review import menu as hook_review_menu
 from remote_agents.adapters.agents.codex.hooks import ACTION_REQUIRED_TITLE, HOOK_LICENCE
+from remote_agents.adapters.agents.codex.last_answer import last_answer
 from remote_agents.adapters.agents.codex.limit_screen import LIMIT_SCREEN
 from remote_agents.adapters.agents.codex.message_route import CodexMessageRoute, takes_messages
 from remote_agents.adapters.agents.codex.remote_control import host_remote_control
@@ -129,6 +130,7 @@ def descriptor() -> ProviderDescriptor:
             context.present_conversation,
             context.pane_title,
         ),
+        last_answer=last_answer,
         # Heard for as long as the session runs. Its questions to the daemon are few and short.
         thread_watch=lambda context: CodexThreadWatch(
             CodexThreadPermissions(timeout=5.0), context.present_conversation

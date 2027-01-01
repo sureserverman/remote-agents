@@ -364,17 +364,24 @@ class CodexThreadPermissions:
 
     @contextlib.asynccontextmanager
     async def connected(
-        self, thread_id: str | None, *, stays: bool = False, unheard: tuple[str, ...] = ()
+        self,
+        thread_id: str | None,
+        *,
+        stays: bool = False,
+        unheard: tuple[str, ...] = (),
+        longest: int = _MAX_MESSAGE_BYTES,
     ) -> AsyncIterator[DaemonLine]:
         """One initialized connection, probed, used and closed under one deadline.
 
         One that `stays` is only opened under it, and skims an item too long to take: `next` then
         gives its method, type and id alone. The daemon sends no notification named in `unheard`.
+        A message of over `longest` bytes ends the connection.
         Whatever goes wrong on it, in the caller's own block included, is this port's one error."""
         try:
             async with asyncio.timeout(self._timeout) as deadline:
                 socket_path = await self._socket_path()
-                async with self._open(socket_path, thread_id, unheard, skims=stays) as line:
+                opened = self._open(socket_path, thread_id, unheard, skims=stays, longest=longest)
+                async with opened as line:
                     if stays:
                         deadline.reschedule(None)
                     yield line
@@ -445,6 +452,7 @@ class CodexThreadPermissions:
         unheard: tuple[str, ...] = (),
         *,
         skims: bool = False,
+        longest: int = _MAX_MESSAGE_BYTES,
     ) -> AsyncIterator[DaemonLine]:
         try:
             reader, writer = await asyncio.open_unix_connection(str(socket_path))
@@ -452,7 +460,7 @@ class CodexThreadPermissions:
             raise ThreadPermissionsError("no Codex daemon") from None
         try:
             await _handshake(reader, writer)
-            line = DaemonLine(reader, writer, thread_id, skims=skims)
+            line = DaemonLine(reader, writer, thread_id, skims=skims, longest=longest)
             able: dict[str, object] = {"experimentalApi": True}
             if unheard:
                 able["optOutNotificationMethods"] = list(unheard)
@@ -484,11 +492,13 @@ class DaemonLine:
         thread_id: str | None,
         *,
         skims: bool = False,
+        longest: int = _MAX_MESSAGE_BYTES,
     ) -> None:
         self._reader = reader
         self._writer = writer
         self._thread_id = thread_id
         self._skims = skims
+        self._longest = longest
         self._last_id = 0
         self._heard: list[dict] = []
 
@@ -504,12 +514,15 @@ class DaemonLine:
             self._thread_id,
             self._heard,
             skims=self._skims,
+            longest=self._longest,
         )
 
     async def next(self) -> dict:
         """The daemon's next own message, a notification or a request of its own."""
         while not self._heard:
-            message = await _message(self._reader, self._writer, skims=self._skims)
+            message = await _message(
+                self._reader, self._writer, skims=self._skims, longest=self._longest
+            )
             if "method" in message:
                 self._heard.append(message)
         return self._heard.pop(0)
@@ -677,7 +690,11 @@ def _frame(payload: bytes, opcode: int) -> bytes:
 
 
 async def _message(
-    reader: asyncio.StreamReader, writer: asyncio.StreamWriter, *, skims: bool = False
+    reader: asyncio.StreamReader,
+    writer: asyncio.StreamWriter,
+    *,
+    skims: bool = False,
+    longest: int = _MAX_MESSAGE_BYTES,
 ) -> dict:
     """The next whole text message, answering pings and reassembling fragments. With `skims`, of an
     item that is too long its opening, and the connection stands."""
@@ -694,7 +711,7 @@ async def _message(
             (length,) = struct.unpack(">H", await reader.readexactly(2))
         elif length == 127:
             (length,) = struct.unpack(">Q", await reader.readexactly(8))
-        if length + received > _MAX_MESSAGE_BYTES:
+        if length + received > longest:
             whole = final and opcode == _TEXT and parts is None and not second & 0x80
             if skims and whole and length <= _MAX_SKIMMED_BYTES:
                 return await _skimmed(reader, length)
@@ -754,12 +771,13 @@ async def _call(
     heard: list[dict],
     *,
     skims: bool = False,
+    longest: int = _MAX_MESSAGE_BYTES,
 ) -> object:
     """Send one request and return its `result`; a refusal raises in this adapter's words.
     A notification, or a request from the daemon, goes into `heard`."""
     await _send(writer, {"id": request_id, "method": method, "params": params})
     while True:
-        message = await _message(reader, writer, skims=skims)
+        message = await _message(reader, writer, skims=skims, longest=longest)
         reply_id = message.get("id")
         if "method" in message:
             heard.append(message)

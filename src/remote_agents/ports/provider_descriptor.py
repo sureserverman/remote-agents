@@ -49,6 +49,7 @@ from remote_agents.ports.ask_notes import AskCard
 from remote_agents.ports.current_step import CurrentSteps
 from remote_agents.ports.host_pairing import HostPairing
 from remote_agents.ports.host_remote_control import HostRemoteControlSpec
+from remote_agents.ports.last_answer import LastAnswerReader
 from remote_agents.ports.limit_account import KeySource, RowLayout
 from remote_agents.ports.limit_screen import LimitScreen
 from remote_agents.ports.live_permissions import LivePermissionsFactory
@@ -1137,6 +1138,10 @@ class ProviderDescriptor:
     """Builds what asks this agent to compact a session's conversation from outside its pane, or
     None for one that is compacted only by its own `/compact`. Both surfaces offer the action by
     this."""
+
+    last_answer: Callable[[MessageRouteContext], LastAnswerReader] | None = None
+    """Builds what reads a session's last finished answer from this agent's server, or None for an
+    agent that cannot be asked for it: the bot then shows its pane's screen instead."""
 
     reserved_keys: frozenset[str] = frozenset()
     """The tmux key names this provider's own agent binds, which a console must pass through.

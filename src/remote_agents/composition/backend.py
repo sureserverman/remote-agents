@@ -25,6 +25,7 @@ from remote_agents.adapters.agents.registry import (
     ask_answers,
     codex_daemon_guard,
     hooks_missing,
+    last_answer_readers,
     launch_permissions,
     message_routes,
     profile_composers,
@@ -83,6 +84,7 @@ from remote_agents.application.host_remote_control import (
     HostRemoteControlService,
     SharedServiceUse,
 )
+from remote_agents.application.last_answer import LastAnswers
 from remote_agents.application.message_delivery import MessageDelivery
 from remote_agents.application.model_defaults import ModelDefaultSettings, model_default
 from remote_agents.application.pane_reconnect import PaneReconnect
@@ -1022,7 +1024,8 @@ def compose_backend(
         )
         return model_default(declaration, model, effort)
 
-    # What a message and a compact are aimed with: one rule for the conversation a pane shows.
+    # What a message, a compact and the last answer are aimed with: one rule for the conversation
+    # a pane shows.
     route_context = MessageRouteContext(
         paths.activity_directory,
         routed_conversation,
@@ -1097,6 +1100,7 @@ def compose_backend(
             message_routes(route_context, descriptors),
             mode_changing=FileModeChanges(paths.mode_change_directory).held,
         ),
+        last_answers=LastAnswers(backend_store, last_answer_readers(route_context, descriptors)),
         host_pairing=host_pairing,
         host_remote_controls=_host_remote_controls(
             descriptors, store=backend_store, locks=backend_locks, guard=daemon_guard

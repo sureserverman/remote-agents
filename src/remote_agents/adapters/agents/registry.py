@@ -166,6 +166,7 @@ from remote_agents.ports.ask_answer import AskAnswerContext, AskAnswers
 from remote_agents.ports.ask_notes import AskCard
 from remote_agents.ports.hook_review import HookState
 from remote_agents.ports.host_pairing import HostPairing
+from remote_agents.ports.last_answer import LastAnswerReader
 from remote_agents.ports.limit_screen import LimitScreen
 from remote_agents.ports.message_inbox import MessageInboxes
 from remote_agents.ports.message_route import MessageRoute, MessageRouteContext
@@ -707,6 +708,19 @@ def message_routes(
         descriptor.profile_id: descriptor.message_route(context)
         for descriptor in built
         if descriptor.message_route is not None
+    }
+
+
+def last_answer_readers(
+    context: MessageRouteContext,
+    descriptors: tuple[ProviderDescriptor, ...] | None = None,
+) -> dict[ProfileId, LastAnswerReader]:
+    """What reads a session's last answer, for each declaring profile."""
+    built = provider_descriptors() if descriptors is None else descriptors
+    return {
+        descriptor.profile_id: descriptor.last_answer(context)
+        for descriptor in built
+        if descriptor.last_answer is not None
     }
 
 

@@ -602,8 +602,10 @@ def test_the_backend_capability_set_is_read_from_the_dataclass() -> None:
     # that a session's turn is over while its own work still runs.
     # Forty-one since `current_work` joined them (agent-state Sub-plan 2, Task 2.1): both surfaces'
     # session pages say what the agent is doing now.
-    assert len(fields) == 41, (
-        f"`Backend` now declares {len(fields)} fields, not 41. That is fine — but it widens "
+    # Forty-two since `last_answers` joined them (agent-state Sub-plan 3, Task 4.1): the bot shows
+    # an agent's last answer when asked.
+    assert len(fields) == 42, (
+        f"`Backend` now declares {len(fields)} fields, not 42. That is fine — but it widens "
         "what Rule 2 forbids probing for, so confirm the new field is a capability an adapter "
         "should read as a declared field rather than discover."
     )
