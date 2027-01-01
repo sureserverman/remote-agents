@@ -71,6 +71,7 @@ from remote_agents.ports.rollover_store import (
     retryable,
 )
 from remote_agents.ports.schedules import Once, Repeat, Schedule, When
+from remote_agents.ports.terminal import PromptReason
 
 if TYPE_CHECKING:
     from remote_agents.application.limit_accounts import LimitAccountSetting
@@ -2207,6 +2208,13 @@ async def message_line(ways: _MessageWays | None, record: SessionRecord) -> str 
     except Exception:
         _LOG.debug("the way a message goes could not be read", exc_info=True)
         return None
+
+
+def queued_sentence(reason: PromptReason | None) -> str:
+    """When a message that waits is sent, by why it waits."""
+    if reason is PromptReason.MODE_CHANGING:
+        return "It will be sent when the change ends."
+    return "It will be sent when the agent next finishes."
 
 
 def steered_sentence(session: str) -> str:

@@ -3893,6 +3893,14 @@ its turn again.** Nothing has to be undone first. For Pi, run `remote-agents ins
 message too, and below 0.107.0 every OpenCode message. Nothing has to be undone first. For Pi, run
 `remote-agents install-agent-hooks --provider pi` with the older version afterwards.
 
+**Rolling back below 0.105.1: look for a mode change under way first.** Open the page of each running
+Claude and Grok session: one with a permission change still under way says so, and that nothing is typed
+into its pane. Let the change end, or set the mode you want in the pane, before you roll back. An older
+version does not know that the pane is held. It types messages into it, while the pane can stand in a
+mode that asks nothing, and it tries to finish the change instead of stepping back to the stricter mode.
+It also reads a session whose model was refused and whose permission change failed as a refused model
+alone, until a mode is picked again.
+
 **Rolling back below 0.103.0: delete the `[models]` and `[efforts]` tables from `config.toml` first**, if it
 has either. 0.103.0 writes them on the first press on a model or effort row; an older version refuses the
 file while they are there, and then neither the service nor the console starts.

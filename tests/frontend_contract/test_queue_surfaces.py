@@ -234,3 +234,24 @@ async def test_neither_surface_offers_to_replace_while_a_turn_runs() -> None:
     assert not any(row.startswith("Replace queued message") for row in rows), rows
     assert any(label.startswith("✕") for label in labels), labels
     assert any(row.startswith("Cancel queued message") for row in rows), rows
+
+
+async def test_a_message_held_by_a_mode_change_names_the_end_of_that_change() -> None:
+    """No turn has to end for it (BL-213). The bot alone says this: the console relays no message,
+    its owner types into the pane."""
+    from remote_agents.application.session_views import queued_sentence
+    from remote_agents.ports.message_relay import RelayOutcome, RelayResult
+    from remote_agents.ports.terminal import PromptReason
+
+    sessions = Sessions(())
+    pages = build_private_bot(OWNER, CHAT, backend=_backend(sessions)).sessions
+    said = {}
+    for reason in (PromptReason.MODE_CHANGING, PromptReason.BUSY):
+        reply = await pages._relay_reply(
+            str(sessions.record.session_id), RelayResult(RelayOutcome.QUEUED, reason)
+        )
+        assert queued_sentence(reason) in reply.text
+        said[reason] = reply.text
+    assert "when the change ends" in said[PromptReason.MODE_CHANGING]
+    assert "next finishes" not in said[PromptReason.MODE_CHANGING]
+    assert "when the agent next finishes" in said[PromptReason.BUSY]

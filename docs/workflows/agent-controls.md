@@ -56,7 +56,9 @@ still required before these become canonical.
     answer, so one that it opens later is found.
   - A live mode change by a stepper is made by guarded steps on an idle, empty pane only.
     Nothing is typed into that pane until the change ends, and one that stops halfway ends on the
-    stricter of its two modes (DEC-208). Full access is never a live choice for Claude or Grok. Codex and OpenCode offer the live
+    stricter of its two modes (DEC-208). A message sent to it meanwhile waits, and the bot says that it
+    is sent when the change ends. One thing is still typed there: a press on Claude's or Grok's Remote
+    Control types its command while the change is held, and Interrupt and Stop press their keys. Full access is never a live choice for Claude or Grok. Codex and OpenCode offer the live
     choices their descriptors declare, including Full access.
 - **See also:** WF-CONT-001 and WF-CONT-002 for storage and inheritance, WF-CONT-006 for a change on a
   running session, DEC-191, DEC-193, DEC-196, DEC-204, DEC-207, DEC-208.

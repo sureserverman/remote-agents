@@ -147,6 +147,7 @@ from remote_agents.application.session_views import (
     message_line,
     owner_dialog,
     paused_lines,
+    queued_sentence,
     rollover_marks,
     server_line,
     session_generation,
@@ -1579,7 +1580,7 @@ class SessionScreens(ScreenActions):
             verb, said, worked = "Sent", steered_sentence("the session"), True
         elif result.outcome is RelayOutcome.QUEUED:
             verb, mark = "Queued", "⏳"
-            said = f"{_sentence(why)} It will be sent when the agent next finishes."
+            said = f"{_sentence(why)} {queued_sentence(result.reason)}"
             keyboard = (
                 (
                     button(
