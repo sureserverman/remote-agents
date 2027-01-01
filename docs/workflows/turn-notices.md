@@ -123,8 +123,9 @@ documents, so each end of its turn is a finish. Human review is still required b
 - **Postconditions:** None. The line is a fact of the page and no notice.
 - **Side effects:** None.
 - **Failure states:**
-  - The agent has stated nothing yet, or its figures cannot be read: no line, and the rest of the page is
-    as it was.
+  - The agent has stated nothing yet, or the session never started: no line.
+  - Its figures cannot be read: no line, and the rest of the page is as it was. For Codex and OpenCode the
+    context line comes from the same file, and goes with it.
   - For a moment after Claude's `/clear` the old cost can stand beside the new tokens.
   - Helpers of a Codex conversation older than 30 days are not in its total.
 - **Invariants:**

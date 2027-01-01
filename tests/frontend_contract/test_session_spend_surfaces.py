@@ -229,6 +229,32 @@ async def test_the_figures_are_of_the_conversation_the_session_holds_now() -> No
     assert asked == ["now"]
 
 
+@pytest.mark.parametrize(
+    "state", [SessionState.STARTING, SessionState.UNTRUSTED, SessionState.FAILED]
+)
+async def test_a_session_that_never_ran_has_no_figures_of_another_in_its_folder(state) -> None:
+    """With no conversation named a reader takes the folder's newest, and this one has none."""
+    record = _record("claude", state)
+    named: str | None = None
+
+    async def get(_session_id: SessionId) -> SessionRecord:
+        return record
+
+    async def folder(*_: object) -> Path:
+        return Path("/project")
+
+    read = _usage_reader(
+        SimpleNamespace(get=get),  # type: ignore[arg-type]
+        folder,
+        SimpleNamespace(read=lambda _query: AgentUsage(context=CONTEXT, spend=SPEND)),  # type: ignore[arg-type]
+        held_by=lambda _record: named,
+    )
+
+    assert await read(record.session_id) is None
+    named = "its own"
+    assert (await read(record.session_id)).spend == SPEND
+
+
 THREAD = "01a2c379-de18-7cb1-af49-e14c9b1957fd"
 THREAD_OF_ANOTHER = "01a2c379-de18-7cb1-af49-000000000000"
 

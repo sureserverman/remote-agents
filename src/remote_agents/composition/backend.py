@@ -330,6 +330,10 @@ def _narrow_profiles(
     )
 
 
+_NEVER_RAN = frozenset({SessionState.STARTING, SessionState.UNTRUSTED, SessionState.FAILED})
+"""A session becomes RUNNING when its agent is ready, and these have not been."""
+
+
 def _usage_reader(
     store: SQLiteSessionStore,
     folder_for: SessionFolderLookup,
@@ -400,11 +404,15 @@ def _usage_reader(
             return None
         if workspace is None:
             return None
+        held = await asyncio.to_thread(held_by, record)
+        if held is None and record.state in _NEVER_RAN:
+            # A reader with no conversation named takes the newest in the folder: another session's.
+            return None
         query = UsageQuery(
             record.profile_id,
             workspace,
             record.created_at,
-            await asyncio.to_thread(held_by, record),
+            held,
             session_id=str(record.session_id),
         )
         return await asyncio.to_thread(readers.read, query)
