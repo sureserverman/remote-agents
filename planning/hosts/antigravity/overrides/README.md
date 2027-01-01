@@ -1,6 +1,6 @@
 # Staged Planning for Antigravity
 
-An eleven-skill pipeline (v7.4.0) that turns a vague idea into executed work and keeps each
+An eleven-skill pipeline (v7.5.0) that turns a vague idea into executed work and keeps each
 project's contracts and records honest: brainstorm a design, write a plan whose stages
 end in runnable checks, execute it Red-Green with honest gates and code review, and keep
 a backlog, decisions and a maturity checklist. This is the Antigravity build of the

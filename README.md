@@ -81,7 +81,7 @@ find `uv`, verify it, and sequence what follows, not to install anything differe
 
 ```bash
 uv tool install --managed-python \
-  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v7.4.0"
+  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v7.5.0"
 remote-agents onboard --install-daemon
 ```
 
@@ -151,6 +151,10 @@ hooks out first: the runbook says how.
 
 **Upgrading to 7.4.0 or later, run the `pi` line again** where you use Pi, and start its running sessions again:
 until then their pages do not say what they used.
+
+**From 7.5.0 a Claude session's page can say when it was last active.** It is off until you set a port: the
+[runbook](docs/operator-runbook.md) says how, and on which computers not to. Before you go back below 7.5.0, take
+the `[telemetry]` table out of the config file, for older versions refuse a file that has it.
 
 **Re-run the OpenCode plugin installer after every upgrade**: `remote-agents install-agent-hooks
 --provider opencode`, then check the `opencode_plugin` line from `remote-agents doctor --json`.

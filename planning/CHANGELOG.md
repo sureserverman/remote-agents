@@ -1,5 +1,25 @@
 # Changelog
 
+## 7.5.0 — 2027-01-01
+
+- **A Claude session's page says when it was last active:** "Active 4 s ago", on the bot and in the console,
+  while it works or is paused. It is off until you set `[telemetry] port` in the config and restart the
+  service. Then the service hears what the Claude sessions you launch from that moment export about
+  themselves, on this computer only. It keeps the last event's name and time, a tool's name, and sums of
+  tokens and cost, and never a prompt or an answer.
+- With it on, the page also names a tool that Claude's hook did not, and "Used:" takes Claude's exported
+  figures, which count its own small requests too.
+- **Do not set the port where people you do not trust have an account on this computer.** While the service is
+  stopped, another user's program could take the port and hear what running sessions send. The runbook says
+  more.
+- `remote-agents doctor` has a `telemetry` line. It names a port that another program holds.
+- If you already send Claude's events to a collector of your own, nothing changes for you.
+- **Before you go back below 7.5.0, take the `[telemetry]` table out of the config file.** Older versions refuse
+  a file that has it.
+- Two other ways into Claude were measured and are not built: its background sessions (`claude --bg`) and a
+  channel of our own. The reasons are in `docs/`.
+- The planning plugin is unchanged; its number follows the service's.
+
 ## 7.4.0 — 2027-01-01
 
 - **A session's page says what the session used so far**, on the bot and in the console: "Used: 412k in,

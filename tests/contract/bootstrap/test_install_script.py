@@ -819,7 +819,7 @@ def test_the_release_version_agrees_across_all_mirrors() -> None:
     declared = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"][
         "version"
     ]
-    assert declared == "7.4.0"
+    assert declared == "7.5.0"
     assert __version__ == declared
     plugin = (root / "planning" / "VERSION").read_text(encoding="utf-8").strip()
     assert plugin == declared, (
