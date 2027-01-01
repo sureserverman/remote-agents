@@ -1383,7 +1383,8 @@ def resumed_by_its_rollover(
 
     Only the successor of a rollover still adopting, and only for a stop its second typing is
     still to follow or has followed: the pass types after a limit hold it noted, once per hold. A
-    stop it never held for, or one after that typing, is nudged like any other session's; left to
+    stop it never held for, one after that typing, or one it will not type after because an
+    earlier typing may have landed, is nudged like any other session's; left to
     the rollover, nothing would restart it.
 
     And its predecessor from the moment its handoff is taken, held or not: resumed at the lift, it
@@ -1405,8 +1406,10 @@ def resumed_by_its_rollover(
             if its_predecessor:
                 return True
             hold = limit_hold(await rollovers.events(rollover.id))
-            return hold is not None and (
-                hold.outcome_at is None or hold.outcome_at >= stop.stopped_at
+            return (
+                hold is not None
+                and not hold.unsure
+                and (hold.outcome_at is None or hold.outcome_at >= stop.stopped_at)
             )
         return False
 

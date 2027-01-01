@@ -159,6 +159,7 @@ from remote_agents.ports.rollover_store import (
     TRUSTED_WAITING,
     TYPED_AGAIN,
     TYPING_AGAIN,
+    TYPING_UNCONFIRMED,
     IllegalRolloverMove,
     LimitHold,
     ResolvedRolloverDestination,
@@ -1931,7 +1932,16 @@ class RolloverPass:
     async def _owes_typing(self, rollover: Rollover) -> bool:
         """Whether a hold of this state has had no second typing yet, tried or done."""
         hold = limit_hold(await self._store.events(rollover.id))
-        return hold is not None and hold.outcome is None
+        return hold is not None and hold.outcome is None and not hold.unsure
+
+    async def _settle_typing(self, rollover: Rollover) -> None:
+        """Give up a second typing that a process which is gone left unfinished: whether it
+        landed is unknown (DEC-099). Before the limit is read, since a new hold would hide it."""
+        if rollover.id in self._untyped:
+            return
+        hold = limit_hold(await self._store.events(rollover.id))
+        if hold is not None and hold.typing and hold.outcome is None:
+            await self._note_typing(rollover, TYPING_UNCONFIRMED)
 
     async def _type_again(self, rollover: Rollover, seen: _Seen) -> None:
         """Type the successor its one message again, once its limit hold is over: the limit was
@@ -1939,15 +1949,13 @@ class RolloverPass:
 
         Once per hold, whatever the "resume after a limit" switch says: the message is the
         rollover's own. The intent is recorded first and the outcome over it, so a restart
-        between them gives it up (DEC-099). Only while neither session works: a working
+        between them gives it up (`_settle_typing`), and a typing that may have landed is the
+        state's last (DEC-099). Only while neither session works: a working
         successor may be adopting, and beside a working predecessor two sessions would work one
         plan. Both, and permissions still to be applied, are looked at again next pass."""
         hold = limit_hold(await self._store.events(rollover.id))
         successor = rollover.successor_session_id
-        if hold is None or hold.outcome is not None or successor is None:
-            return
-        if hold.typing and rollover.id not in self._untyped:
-            await self._note_typing(rollover, NOT_TYPED_AGAIN + DeliveryVerdict.UNCONFIRMED.value)
+        if hold is None or hold.outcome is not None or hold.unsure or successor is None:
             return
         if hold.ended_at is None and self._now() < hold.ends_by + LIFT_GRACE:
             # The provider rolls its counters on its own clock: the lift rule's own margin.
@@ -2030,7 +2038,7 @@ class RolloverPass:
         hold = limit_hold(await self._store.events(rollover.id))
         said = None if hold is None else hold.outcome
         if hold is not None and said is None:
-            said = NOT_TYPED_AGAIN + why
+            said = TYPING_UNCONFIRMED if hold.unsure else NOT_TYPED_AGAIN + why
         if said is not None and said != TYPED_AGAIN:
             silence = f"{silence}; {said}"
         await self._fail(rollover, seen, ADOPTION_TIMEOUT, silence)
@@ -2056,9 +2064,10 @@ class RolloverPass:
             )
         elif not seen.up(rollover.successor_session_id):
             await self._fail(rollover, seen, SUCCESSOR_FAILED, _successor_gone(rollover, seen))
-        elif await self._limit_held(rollover, rollover.successor_session_id):
-            return
         else:
+            await self._settle_typing(rollover)
+            if await self._limit_held(rollover, rollover.successor_session_id):
+                return
             await self._await_the_answer(
                 rollover,
                 seen,
@@ -2086,9 +2095,10 @@ class RolloverPass:
             await self._stop_predecessor(accepted, seen)
         elif not seen.up(successor):
             await self._fail(rollover, seen, SUCCESSOR_FAILED, _successor_gone(rollover, seen))
-        elif await self._limit_held(rollover, successor):
-            return
         else:
+            await self._settle_typing(rollover)
+            if await self._limit_held(rollover, successor):
+                return
             await self._await_the_answer(
                 rollover,
                 seen,

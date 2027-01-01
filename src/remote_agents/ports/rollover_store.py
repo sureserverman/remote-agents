@@ -55,6 +55,9 @@ TYPED_AGAIN = "typed again after the limit"
 NOT_TYPED_AGAIN = "not typed again after the limit: "
 """Noted when it was refused or may not have landed, followed by why: it is not tried again."""
 
+TYPING_UNCONFIRMED = NOT_TYPED_AGAIN + "unconfirmed"
+"""Noted when that second typing may have landed: no later hold of the state types again."""
+
 
 @dataclass(frozen=True, slots=True)
 class LimitHold:
@@ -72,6 +75,9 @@ class LimitHold:
     outcome: str | None = None
     """What came of it: `TYPED_AGAIN`, or `NOT_TYPED_AGAIN` and why."""
     outcome_at: datetime | None = None
+    unsure: bool = False
+    """A typing after an earlier hold of this state may have landed (`TYPING_UNCONFIRMED`):
+    nothing is typed after this one (DEC-099)."""
 
     @property
     def ends_by(self) -> datetime:
@@ -109,6 +115,8 @@ def limit_hold(events: Sequence[RolloverEvent]) -> LimitHold | None:
         if found is not None:
             if detail == TYPED_AGAIN:
                 return replace(found, repeated=True)
+            if detail == TYPING_UNCONFIRMED:
+                found = replace(found, unsure=True)
         elif detail == LIMIT_HOLD_UNDATED or detail.startswith(LIMIT_HOLD):
             try:
                 until = (

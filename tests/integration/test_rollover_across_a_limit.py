@@ -30,9 +30,11 @@ from remote_agents.application.rollover import (
     NOTE_PATIENCE,
     REQUEST_PATIENCE,
     RolloverPass,
+    RolloverReport,
 )
 from remote_agents.application.rollover_book import RolloverBook
 from remote_agents.application.session_views import rollover_marks, rollover_note
+from remote_agents.composition.service import resumed_by_its_rollover
 from remote_agents.domain.models import (
     ProfileId,
     ProjectId,
@@ -42,13 +44,16 @@ from remote_agents.domain.models import (
     SessionState,
 )
 from remote_agents.domain.rollover import RolloverKind, RolloverState
+from remote_agents.ports.agent_activity import LimitHit
 from remote_agents.ports.handoff_envelopes import HandoffEnvelope, HandoffEvent
-from remote_agents.ports.limit_stop_outcomes import UndatedStop
+from remote_agents.ports.limit_stop_outcomes import LimitStop, UndatedStop
 from remote_agents.ports.rollover_store import (
     LIMIT_HOLD,
+    NOT_TYPED_AGAIN,
     NOTE_FIRST_TYPED,
     UNDATED_PATIENCE,
     Rollover,
+    limit_hold,
 )
 from remote_agents.ports.terminal import (
     PaneLook,
@@ -126,6 +131,7 @@ class Rig:
     launches: SessionState = SessionState.RUNNING
     """What a launch settles as: UNTRUSTED is a successor on its folder question."""
     envelopes: _Envelopes = field(default_factory=_Envelopes)
+    told: list[RolloverReport] = field(default_factory=list)
     _pass: RolloverPass | None = None
 
     def __post_init__(self) -> None:
@@ -195,6 +201,9 @@ class Rig:
     async def _sleep(self, seconds: float) -> None:
         self.clock += timedelta(seconds=seconds)
 
+    async def _tell(self, report: RolloverReport) -> None:
+        self.told.append(report)
+
     def restart(self) -> None:
         """A new process: the rows stay, and what the pass held in memory is gone."""
         self._pass = RolloverPass(
@@ -215,6 +224,7 @@ class Rig:
             graceful_stop=self._stop,
             limit_reset=self._limit,
             limit_lifted_at=self._lifted_at,
+            notify=self._tell,
             now=lambda: self.clock,
             sleep=self._sleep,
         )
@@ -473,6 +483,81 @@ async def test_a_restart_between_the_intent_and_the_typing_s_record_types_nothin
 
     assert len(rig.typed()) == 2
     assert await rig.marks() == ["not typed again after the limit: unconfirmed"]
+
+
+async def _killed_inside_the_second_typing(rig: Rig) -> datetime:
+    """The process ended after the keys of the second typing and before its outcome was noted,
+    and the limit reads spent again at the next process's first look. That limit's reset."""
+    reset = await rig.stopped_by_a_limit()
+
+    class Killed(BaseException):
+        pass
+
+    async def killed(session: SessionId, text: str) -> PromptDelivery:
+        rig.sends.append((session, text))
+        raise Killed
+
+    send, rig._send = rig._send, killed  # type: ignore[method-assign]
+    rig.restart()
+    with pytest.raises(Killed):
+        await rig.run_at(reset + LIFT_GRACE)
+    rig._send = send  # type: ignore[method-assign]
+    rig.restart()
+    again = rig.clock + timedelta(hours=5)
+    rig.limits[rig.successor] = again
+    return again
+
+
+async def test_an_unfinished_typing_is_given_up_before_a_new_limit_is_noted(rig: Rig) -> None:
+    """A new hold noted over the unfinished typing hid it, and the message was typed once more
+    when that hold ended (BL-240)."""
+    again = await _killed_inside_the_second_typing(rig)
+
+    await rig.run_at(rig.clock + MINUTE)
+    assert await rig.marks() == ["not typed again after the limit: unconfirmed"]
+    assert "limit reset" in await rig.row_note(), "and the new limit is waited for"
+    row = await rig.run_at(again - MINUTE)
+    assert row.state is S.ADOPTING, (row.failure_code, row.failure_detail)
+
+    await rig.run_at(again + LIFT_GRACE)
+    await rig.run(passes=3)
+    assert len(rig.typed()) == 2, "never a third time: the second may have landed"
+
+    row = await rig.run_at(again + ADOPTION_PATIENCE + MINUTE)
+    await rig.run(passes=3)
+    assert row.failure_code == "adoption-timeout"
+    assert "not typed again after the limit: unconfirmed" in (row.failure_detail or "")
+    assert len(rig.told) == 1, "told once"
+    assert await rig.marks() == ["not typed again after the limit: unconfirmed"]
+
+
+async def test_a_successor_that_got_the_unfinished_typing_still_completes(rig: Rig) -> None:
+    again = await _killed_inside_the_second_typing(rig)
+    await rig.run_at(rig.clock + MINUTE)
+    rig.clock = again + MINUTE
+    rig.successor_answers()
+
+    assert (await rig.run()).state is S.COMPLETED
+    assert rig.told == []
+
+
+async def test_the_new_limit_s_stop_is_left_to_the_ordinary_resume(rig: Rig) -> None:
+    """The rollover types nothing after that hold, so the stop is not its own to resume."""
+    await rig.adopting()
+    rig.limits[rig.successor] = rig.clock + timedelta(hours=4)
+    await rig.run_at(rig.clock + MINUTE)
+    resumes = resumed_by_its_rollover(rig.store, rig._enabled)
+    stop = LimitStop(str(rig.successor), rig.clock, LimitHit(None, None), "")
+    assert await resumes(stop)
+
+    hold = limit_hold(await rig.store.events(rig.row().id))
+    assert hold is not None and not hold.unsure
+    await rig.store.note(rig.row().id, NOT_TYPED_AGAIN + "unconfirmed", at=rig.clock)
+    rig.limits[rig.successor] = rig.clock + timedelta(hours=8)
+    await rig.run_at(rig.clock + MINUTE)
+    hold = limit_hold(await rig.store.events(rig.row().id))
+    assert hold is not None and hold.unsure and hold.outcome is None
+    assert not await resumes(replace(stop, stopped_at=rig.clock))
 
 
 async def test_a_failed_limits_read_neither_ends_the_hold_nor_types(rig: Rig) -> None:
