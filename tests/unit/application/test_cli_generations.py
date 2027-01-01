@@ -322,9 +322,9 @@ async def test_recover_returns_within_its_bound_when_every_probe_hangs(tmp_path,
     assert [await generations.generation_of(pane) for pane in panes] == [None] * 6
     assert "6 of 6 unbound panes were not read within 0.4s" in caplog.text
 
-    # The panes the bound cut off are not marked read: the next passes read and bind them. Reads
-    # this slow do not all fit in one pass, as on a busy machine: as many passes as it needs.
-    host.release, host.seconds = None, 0.25
+    # The panes the bound cut off are not marked read: the next passes read and bind them. As many
+    # passes as the machine needs: each has the same 0.4 seconds, and a busy one cuts it.
+    host.release = None
     for _ in range(50):
         await binder.recover([_live(pane) for pane in panes])
         bound = [await generations.generation_of(pane) for pane in panes]

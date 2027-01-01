@@ -644,7 +644,10 @@ async def test_a_pane_with_no_width_is_not_drawn_at_every_refresh(
         late = asyncio.create_task(app.screen._reload_limits())
         await pilot.pause()
         draws.clear()
+        asked, ask = [], pane.call_after_refresh
+        monkeypatch.setattr(pane, "call_after_refresh", lambda do: (asked.append(do), ask(do))[1])
         app.screen._draw_limits()
+        assert app.screen._draw_limits in asked, "it is drawn once more after the refresh"
         answer.set()
         await late
         for _ in range(20):
