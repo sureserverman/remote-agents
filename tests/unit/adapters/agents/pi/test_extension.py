@@ -496,6 +496,80 @@ def test_a_figure_pi_does_not_state_leaves_none_behind(tmp_path: Path, answer: d
     assert ran.returned == ["nothing"] * 2
 
 
+def _used(read: object, written: int, dollars: float, **more: object) -> dict:
+    """One request as Pi 1.12.0 accounts for it, with the cache it read and a model's name."""
+    cost = {"input": 9, "output": 9, "total": dollars}
+    counts = {"input": read, "output": written, "cacheRead": 5_000, "cacheWrite": 0, "cost": cost}
+    return counts | {"totalTokens": 9_999, "model": SECRET} | more
+
+
+def _said(role: str, usage: dict | None = None) -> dict:
+    content = [{"type": "text", "text": SECRET}]
+    message = {"role": role, "content": content} | ({} if usage is None else {"usage": usage})
+    return {"type": "message", "id": SECRET, "message": message}
+
+
+#: One of each kind that Pi's own `/session` counts, and two that it does not.
+ENTRIES = [
+    {"type": "model_change", "modelId": SECRET},
+    _said("user"),
+    _said("assistant", _used(1_000, 100, 0.5, cacheWrite=7)),
+    _said("toolResult", _used(200, 20, 0.25)),
+    _said("toolResult"),
+    {"type": "usage", "usage": _used(30, 3, 0.125)},
+    {"type": "compaction", "summary": SECRET, "usage": _used(4, 1, 0.0625)},
+    {"type": "branch_summary", "summary": SECRET, "usage": _used(1, 1, 0.0625)},
+    {"type": "compaction", "summary": SECRET},
+]
+SPENT = {"input": 1_242, "output": 125, "cost": 1.0}
+
+
+def test_what_the_conversation_used_stands_beside_how_full_it_is(tmp_path: Path) -> None:
+    ran = _with_inbox(tmp_path, _uses(1280), {"entries": ENTRIES}, STARTED, SEEN)
+
+    assert json.loads(ran.looks[0]["context"]) == {"tokens": 1280, "window": 128_000} | SPENT
+
+
+def test_the_totals_are_added_up_anew_at_each_step(tmp_path: Path) -> None:
+    """A running count would count twice what a reload or an older conversation brings back."""
+    again = [_happens("turn_end"), _happens("turn_end"), SEEN]
+    more = {"entries": [*ENTRIES, _said("assistant", _used(8, 5, 1.0))]}
+    ran = _with_inbox(tmp_path, {"entries": ENTRIES}, STARTED, *again, more, *again)
+
+    assert [json.loads(look["context"]) for look in ran.looks] == [
+        SPENT,
+        {"input": 1_250, "output": 130, "cost": 2.0},
+    ]
+
+
+def test_what_was_used_stays_when_pi_states_no_context(tmp_path: Path) -> None:
+    """After `/compact` Pi states no figure until its next answer, and the use is not undone."""
+    compacted = [_uses(None), _happens("session_compact"), SEEN]
+    ran = _with_inbox(tmp_path, _uses(1280), {"entries": ENTRIES}, STARTED, *compacted)
+
+    assert json.loads(ran.looks[0]["context"]) == SPENT
+    assert set(ran.returned) == {"nothing"}
+
+
+@pytest.mark.parametrize(
+    "entries",
+    [
+        "throws",
+        [],
+        [None],
+        [_said("assistant", _used(SECRET, 1, 0.5))],
+        [_said("assistant", _used(1.5, 1, 0.5))],
+        [_said("assistant", {"input": 1})],
+        [_said("assistant", _used(0, 0, 0))],
+    ],
+    ids=["an error", "a new one", "no entry", "words", "a fraction", "parts", "nothing used"],
+)
+def test_totals_that_are_no_numbers_cost_the_totals_alone(tmp_path: Path, entries: object) -> None:
+    ran = _with_inbox(tmp_path, _uses(1280), {"entries": entries}, STARTED, SEEN)
+
+    assert json.loads(ran.looks[0]["context"]) == {"tokens": 1280, "window": 128_000}
+
+
 def test_the_figure_goes_with_the_session(tmp_path: Path) -> None:
     ran = _with_inbox(tmp_path, _uses(1280), STARTED, _shutdown(), SEEN)
 

@@ -32,6 +32,7 @@ const load = (n) => import(`${module}?load=${n}`);
 let handlers = {};
 let idle = true, refuses = false, turn = false, pending = false, atOnce = false;
 let usage = undefined;
+let entries = [];
 const sent = [], looks = [], steps_seen = [];
 const say = async (event, ctx) => {
   for (const handler of handlers[event.type] ?? []) {
@@ -86,6 +87,7 @@ for (const step of JSON.parse(readFileSync(steps, "utf8"))) {
   if (step.turn !== undefined) [turn, idle] = [step.turn, !step.turn];
   if (step.atOnce !== undefined) atOnce = step.atOnce;
   if ("usage" in step) usage = step.usage ?? undefined;
+  if ("entries" in step) entries = step.entries;
   if (step.put) put(step.put);
   if (step.wait) await new Promise((resolve) => setTimeout(resolve, step.wait));
   if (step.look) looks.push(look());
@@ -107,6 +109,7 @@ for (const step of JSON.parse(readFileSync(steps, "utf8"))) {
     sessionManager: {
       getSessionId: () => context.session_id,
       getSessionFile: () => context.session_file,
+      getEntries: () => { if (entries === "throws") throw new Error(); return entries; },
       getCwd: () => "SENTINEL-must-not-leave",
       getSessionName: () => "SENTINEL-must-not-leave",
     },

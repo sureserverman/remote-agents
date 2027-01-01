@@ -55,14 +55,12 @@ _UNLICENSED_NAMES = (
     "toolResult",
     "thinking",
     "previousSessionFile",
-    "getEntries",
     "getBranch",
     "getCwd",
     ".cwd",
     "getSessionName",
     "getSystemPrompt",
     ".model",
-    "usage",
     "modelRegistry",
     "sendMessage",
     "expandPromptTemplates",
@@ -146,15 +144,31 @@ def test_the_check_above_sees_a_field_added_to_a_report(tmp_path: Path) -> None:
     assert SECRET in json.dumps(reports)
 
 
-def test_the_figure_it_leaves_is_two_numbers_and_nothing_else(tmp_path: Path) -> None:
+def test_the_figures_it_leaves_are_five_numbers_and_nothing_else(tmp_path: Path) -> None:
     inbox = tmp_path / "inbox"
     inbox.mkdir(mode=0o700)
     said = {"tokens": 1280, "contextWindow": 128_000, "percent": 1.0, "model": SECRET}
-    steps = [{"usage": said}, *_full_of_secrets(tmp_path), {"look": True}]
+    cost = {"total": 1.84, "input": SECRET}
+    used = {"input": 412, "output": 38, "cacheWrite": 0, "cost": cost, "model": SECRET}
+    answer = {"role": "assistant", "content": [{"type": "text", "text": SECRET}], "usage": used}
+    entries = [
+        {"type": "message", "id": SECRET, "message": answer},
+        {"type": "compaction", "summary": SECRET, "usage": used},
+    ]
+    held = {"usage": said, "entries": entries}
+    steps = [held, *_full_of_secrets(tmp_path), {"look": True}]
 
     (left,) = run_extension(tmp_path, steps, inbox=inbox).looks
 
-    assert json.loads(left["context"]) == {"tokens": 1280, "window": 128_000}
+    figures = json.loads(left["context"])
+    assert figures == {
+        "tokens": 1280,
+        "window": 128_000,
+        "input": 824,
+        "output": 76,
+        "cost": 3.68,
+    }
+    assert {type(figure) for figure in figures.values()} == {int, float}
     assert SECRET not in json.dumps(left)
 
 
@@ -204,6 +218,33 @@ def test_it_asks_pi_for_two_things_and_reads_six() -> None:
         "sessionManager",
         "signal",
     }
+
+
+def _entry_reads(code: str) -> tuple[set[str], int]:
+    """What is read of the conversation's entries, and how often they are asked for at all."""
+    counted = code[code.index("function spent(") : code.index("export default function")]
+    return set(re.findall(r"\.(\w+)", counted)), code.count("getEntries")
+
+
+def test_of_the_conversation_only_what_each_request_used_is_read() -> None:
+    fields, asked = _entry_reads(CODE)
+
+    assert asked == 1 and "spent(ctx.sessionManager.getEntries())" in CODE
+    assert fields == {
+        *("message", "usage", "input", "cacheWrite", "output", "cost", "total"),
+        *("isSafeInteger", "isFinite"),
+    }
+    assert set(re.findall(r"\bsessionManager\.(\w+)", CODE)) == {
+        "getSessionId",
+        "getSessionFile",
+        "getEntries",
+    }
+
+
+@pytest.mark.parametrize("instead", ["entry.message?.content", "entry.summary"])
+def test_the_check_above_sees_words_read_of_an_entry(instead: str) -> None:
+    assert CODE.count("entry.usage") == 1
+    assert _entry_reads(CODE.replace("entry.usage", instead)) != _entry_reads(CODE)
 
 
 def test_its_code_names_nothing_it_may_not_read() -> None:

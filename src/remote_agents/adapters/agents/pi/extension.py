@@ -10,7 +10,8 @@ It also hands Pi the messages the service leaves in the session's inbox, and `Pi
 the other end of that. What Pi does with one is measured in `docs/acceptance-pi-message-route.md`,
 and with one for the turn that runs in `docs/acceptance-steer.md`.
 
-And it leaves beside them how full Pi says the conversation is, which `reported_context.py` reads.
+And it leaves beside them how full Pi says the conversation is and what it has used, as numbers,
+which `reported_context.py` reads. What Pi counts is measured in `docs/acceptance-session-spend.md`.
 
 While Pi runs a tool it says so in the session's step file, which `current_steps.py` describes.
 What Pi tells of a tool, and what hearing it costs, is measured in
@@ -37,7 +38,8 @@ EXTENSION_MARKER = "// remote-agents activity extension for Pi -- GENERATED FILE
 _WAIT_MILLISECONDS = 5000
 
 CONTEXT_FILE = "context"
-"""In the session's inbox: the tokens in use and the model's window, as Pi counts both."""
+"""In the session's inbox: the tokens in use, the model's window, and the conversation's tokens in
+and out with their cost in dollars. Numbers alone, each as Pi counts it."""
 
 MESSAGE_BYTES = 65536
 """The longest message handed over. Telegram's own longest is a quarter of it at most."""
@@ -52,9 +54,9 @@ _SOURCE = """, do not edit.
 // It tells remote-agents when a turn of a session it started begins and ends, how it ended, the
 // last words of the answer, and Pi's own id for the conversation. It hands Pi each message that
 // remote-agents leaves in the session's inbox, as the owner's own, and leaves there how full the
-// conversation is, as two numbers. While Pi runs a tool, one private file names it, with its
-// command or the name of the file it changes, and is gone with the tool. It sends nothing else, it
-// answers Pi nothing, and nothing that goes wrong here reaches Pi.
+// conversation is and what it has used, as five numbers. While Pi runs a tool, one private file
+// names it, with its command or the name of the file it changes, and is gone with the tool. It
+// sends nothing else, it answers Pi nothing, and nothing that goes wrong here reaches Pi.
 
 import { spawn } from "node:child_process";
 import {
@@ -185,6 +187,22 @@ function wordsOf(message) {
   return message.content.map((part) => part.text ?? "").join("");
 }
 
+// What the conversation used, from each request's own account of it and nothing else of an entry.
+// Added up anew each time: a running count would be wrong after a reload or another conversation.
+// The cache that a request reads is left out, for each one reads the whole conversation again.
+function spent(entries) {
+  const sum = { input: 0, output: 0, cost: 0 };
+  for (const entry of entries) {
+    const used = entry.message?.usage ?? entry.usage;
+    if (!used) continue;
+    sum.input += used.input + used.cacheWrite;
+    sum.output += used.output;
+    sum.cost += used.cost.total;
+  }
+  const whole = Number.isSafeInteger(sum.input) && Number.isSafeInteger(sum.output);
+  return whole && Number.isFinite(sum.cost) && sum.input + sum.output > 0 ? sum : {};
+}
+
 export default function (pi) {
   let ended = null;
   let inbox = null;
@@ -238,16 +256,20 @@ export default function (pi) {
     } catch (error) {}
   }
 
-  // Pi states no figure after a compaction, until its next answer: then none is left here.
+  // Pi states no context after a compaction, until its next answer: then none is left here.
   function measure(event, ctx) {
     if (!inbox) return;
     const path = `${inbox}/@CONTEXT@`;
-    let said = null;
+    const figures = {};
     try {
-      said = ctx.getContextUsage();
+      const said = ctx.getContextUsage();
+      const full = { tokens: said?.tokens, window: said?.contextWindow };
+      if (Object.values(full).every(Number.isInteger)) Object.assign(figures, full);
     } catch (error) {}
-    const figure = { tokens: said?.tokens, window: said?.contextWindow };
-    if (Object.values(figure).every(Number.isInteger)) put(path, JSON.stringify(figure));
+    try {
+      Object.assign(figures, spent(ctx.sessionManager.getEntries()));
+    } catch (error) {}
+    if (Object.keys(figures).length) put(path, JSON.stringify(figures));
     else rmSync(path, { force: true });
   }
 

@@ -28,7 +28,7 @@ from remote_agents.domain.models import (
     SessionRecord,
     SessionState,
 )
-from remote_agents.ports.agent_usage import AgentUsage, ContextWindow, UsageQuery
+from remote_agents.ports.agent_usage import AgentUsage, ContextWindow, SessionSpend, UsageQuery
 from remote_agents.ports.message_inbox import MessageInboxes
 
 PI = ProfileId("pi")
@@ -106,6 +106,63 @@ def test_a_file_the_extension_would_not_write_is_not_read(
     _leave(activity, session_id, text)
 
     assert _filed(activity, session_id) == AgentUsage()
+
+
+SPENT = {"input": 412_000, "output": 38_000, "cost": 1.84}
+
+
+def test_what_the_session_used_is_read_beside_its_context(
+    activity: Path, session_id: SessionId
+) -> None:
+    _leave(activity, session_id, json.dumps(FIGURE | SPENT))
+
+    usage = _filed(activity, session_id)
+
+    assert usage.context == REPORTED
+    assert usage.spend == SessionSpend(412_000, 38_000, 1.84)
+
+
+def test_either_figure_stands_without_the_other(activity: Path, session_id: SessionId) -> None:
+    """The older extension leaves no totals, and after `/compact` Pi states no context."""
+    _leave(activity, session_id)
+    older = _filed(activity, session_id)
+    assert (older.context, older.spend) == (REPORTED, None)
+
+    _leave(activity, session_id, json.dumps(SPENT))
+    compacted = _filed(activity, session_id)
+    assert (compacted.context, compacted.spend) == (None, SessionSpend(412_000, 38_000, 1.84))
+
+
+@pytest.mark.parametrize(
+    "wrong",
+    [
+        {"input": "412"},
+        {"input": -1},
+        {"input": True},
+        {"output": None},
+        {"cost": "1.84"},
+        {"cost": -1},
+        {"cost": True},
+        {"cost": float("nan")},
+        {"cost": float("inf")},
+        {"input": 0, "output": 0},
+    ],
+    ids=str,
+)
+def test_totals_the_extension_would_not_write_cost_the_totals_alone(
+    activity: Path, session_id: SessionId, wrong: dict
+) -> None:
+    _leave(activity, session_id, json.dumps(FIGURE | SPENT | wrong))
+
+    usage = _filed(activity, session_id)
+
+    assert (usage.context, usage.spend) == (REPORTED, None)
+
+
+def test_a_provider_with_no_price_states_no_cost(activity: Path, session_id: SessionId) -> None:
+    _leave(activity, session_id, json.dumps(SPENT | {"cost": 0}))
+
+    assert _filed(activity, session_id).spend == SessionSpend(412_000, 38_000)
 
 
 def test_a_file_that_others_may_write_is_not_believed(

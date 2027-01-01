@@ -21,8 +21,13 @@ from opencode_models import opencode_database
 from remote_agents.adapters.agents import agy, claude, codex, cursor, opencode, pi
 from remote_agents.adapters.agents.codex.usage import CodexUsageReader
 from remote_agents.adapters.agents.opencode.usage import OpenCodeUsageReader
+from remote_agents.adapters.agents.pi.extension import CONTEXT_FILE
+from remote_agents.adapters.agents.pi.message_route import INBOX_DIRECTORY
+from remote_agents.adapters.agents.pi.reported_context import ReportedContext
+from remote_agents.adapters.agents.pi.usage import PiUsageReader
 from remote_agents.domain.models import ProfileId, SessionId
 from remote_agents.ports.agent_usage import AgentUsage, SessionSpend, UsageQuery
+from remote_agents.ports.message_inbox import MessageInboxes
 from remote_agents.ports.provider_descriptor import ProviderDescriptor
 
 #: What builds a spend: a package that names it states one, and is driven below.
@@ -74,7 +79,23 @@ def _opencode_wrote(folder: Path) -> tuple[object, UsageQuery, SessionSpend]:
     return OpenCodeUsageReader(database=database), query, SessionSpend(20_014, 1_604, 0.091149)
 
 
-_WRITTEN: dict[str, Written] = {"codex": _codex_wrote, "opencode": _opencode_wrote}
+def _pi_wrote(folder: Path) -> tuple[object, UsageQuery, SessionSpend]:
+    query = _query("pi", folder)
+    session = SessionId.parse(query.session_id or "")
+    inboxes = MessageInboxes(folder / INBOX_DIRECTORY)
+    assert inboxes.make(session) is not None
+    left = inboxes.folder(session) / CONTEXT_FILE
+    left.write_text('{"input": 412000, "output": 38000, "cost": 1.84}', encoding="utf-8")
+    left.chmod(0o600)
+    reader = PiUsageReader(ReportedContext(folder))
+    return reader, query, SessionSpend(412_000, 38_000, 1.84)
+
+
+_WRITTEN: dict[str, Written] = {
+    "codex": _codex_wrote,
+    "opencode": _opencode_wrote,
+    "pi": _pi_wrote,
+}
 
 
 def _spend(reader: object, query: UsageQuery) -> SessionSpend | None:
