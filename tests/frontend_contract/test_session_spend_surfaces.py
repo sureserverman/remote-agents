@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import html
 import re
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -202,3 +203,28 @@ async def test_a_context_looked_for_on_the_pane_does_not_cost_the_spend() -> Non
     assert unseen is not None and (unseen.awaits_screen, unseen.spend) == (True, SPEND)
     assert seen is not None and seen.spend == SPEND
     assert seen.context is not None and seen.context.used_tokens == 830_000
+
+
+@pytest.mark.parametrize("named", ["now", None])
+async def test_the_figures_are_of_the_conversation_the_session_holds_now(named) -> None:
+    """After `/clear` the conversation it was resumed from is another one, with its own spend."""
+    record = replace(
+        _record("claude"), resume_profile_id=ProfileId("claude"), resume_source_id="then"
+    )
+    asked: list[str | None] = []
+
+    async def get(_session_id: SessionId) -> SessionRecord:
+        return record
+
+    async def folder(*_: object) -> Path:
+        return Path("/project")
+
+    read = _usage_reader(
+        SimpleNamespace(get=get),  # type: ignore[arg-type]
+        folder,
+        SimpleNamespace(read=lambda query: asked.append(query.resume_source_id)),  # type: ignore[arg-type]
+        conversation_of=lambda _session_id: named,
+    )
+    await read(record.session_id)
+
+    assert asked == [named or "then"]

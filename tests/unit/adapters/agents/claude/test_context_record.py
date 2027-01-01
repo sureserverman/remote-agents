@@ -15,11 +15,12 @@ from pathlib import Path
 
 import pytest
 
+from remote_agents.adapters.agents.claude import usage as usage_module
 from remote_agents.adapters.agents.claude.usage import ClaudeUsageReader
 from remote_agents.adapters.agents.registry import ProfileUsageReaders
 from remote_agents.application.session_views import context_gauge, session_row
 from remote_agents.domain.models import ProfileId
-from remote_agents.ports.agent_usage import ContextWindow, UsageQuery
+from remote_agents.ports.agent_usage import ContextWindow, SessionSpend, UsageQuery
 
 LAUNCHED_AT = datetime(2026, 11, 20, 6, 0, tzinfo=UTC)
 NOW = datetime(2026, 11, 20, 12, 0, tzinfo=UTC)
@@ -64,6 +65,7 @@ def _record(
     percentage: object = 41.5,
     size: object = 1_000_000,
     session: str = SESSION,
+    **more: object,
 ) -> Path:
     directory.mkdir(mode=0o700, exist_ok=True)
     path = directory / f"{session}.json"
@@ -74,6 +76,7 @@ def _record(
                 "context_window_size": size,
                 "recorded_at": (NOW - age).timestamp(),
             }
+            | more
         ),
         encoding="utf-8",
     )
@@ -447,3 +450,140 @@ def test_forget_except_collects_an_ended_session_s_abandoned_temporary(tmp_path:
     assert not old.exists()
     # Young enough to belong to a hop still writing: left for that hop.
     assert fresh.exists()
+
+
+# --- what the session used (docs/acceptance-session-spend.md) -----------------------------------
+
+
+def _answer(name: str | None, *, fresh: int = 10, cached: int = 100, out: int = 5) -> dict:
+    """One line of an answer. Claude writes one per block, each with the answer's id and usage."""
+    usage = {
+        "input_tokens": fresh,
+        "cache_creation_input_tokens": cached,
+        "cache_read_input_tokens": 50_000,
+        "output_tokens": out,
+    }
+    message = {"role": "assistant", "usage": usage} | ({} if name is None else {"id": name})
+    return {"type": "assistant", "isSidechain": False, "message": message}
+
+
+def _add(path: Path, *records: dict, end: str = "\n") -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as lines:
+        lines.write("\n".join(map(json.dumps, records)) + end)
+    return path
+
+
+def _emptied(tmp_path: Path, workspace: Path) -> Path:
+    path = _transcript(tmp_path, workspace)
+    path.write_text("", encoding="utf-8")
+    return path
+
+
+def _spend(reader: ClaudeUsageReader, workspace: Path) -> SessionSpend | None:
+    usage = reader.read(_query(workspace))
+    assert usage is not None and usage.context is not None
+    return usage.spend
+
+
+def test_the_cost_is_an_estimate_beside_the_tokens_of_the_transcript(
+    tmp_path: Path, workspace: Path
+) -> None:
+    """Three lines of one answer are one answer, and what the cache gave is not new input."""
+    _add(_emptied(tmp_path, workspace), *[_answer("msg_1")] * 3, {"type": "user"}, _answer("msg_2"))
+    _record(tmp_path / "claude-context", cost_usd=1.84)
+
+    assert _spend(_reader(tmp_path), workspace) == SessionSpend(220, 10, 1.84, cost_estimated=True)
+
+
+def test_the_helpers_tokens_are_counted_as_their_cost_is(tmp_path: Path, workspace: Path) -> None:
+    transcript = _add(_emptied(tmp_path, workspace), _answer("msg_1"))
+    helpers = transcript.with_suffix("") / "subagents"
+    _add(helpers / "agent-a.jsonl", _answer("msg_2"), _answer("msg_1"))
+    _add(helpers / "workflows" / "run" / "agent-b.jsonl", _answer("msg_3"))
+    _record(tmp_path / "claude-context")
+
+    assert _spend(_reader(tmp_path), workspace) == SessionSpend(330, 15)
+
+
+def test_only_what_was_added_is_read_again(
+    tmp_path: Path, workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A transcript reaches 89 MB, and the page is drawn often."""
+    transcript = _add(_emptied(tmp_path, workspace), _answer("msg_1"))
+    _record(tmp_path / "claude-context")
+    reader = _reader(tmp_path)
+    assert _spend(reader, workspace) == SessionSpend(110, 5)
+    parsed: list[object] = []
+    real = usage_module._loads
+    monkeypatch.setattr(usage_module, "_loads", lambda text: parsed.append(text) or real(text))
+
+    _add(transcript, _answer("msg_1"), _answer("msg_2"))
+
+    assert _spend(reader, workspace) == SessionSpend(220, 10)
+    assert len([text for text in parsed if isinstance(text, bytes)]) == 2
+
+
+def test_a_line_still_being_written_is_counted_once_it_is_whole(
+    tmp_path: Path, workspace: Path
+) -> None:
+    transcript = _add(_emptied(tmp_path, workspace), _answer("msg_1"))
+    half, rest = (text := json.dumps(_answer("msg_2")))[:40], text[40:]
+    _record(tmp_path / "claude-context")
+    reader = _reader(tmp_path)
+    with transcript.open("a", encoding="utf-8") as lines:
+        lines.write(half)
+    assert _spend(reader, workspace) == SessionSpend(110, 5)
+
+    with transcript.open("a", encoding="utf-8") as lines:
+        lines.write(rest + "\n")
+
+    assert _spend(reader, workspace) == SessionSpend(220, 10)
+
+
+def test_a_transcript_that_became_shorter_is_read_from_its_start(
+    tmp_path: Path, workspace: Path
+) -> None:
+    transcript = _add(_emptied(tmp_path, workspace), _answer("msg_1"), _answer("msg_2"))
+    _record(tmp_path / "claude-context")
+    reader = _reader(tmp_path)
+    assert _spend(reader, workspace) == SessionSpend(220, 10)
+
+    transcript.write_text(json.dumps(_answer("msg_3", fresh=1, cached=2, out=3)) + "\n")
+
+    assert _spend(reader, workspace) == SessionSpend(3, 3)
+
+
+@pytest.mark.parametrize("cost", [None, "1.84", True, -1, 0, float("nan"), float("inf"), 10**400])
+def test_a_recorded_cost_that_is_no_amount_leaves_the_tokens_alone(
+    tmp_path: Path, workspace: Path, cost: object
+) -> None:
+    _add(_emptied(tmp_path, workspace), _answer("msg_1"))
+    _record(tmp_path / "claude-context", cost_usd=cost)
+
+    assert _spend(_reader(tmp_path), workspace) == SessionSpend(110, 5)
+
+
+def test_an_idle_sessions_cost_is_still_its_cost(tmp_path: Path, workspace: Path) -> None:
+    """The share of the context falls back to an estimate after ten minutes. A sum stands."""
+    _add(_emptied(tmp_path, workspace), _answer("msg_1"))
+    _record(tmp_path / "claude-context", age=timedelta(hours=3), cost_usd=1.84)
+
+    usage = _reader(tmp_path).read(_query(workspace))
+
+    assert usage is not None and usage.context is not None
+    assert not usage.context.provider_reported
+    assert usage.spend == SessionSpend(110, 5, 1.84, cost_estimated=True)
+
+
+def test_a_cost_with_no_tokens_yet_costs_the_spend_and_not_the_context(
+    tmp_path: Path, workspace: Path
+) -> None:
+    _emptied(tmp_path, workspace)
+    _record(tmp_path / "claude-context", cost_usd=0.01)
+
+    usage = _reader(tmp_path).read(_query(workspace))
+
+    assert usage is not None and usage.context is not None
+    assert usage.context.reported_percent == 41.5
+    assert usage.spend is None

@@ -19,6 +19,8 @@ import pytest
 from opencode_models import opencode_database
 
 from remote_agents.adapters.agents import agy, claude, codex, cursor, opencode, pi
+from remote_agents.adapters.agents.claude.paths import project_directory_name
+from remote_agents.adapters.agents.claude.usage import ClaudeUsageReader
 from remote_agents.adapters.agents.codex.usage import CodexUsageReader
 from remote_agents.adapters.agents.opencode.usage import OpenCodeUsageReader
 from remote_agents.adapters.agents.pi.extension import CONTEXT_FILE
@@ -91,7 +93,22 @@ def _pi_wrote(folder: Path) -> tuple[object, UsageQuery, SessionSpend]:
     return reader, query, SessionSpend(412_000, 38_000, 1.84)
 
 
+def _claude_wrote(folder: Path) -> tuple[object, UsageQuery, SessionSpend]:
+    query = replace(_query("claude", folder / "project"), resume_source_id="conversation")
+    transcripts = folder / "projects" / project_directory_name(query.workspace)
+    transcripts.mkdir(parents=True)
+    usage = {"input_tokens": 1009, "cache_creation_input_tokens": 97, "output_tokens": 211}
+    line = {"type": "assistant", "message": {"id": "msg_1", "usage": usage}}
+    (transcripts / "conversation.jsonl").write_text(json.dumps(line) + "\n", encoding="utf-8")
+    records = folder / "records"
+    records.mkdir()
+    (records / f"{query.session_id}.json").write_text('{"cost_usd": 0.00664785}', encoding="utf-8")
+    reader = ClaudeUsageReader(sessions_root=folder / "projects", context_directory=records)
+    return reader, query, SessionSpend(1106, 211, 0.00664785, cost_estimated=True)
+
+
 _WRITTEN: dict[str, Written] = {
+    "claude": _claude_wrote,
     "codex": _codex_wrote,
     "opencode": _opencode_wrote,
     "pi": _pi_wrote,

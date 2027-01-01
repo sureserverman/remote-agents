@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import stat
+import threading
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -21,6 +22,7 @@ from remote_agents.ports.agent_usage import (
     AgentUsage,
     ContextWindow,
     LimitsAbsence,
+    SessionSpend,
     UsageQuery,
     UsageWindow,
 )
@@ -55,7 +57,13 @@ current one: an idle session falls back to the estimate, hedged as before (BL-11
 """
 
 _CONTEXT_RECORD_MAX_BYTES = 4096
-"""A record is three numbers; anything larger was not written by the hop and is not read."""
+"""A record is four numbers; anything larger was not written by the hop and is not read."""
+
+_MAX_COST_USD = 1_000_000
+"""The hop's own bound (`statusline._MAX_COST_USD`) for a cost it records."""
+
+_CONVERSATIONS_KEPT = 32
+"""How many conversations' token counts are kept between reads, the newest asked for."""
 
 _LIMITS_RECORD_MAX_BYTES = 1 << 20
 """The hop's limits record is a few hundred bytes; a megabyte is not one, whatever it holds."""
@@ -100,6 +108,54 @@ is well inside the shortest window either provider publishes (five hours) while 
 enough that an owner who has had a Claude pane open at any point in the last half hour still
 gets an answer.
 """
+
+
+class _ConversationTokens:
+    """What one conversation's transcripts add up to, read on from where the last read ended.
+
+    One answer is a line per block, each with the answer's id and its whole usage, so an id is
+    counted once (docs/acceptance-session-spend.md). A transcript reaches 89 MB, and its page is
+    drawn often: only what was added is read again.
+    """
+
+    def __init__(self) -> None:
+        self.read = self.written = 0
+        self._answers: set[str] = set()
+        self._ends: dict[Path, int] = {}
+
+    def add(self, transcript: Path) -> bool:
+        """Count what was added to a transcript; False when it became shorter than was read."""
+        end = self._ends.get(transcript, 0)
+        try:
+            with transcript.open("rb") as lines:
+                if os.fstat(lines.fileno()).st_size < end:
+                    return False
+                lines.seek(end)
+                for line in lines:
+                    if not line.endswith(b"\n"):
+                        break  # still being written
+                    end += len(line)
+                    if b'"usage"' in line:
+                        self._count(_loads(line))
+        except OSError:
+            return True
+        finally:
+            self._ends[transcript] = end
+        return True
+
+    def _count(self, record: object) -> None:
+        if not isinstance(record, dict) or record.get("type") != "assistant":
+            return
+        message = record.get("message")
+        usage = message.get("usage") if isinstance(message, dict) else None
+        answer = message.get("id") if isinstance(message, dict) else None
+        if not isinstance(usage, dict) or not isinstance(answer, str) or answer in self._answers:
+            return
+        self._answers.add(answer)
+        # Nearly all that is new to the model is written to the cache; what is read from it is not.
+        for field in ("input_tokens", "cache_creation_input_tokens"):
+            self.read += _positive_int(usage.get(field)) or 0
+        self.written += _positive_int(usage.get("output_tokens")) or 0
 
 
 class ClaudeUsageReader:
@@ -167,9 +223,14 @@ class ClaudeUsageReader:
         the same reason; `None` reads the transcript alone.
         """
         self._now = now
+        self._tokens: dict[Path, _ConversationTokens] = {}
+        self._counting = threading.Lock()
 
     def read(self, query: UsageQuery) -> AgentUsage | None:
-        reported = self._reported_context(query.session_id)
+        recorded = self._recorded(query.session_id)
+        reported = self._reported_context(recorded)
+        transcript = self._transcript_for(query)
+        spend = None if transcript is None else self._spend(transcript, recorded.get("cost_usd"))
         if reported is not None:
             windows, stale, _ = self._limits()
             return AgentUsage(
@@ -177,8 +238,8 @@ class ClaudeUsageReader:
                 windows=windows,
                 observed_at=_moment(self._now),
                 stale_source=stale,
+                spend=spend,
             )
-        transcript = self._transcript_for(query)
         if transcript is None:
             # No conversation matched, and the account's windows do not change that. They used
             # to: this returned a reading carrying only windows, because the session detail drew
@@ -203,36 +264,65 @@ class ClaudeUsageReader:
             windows=windows,
             observed_at=_moment(self._now),
             stale_source=stale,
+            spend=spend,
         )
 
-    def _reported_context(self, session_id: str | None) -> ContextWindow | None:
-        """Claude's own figure for the session, when the hop recorded one in the last ten minutes.
+    def _spend(self, transcript: Path, cost: object) -> SessionSpend | None:
+        """The tokens of a conversation and its helpers, with what Claude reckons they cost.
 
-        Every doubt answers `None`, and the caller reads the transcript: a link (the directory
-        or the file), a file that is not regular, over 4 KiB or unreadable, malformed JSON, a
-        percentage that is not a number from 0 to 100, a size that is not a positive integer,
-        or a time outside the freshness bound. The id is the file's name, so it is used only as
-        the composition's own record of the session, never from a pane.
+        Claude's cost has the helpers in it, so their transcripts are counted too. However old the
+        recorded cost is, it is the session's: an idle one draws no status line and spends nothing.
+        """
+        files = (transcript, *_safe_glob(transcript.with_suffix("") / "subagents", "**/*.jsonl"))
+        with self._counting:  # two pages may ask at once, each on a thread of its own
+            tokens = self._tokens.pop(transcript, None) or _ConversationTokens()
+            if not all([tokens.add(path) for path in files]):
+                tokens = _ConversationTokens()
+                for path in files:
+                    tokens.add(path)
+            self._tokens[transcript] = tokens
+            while len(self._tokens) > _CONVERSATIONS_KEPT:
+                del self._tokens[next(iter(self._tokens))]
+            read, written = tokens.read, tokens.written
+        if not read and not written:
+            return None
+        if isinstance(cost, bool) or not isinstance(cost, (int, float)):
+            return SessionSpend(read, written)
+        if not 0 < cost <= _MAX_COST_USD:
+            return SessionSpend(read, written)
+        return SessionSpend(read, written, float(cost), cost_estimated=True)
+
+    def _recorded(self, session_id: str | None) -> dict[str, object]:
+        """What the hop recorded for the session, or nothing.
+
+        Every doubt is nothing: a link (the directory or the file), a file that is not regular,
+        over 4 KiB or unreadable, or malformed JSON. The id is the file's name, so it is used only
+        as the composition's own record of the session, never from a pane.
         """
         # The hop's own rule for the id it names the file after, so the two ends agree.
         if self._context_directory is None or safe_session_id(session_id) is None:
-            return None
+            return {}
         try:
             if self._context_directory.is_symlink():
-                return None
+                return {}
         except OSError:
-            return None
+            return {}
         raw = _regular_file_bytes(
             self._context_directory / f"{session_id}.json",
             limit=_CONTEXT_RECORD_MAX_BYTES,
             follow=False,
             own=True,
         )
-        if raw is None:
-            return None
-        document = _loads(raw.decode("utf-8", errors="replace"))
-        if not isinstance(document, dict):
-            return None
+        document = None if raw is None else _loads(raw.decode("utf-8", errors="replace"))
+        return document if isinstance(document, dict) else {}
+
+    def _reported_context(self, document: dict[str, object]) -> ContextWindow | None:
+        """Claude's own figure for the session, when the hop recorded one in the last ten minutes.
+
+        Every doubt answers `None`, and the caller reads the transcript: a percentage that is not a
+        number from 0 to 100, a size that is not a positive integer, or a time outside the
+        freshness bound.
+        """
         observed = _instant(document.get("recorded_at"))
         if observed is None:
             return None

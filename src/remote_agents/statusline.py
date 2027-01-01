@@ -23,10 +23,12 @@ its environment carries a well-formed `REMOTE_AGENTS_SESSION_ID` and the documen
 `context_window.used_percentage`, it writes `{"used_percentage", "context_window_size",
 "recorded_at"}` to `<state>/claude-context/<session id>.json`. That figure is Claude's own
 count of the context in use, and it exists nowhere else on the host: the transcript reader
-can only estimate it (BL-118). Nothing else from the document is kept: not the model, not
-the working directory, not the transcript path, not the cost. And nothing here may break the
-bar: malformed JSON, no `rate_limits`, no state directory, an unwritable one, no stdin at all
--- each skips the write and still runs the owner's command.
+can only estimate it (BL-118). Beside it goes `cost_usd`, the document's
+`cost.total_cost_usd`, where that is an amount: what Claude reckons the session cost, which no
+transcript says (docs/acceptance-session-spend.md). Nothing else from the document is kept:
+not the model, not the working directory, not the transcript path. And nothing here may break
+the bar: malformed JSON, no `rate_limits`, no state directory, an unwritable one, no stdin at
+all -- each skips the write and still runs the owner's command.
 """
 
 from __future__ import annotations
@@ -52,6 +54,9 @@ CONTEXT_DIRECTORY_NAME = "claude-context"
 #: The largest context window a record may name. Today's largest is a million tokens; a
 #: hundred million leaves room for growth and keeps a pathological integer off the disk.
 _MAX_WINDOW_TOKENS = 100_000_000
+
+#: The largest cost a record may state, in dollars: far past any session's, and short on the disk.
+_MAX_COST_USD = 1_000_000
 
 #: How old an abandoned temporary must be before a later hop collects it. Claude Code cancels
 #: an in-flight hop when a newer update arrives, so a temporary between `os.open` and
@@ -102,6 +107,20 @@ def _context_window(payload: bytes) -> tuple[float, int] | None:
     return float(figure), size
 
 
+def _cost(payload: bytes) -> float | None:
+    """The session's cost in dollars so far, or `None` where the document states no amount."""
+    try:
+        document = json.loads(payload)
+    except ValueError:
+        return None
+    section = document.get("cost") if isinstance(document, dict) else None
+    amount = section.get("total_cost_usd") if isinstance(section, dict) else None
+    if isinstance(amount, bool) or not isinstance(amount, (int, float)):
+        return None
+    # Compared and not converted: NaN is in no range, and an endless integer is no float.
+    return float(amount) if 0 <= amount <= _MAX_COST_USD else None
+
+
 def _default_state_directory() -> Path | None:
     """The service's state directory, imported only on the path that writes."""
     from remote_agents.config import ConfigError
@@ -134,7 +153,7 @@ def record_limits(payload: bytes, state_directory: Path | None) -> None:
 def record_context(
     payload: bytes, state_directory: Path | None, environment: Mapping[str, str]
 ) -> None:
-    """Write a managed session's context figure to `<state>/claude-context/<id>.json`.
+    """Write a managed session's context figure and its cost to `<state>/claude-context/<id>.json`.
 
     Only for a session id `ports.session_identity.safe_session_id` accepts -- it becomes a
     file name -- and only for a numeric percentage. The state directory must already exist,
@@ -168,13 +187,15 @@ def record_context(
     name = f"{session}.json"
     _collect_abandoned_temporaries(directory, name)
     used_percentage, context_window_size = figure
-    record = json.dumps(
-        {
-            "used_percentage": used_percentage,
-            "context_window_size": context_window_size,
-            "recorded_at": time.time(),
-        }
-    )
+    figures = {
+        "used_percentage": used_percentage,
+        "context_window_size": context_window_size,
+        "recorded_at": time.time(),
+    }
+    cost = _cost(payload)
+    if cost is not None:
+        figures["cost_usd"] = cost
+    record = json.dumps(figures)
     _write_atomically(directory, name, record)
 
 

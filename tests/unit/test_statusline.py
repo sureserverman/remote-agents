@@ -381,7 +381,17 @@ def test_an_unexpected_error_while_recording_still_runs_the_previous_command(
 _SESSION = "0eaa3b3e-d567-4349-9809-d1b04e1ce23b"
 
 
-def _context_payload(**context_window: object) -> bytes:
+#: The document's cost as Claude Code 2.1.358 sends it: one amount, and what is not one.
+_COST = {
+    "total_cost_usd": 1.25,
+    "total_duration_ms": 45_000,
+    "total_api_duration_ms": 2_300,
+    "total_lines_added": 156,
+    "total_lines_removed": 23,
+}
+
+
+def _context_payload(*, cost: object = _COST, **context_window: object) -> bytes:
     """A payload shaped like the one captured on 2026-11-20 from Claude Code 2.1.329."""
     payload = json.loads(_documented_payload())
     payload.update(
@@ -389,7 +399,7 @@ def _context_payload(**context_window: object) -> bytes:
             "cwd": "/home/user/dev/somewhere",
             "transcript_path": "/home/user/.claude/projects/x/abc123.jsonl",
             "workspace": {"current_dir": "/home/user/dev/somewhere"},
-            "cost": {"total_cost_usd": 1.25},
+            "cost": cost,
             "context_window": {
                 "total_input_tokens": 415000,
                 "total_output_tokens": 9000,
@@ -409,7 +419,7 @@ def _context_file(state_directory: Path, session: str = _SESSION) -> Path:
     return state_directory / "claude-context" / f"{session}.json"
 
 
-def test_a_managed_session_s_context_is_recorded_with_exactly_three_keys(
+def test_a_managed_session_s_context_and_cost_are_recorded_with_exactly_four_keys(
     tmp_path: Path,
 ) -> None:
     from remote_agents.statusline import record_context
@@ -423,8 +433,9 @@ def test_a_managed_session_s_context_is_recorded_with_exactly_three_keys(
 
     written = _context_file(tmp_path)
     document = json.loads(written.read_text(encoding="utf-8"))
-    assert set(document) == {"used_percentage", "context_window_size", "recorded_at"}
+    assert set(document) == {"used_percentage", "context_window_size", "recorded_at", "cost_usd"}
     assert document["used_percentage"] == 41.5
+    assert document["cost_usd"] == 1.25
     assert document["context_window_size"] == 1_000_000
     assert before <= document["recorded_at"] <= time.time()
     assert stat.S_IMODE(written.stat().st_mode) == 0o600
@@ -432,8 +443,39 @@ def test_a_managed_session_s_context_is_recorded_with_exactly_three_keys(
     # Atomic, and nothing else of the payload lands anywhere in the directory.
     assert sorted(entry.name for entry in written.parent.iterdir()) == [f"{_SESSION}.json"]
     text = written.read_text(encoding="utf-8")
-    for leaked in ("transcript_path", "cwd", "/home/user", "abc123", "Opus", "cost"):
+    for leaked in ("transcript_path", "cwd", "/home/user", "abc123", "Opus", "duration", "lines"):
         assert leaked not in text
+
+
+@pytest.mark.parametrize(
+    "cost",
+    [
+        None,
+        {},
+        [1.25],
+        {"total_cost_usd": None},
+        {"total_cost_usd": "1.25"},
+        {"total_cost_usd": True},
+        {"total_cost_usd": -0.5},
+        {"total_cost_usd": float("nan")},
+        {"total_cost_usd": float("inf")},
+        {"total_cost_usd": 10**400},
+    ],
+    ids=["null", "empty", "list", "none", "text", "bool", "negative", "nan", "inf", "endless"],
+)
+def test_a_cost_that_is_no_amount_leaves_the_context_recorded_as_before(
+    tmp_path: Path, cost: object
+) -> None:
+    from remote_agents.statusline import record_context
+
+    record_context(
+        _context_payload(used_percentage=41.5, cost=cost),
+        tmp_path,
+        {"REMOTE_AGENTS_SESSION_ID": _SESSION},
+    )
+
+    document = json.loads(_context_file(tmp_path).read_text(encoding="utf-8"))
+    assert set(document) == {"used_percentage", "context_window_size", "recorded_at"}
 
 
 @pytest.mark.parametrize(

@@ -397,11 +397,14 @@ def _usage_reader(
             return None
         if workspace is None:
             return None
+        # The conversation the pane is known to hold now, before the one it was started with: after
+        # `/clear`, and with two sessions in one folder, only the first is this session's.
+        conversation = await asyncio.to_thread(conversation_of, record.session_id)
         query = UsageQuery(
             record.profile_id,
             workspace,
             record.created_at,
-            record.resume_source_id,
+            conversation or record.resume_source_id,
             session_id=str(record.session_id),
         )
         return await asyncio.to_thread(readers.read, query)
