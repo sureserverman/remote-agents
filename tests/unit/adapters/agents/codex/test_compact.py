@@ -89,6 +89,40 @@ async def test_a_session_at_work_is_not_asked(daemon, pane, flags) -> None:
     assert daemon.compacted == []
 
 
+HELPER, ITS_OWN = "01a2d0d7-bc6d-7592-8162-40f3c7da7282", "01a2d0d9-9711-7583-b778-ffe499d36f45"
+WORKING = {"type": "active", "activeFlags": []}
+
+
+async def test_a_session_whose_sub_agent_works_is_not_asked(daemon, pane) -> None:
+    """The conversation itself reads idle then (`docs/acceptance-codex-compact-subagent.md`)."""
+    daemon.thread(HELPER, parentThreadId=THREAD, name=None, status=WORKING)
+    assert await _compact(daemon, pane) == BUSY
+    assert daemon.compacted == []
+
+    daemon.threads[HELPER]["status"] = {"type": "idle"}
+    assert await _compact(daemon, pane) == CompactResult(CompactOutcome.STARTED)
+
+
+async def test_a_sub_agent_s_own_sub_agent_counts(daemon, pane) -> None:
+    daemon.thread(ITS_OWN, parentThreadId=HELPER, name=None, status=WORKING)
+    daemon.thread(HELPER, parentThreadId=THREAD, name=None)
+    assert await _compact(daemon, pane) == BUSY
+    assert daemon.compacted == []
+
+
+async def test_what_works_for_another_conversation_does_not_count(daemon, pane) -> None:
+    daemon.thread(OTHER, name="Another task", status=WORKING)
+    daemon.thread(HELPER, parentThreadId=OTHER, name=None, status=WORKING)
+    assert await _compact(daemon, pane) == CompactResult(CompactOutcome.STARTED)
+
+
+async def test_a_pane_that_left_the_conversation_is_named_first(daemon, pane) -> None:
+    """Busy would say that waiting helps."""
+    daemon.thread(HELPER, parentThreadId=THREAD, name=None, status=WORKING)
+    pane.title = "Another task | project"
+    assert await _compact(daemon, pane) == CompactResult.unavailable("another_conversation")
+
+
 async def test_the_thread_is_read_last_right_before_the_call(daemon, pane) -> None:
     daemon.thread(OTHER, name="Another task")
     await _compact(daemon, pane)

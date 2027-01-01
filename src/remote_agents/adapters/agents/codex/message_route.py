@@ -184,6 +184,22 @@ async def look(
     return None, PromptReason.DIALOG if asking else PromptReason.BUSY
 
 
+async def sub_agent_works(line: DaemonLine, thread: str) -> bool:
+    """Whether a sub-agent of `thread` is at work, or a sub-agent of one. `thread` can read idle
+    all the while (`docs/acceptance-codex-compact-subagent.md`)."""
+    loaded = await _loaded(line, thread) or {}
+    for about in loaded.values():
+        if about["status"]["type"] != "active":
+            continue
+        above, seen = about.get("parentThreadId"), set()
+        while above in loaded and above not in seen:
+            seen.add(above)
+            above = loaded[above].get("parentThreadId")
+        if above == thread:
+            return True
+    return False
+
+
 async def takes_messages(daemon: CodexThreadPermissions) -> bool | None:
     """Whether the running daemon has the method, or None when it does not say.
 
@@ -237,18 +253,27 @@ async def _to_steer(
 async def _others(line: DaemonLine, thread: str) -> list[Mapping[str, Any]] | None:
     """Every other loaded thread a pane can show: no sub-agent's, and not the one that writes a
     title. None when the daemon has more than it listed."""
+    loaded = await _loaded(line, thread)
+    if loaded is None:
+        return None
+    return [
+        each
+        for each in loaded.values()
+        if not each.get("parentThreadId") and not each.get("ephemeral")
+    ]
+
+
+async def _loaded(line: DaemonLine, thread: str) -> dict[str, Mapping[str, Any]] | None:
+    """Every loaded thread but `thread`, by its id. None when the daemon has more than it
+    listed."""
     listed = await line.call("thread/loaded/list", {})
     ids = listed.get("data") if isinstance(listed, Mapping) else None
     if not isinstance(ids, list):
         raise ThreadPermissionsError("unexpected reply from the Codex daemon")
     if listed.get("nextCursor"):
         return None
-    read = [await _read(line, each) for each in ids if each != thread]
-    return [
-        each
-        for each in read
-        if each is not None and not each.get("parentThreadId") and not each.get("ephemeral")
-    ]
+    read = {each: await _read(line, each) for each in ids if each != thread}
+    return {each: about for each, about in read.items() if about is not None}
 
 
 async def _read(line: DaemonLine, thread: str) -> Mapping[str, Any] | None:
