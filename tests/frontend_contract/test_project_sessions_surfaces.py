@@ -374,3 +374,124 @@ async def test_a_project_with_no_sessions_says_so_and_offers_a_new_one(
 
     assert drawn.rows == ((NEW_SESSION,),), surface
     assert drawn.note == "No earlier sessions", surface
+
+
+# --- The row of a conversation the agent's daemon has loaded (BL-212) ----------------------------
+
+LOADED = (
+    "Loaded on Codex's daemon. It may be open in another pane, which would take this session's "
+    "permissions."
+)
+
+
+class _Resumes(_Sessions):
+    def __init__(self) -> None:
+        super().__init__(())
+        self.commands = []
+
+    async def resume(self, command):
+        from remote_agents.application.services import ResumeOutcome
+
+        self.commands.append(command)
+        return ResumeOutcome(_session("codex", 1), created=True)
+
+
+class _Loaded(_Conversations):
+    """Two Codex conversations, the older one loaded on the daemon."""
+
+    def __init__(self, *, loaded: bool = True) -> None:
+        rows = (_past("codex", 1, "still at rest"), _past("codex", 2, "open somewhere"))
+        super().__init__(rows, ())
+        if loaded:
+            self.page = replace(self.page, loaded=frozenset({rows[1].reference}))
+
+    async def resolve_for_resume(self, reference):
+        from remote_agents.domain.conversations import ProviderConversationId, ResolvedConversation
+
+        (row,) = (row for row in self.page.conversations if row.reference == reference)
+        return ResolvedConversation(row, ProviderConversationId("thread-2"))
+
+
+def _loaded_backend(*, loaded: bool = True) -> tuple[Backend, _Resumes]:
+    sessions = _Resumes()
+    backend = replace(_backend((), ()), sessions=sessions, conversations=_Loaded(loaded=loaded))
+    return backend, sessions
+
+
+async def _bot_page(backend: Backend, press: str | None) -> tuple[str, dict[str, str]]:
+    bot = build_private_bot(
+        7, 11, backend=backend, profiles=AVAILABLE, names=profile_names(), glyphs=GLYPHS
+    )
+    chat = FakeChat(chat_id=11, owner_id=7)
+    await bot.projects_command(chat.message_update("/projects"), None)
+
+    def page():
+        return chat.messages[bot.view.anchor()]
+
+    async def tap(part: str) -> None:
+        buttons = [item for row in page().reply_markup.inline_keyboard for item in row]
+        (token,) = [item.callback_data for item in buttons if part in item.text]
+        await bot.callback(chat.press(token, on=bot.view.anchor()), None)
+
+    await tap("demo")
+    said = " ".join(unescape(re.sub(r"<[^>]+>", "", page().text)).split())
+    labels = [unpadded(item.text) for row in page().reply_markup.inline_keyboard for item in row]
+    rows = {name: label for label in labels for name in ("at rest", "open some") if name in label}
+    if press is not None:
+        await tap(press)
+    return said, rows
+
+
+async def _console_page(backend: Backend, press: str | None) -> tuple[str, dict[str, str]]:
+    app = RemoteAgentsTui(
+        TuiContext(
+            backend=backend,
+            profiles=AVAILABLE,
+            attach_argv=lambda session_id: ("tmux", "attach-session", "-t", f"={session_id}"),
+            names=profile_names(),
+        )
+    )
+    # Narrow on purpose: the whole sentence is there on a console pane too.
+    async with app.run_test(size=(60, 40)) as pilot:
+        await pilot.pause()
+        await app.screen.choose(PROJECT.opaque_id)
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        choices = app.screen.query_one("#choices", OptionList)
+        width = choices.scrollable_content_region.width
+        rows = {}
+        keys = {}
+        for item in choices.options:
+            for name in ("at rest", "open some"):
+                if name in str(item.prompt):
+                    rows[name], keys[name] = str(item.prompt), item.id
+                    assert all(len(line) <= width for line in str(item.prompt).splitlines())
+        if press is not None:
+            await app.screen.choose(keys[press])
+            await pilot.pause()
+    return " ".join(rows.get("open some", "").split()), rows
+
+
+LOADED_PAGES = surface_pairs(telegram=_bot_page, tui=_console_page)
+
+
+@pytest.mark.parametrize("surface,page", LOADED_PAGES)
+async def test_the_row_of_a_loaded_conversation_says_so_in_the_same_words(surface, page) -> None:
+    said, rows = await page(_loaded_backend()[0], None)
+    assert said.count(LOADED) == 1, surface
+    assert "⚠" in rows["open some"] and "⚠" not in rows["at rest"], surface
+
+
+@pytest.mark.parametrize("surface,page", LOADED_PAGES)
+async def test_a_page_with_no_loaded_conversation_is_as_it_was(surface, page) -> None:
+    said, rows = await page(_loaded_backend(loaded=False)[0], None)
+    assert "Loaded on" not in said and "⚠" not in "".join(rows.values()), surface
+
+
+@pytest.mark.parametrize("surface,page", LOADED_PAGES)
+async def test_one_press_on_the_warned_row_resumes_it(surface, page) -> None:
+    """DEC-169: the warning is the row's own words, so nothing asks first."""
+    backend, sessions = _loaded_backend()
+    await page(backend, "open some")
+    (command,) = sessions.commands
+    assert str(command.conversation.summary.reference) == f"c-{2:020d}", surface

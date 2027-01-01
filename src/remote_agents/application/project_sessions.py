@@ -51,6 +51,19 @@ class HistoryRow:
     """One earlier conversation, resumed by its `summary.reference`."""
 
     summary: ConversationSummary
+    loaded: bool = False
+    """Whether the agent's shared server has it loaded, outside any session of ours."""
+
+    @property
+    def warning(self) -> str | None:
+        """What to know before resuming it, drawn with the row because nothing asks first
+        (DEC-169). Only a warning: loaded does not say that a pane shows it."""
+        if not self.loaded:
+            return None
+        return (
+            f"Loaded on {self.agent.capitalize()}'s daemon. It may be open in another pane, "
+            "which would take this session's permissions."
+        )
 
     @property
     def agent(self) -> str:
@@ -172,7 +185,11 @@ async def _history(backend: Backend, project_id: str, held: Held) -> History:
     if answer.unavailable_reason == "project_not_available":
         raise ProjectUnavailable
     return History(
-        tuple(HistoryRow(item) for item in answer.conversations if resume_available(item)),
+        tuple(
+            HistoryRow(item, loaded=item.reference in answer.loaded)
+            for item in answer.conversations
+            if resume_available(item)
+        ),
         answer.unanswered,
     )
 

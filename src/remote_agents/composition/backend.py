@@ -1363,7 +1363,12 @@ def _conversation_service(
                 )
                 for descriptor in descriptors
                 if descriptor.sessions is not None and descriptor.profile_id in installed
-            }
+            },
+            loaded={
+                descriptor.profile_id: descriptor.loaded_threads
+                for descriptor in descriptors
+                if descriptor.loaded_threads is not None
+            },
         )
     )
 

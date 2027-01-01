@@ -315,3 +315,109 @@ async def test_a_project_the_catalogues_no_longer_know_is_refused_too() -> None:
 
     with pytest.raises(ProjectUnavailable):
         await project_sessions(backend(conversations=history), "p-alpha")
+
+
+# --- A conversation the agent's daemon has loaded (BL-212) ---------------------------------------
+
+WARNING = (
+    "Loaded on Codex's daemon. It may be open in another pane, which would take this session's "
+    "permissions."
+)
+
+
+class _Listed:
+    """One agent's catalogue, which alone knows its conversations' own ids."""
+
+    def __init__(self, profile: str, *threads: str) -> None:
+        self.rows = {
+            past(profile, hours).reference: (past(profile, hours), thread)
+            for hours, thread in enumerate(threads, 1)
+        }
+
+    async def list_conversations(self, **_query: object) -> ConversationCataloguePage:
+        return ConversationCataloguePage(tuple(row for row, _ in self.rows.values()), 1, 1)
+
+    async def resolve_conversation(self, reference):
+        from remote_agents.domain.conversations import ProviderConversationId, ResolvedConversation
+
+        found = self.rows.get(reference)
+        return found and ResolvedConversation(found[0], ProviderConversationId(found[1]))
+
+
+class _Daemon:
+    def __init__(self, *threads: str, answer=None) -> None:
+        self.threads, self.answer = frozenset(threads), answer
+
+    async def loaded_threads(self) -> frozenset[str]:
+        if self.answer is not None:
+            await self.answer()
+        return self.threads
+
+
+async def _rows_with(daemon, sessions=None, **bounds):
+    merged = ProfileConversationCatalogue(
+        {
+            ProfileId("codex"): _Listed("codex", "thread-1", "thread-2"),
+            ProfileId("claude"): _Listed("claude", "thread-1"),
+        },
+        loaded={ProfileId("codex"): daemon},
+        **bounds,
+    )
+    view = await project_sessions(
+        backend(sessions, conversations=ConversationService(merged)), "p-alpha"
+    )
+    assert view.history.unanswered == ()
+    return [(row.agent, row.warning) for row in view.history.rows]
+
+
+async def test_a_conversation_the_daemon_has_loaded_carries_the_warning() -> None:
+    """Only that row: not its agent's others, and not another agent's row of the same id."""
+    rows = await _rows_with(_Daemon("thread-2", "one of another project"))
+    assert sorted(rows, key=str) == [("claude", None), ("codex", WARNING), ("codex", None)]
+
+
+async def test_a_loaded_conversation_a_managed_session_holds_is_not_listed_at_all() -> None:
+    ours = Sessions(session("codex", resumed_from="thread-2"))
+    rows = await _rows_with(_Daemon("thread-1", "thread-2"), ours)
+    assert sorted(rows, key=str) == [("claude", None), ("codex", WARNING)]
+
+
+async def _refuses() -> None:
+    raise RuntimeError("no Codex daemon")
+
+
+async def _hangs() -> None:
+    import asyncio
+
+    await asyncio.Event().wait()
+
+
+@pytest.mark.parametrize("answer", [_refuses, _hangs], ids=["refuses", "hangs"])
+async def test_a_daemon_that_does_not_say_costs_no_row_and_adds_no_warning(answer) -> None:
+    rows = await _rows_with(_Daemon("thread-2", answer=answer), loaded_seconds=0.05)
+    assert rows.count(("codex", None)) == 2 and ("claude", None) in rows
+
+
+async def test_the_host_hands_the_agents_loaded_list_to_the_history() -> None:
+    from types import SimpleNamespace
+
+    from remote_agents.composition.backend import _conversation_service
+
+    def agent(name: str, daemon) -> SimpleNamespace:
+        return SimpleNamespace(
+            profile_id=ProfileId(name),
+            sessions=lambda *_folders, version=None: _Listed(name, "thread-1"),
+            loaded_threads=daemon,
+        )
+
+    service = _conversation_service(
+        {},
+        (agent("codex", _Daemon("thread-1")), agent("claude", None)),
+        worktree_folders=None,
+        installed={ProfileId("codex"), ProfileId("claude")},
+    )
+
+    view = await project_sessions(backend(conversations=service), "p-alpha")
+
+    said = {row.agent: row.warning for row in view.history.rows}
+    assert said == {"codex": WARNING, "claude": None}

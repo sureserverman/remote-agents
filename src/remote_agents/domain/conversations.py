@@ -135,6 +135,9 @@ class ConversationCataloguePage:
     unavailable_reason: str | None = None
     unanswered: tuple[ProfileId, ...] = ()
     """The agents a query for every agent got no answer from; the rest are still listed."""
+    loaded: frozenset[ConversationReference] = frozenset()
+    """The ones here that their agent's shared server has loaded. Only a query for every agent
+    says; a server that did not answer leaves its agent's out."""
 
     def __post_init__(self) -> None:
         if self.page < 1 or self.page_count < 1 or self.page > self.page_count:

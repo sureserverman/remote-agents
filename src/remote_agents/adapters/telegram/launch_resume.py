@@ -128,13 +128,13 @@ def _split_launch(value: str) -> tuple[str, str]:
 
 def _history_button_text(row: HistoryRow) -> str:
     """`age · description`, the description cut at a word to fit one button. The agent is the
-    button's icon."""
+    button's icon. A row with a warning is marked; the message says it in full."""
     words = " ".join(row.described.split())
     if len(words) > _DESCRIPTION_LENGTH:
         kept = words[:_DESCRIPTION_LENGTH]
         whole_words = kept[:-1].rpartition(" ")[0]
         words = f"{whole_words or kept[:-1]}…"
-    return f"{row.age} · {words}"
+    return f"{row.age} · {'⚠️ ' if row.warning else ''}{words}"
 
 
 def _with_remote_control(remote_control: bool) -> str:
@@ -800,6 +800,8 @@ class LaunchResumeScreens(ScreenActions):
             lines.append(counts or NO_HISTORY)
         if shown:
             lines.append("<i>An earlier session resumes on one tap.</i>")
+        # Once for each agent, however many of the rows shown are marked.
+        lines += dict.fromkeys(f"⚠️ {escape(row.warning)}" for row in shown if row.warning)
         if history.note is not None:
             lines.append(escape(history.note))
         return self._message(lead + "\n".join(lines), tuple(rows), back=back, back_label=up)

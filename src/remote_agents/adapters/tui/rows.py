@@ -28,6 +28,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+from textwrap import wrap
 
 from rich.cells import cell_len
 from textual.content import Content
@@ -317,7 +318,8 @@ def session_contents(
 
 def history_contents(rows: Sequence[HistoryRow], width: int | None) -> list[Content]:
     """A project's earlier conversations as `agent  age  description`, the first two columns
-    aligned across the rows and the description cut to what is left."""
+    aligned across the rows and the description cut to what is left. A row's warning goes under
+    it, whole, on as many lines as the width takes."""
     if not rows:
         return []
     agent_width = max(len(row.agent) for row in rows)
@@ -332,8 +334,19 @@ def history_contents(rows: Sequence[HistoryRow], width: int | None) -> list[Cont
             width,
             flexible=2,
         )
+        + _warning_lines(row.warning, width)
         for row in rows
     ]
+
+
+def _warning_lines(warning: str | None, width: int | None) -> Content:
+    """`⚠ warning` on lines of its own, or nothing. Broken here: the list does not wrap."""
+    if warning is None:
+        return Content("")
+    said = f"⚠ {warning}"
+    room = width if width is not None and width > 0 else len(said) + 2
+    lines = wrap(said, max(room, 12), initial_indent="  ", subsequent_indent="    ")
+    return text("".join(f"\n{line}" for line in lines), ACTIVE_STYLE)
 
 
 def session_counts_content(records: Sequence[SessionRecord]) -> Content:
