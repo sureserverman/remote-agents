@@ -567,6 +567,15 @@ def build_restart_resume(
         # The proof of a pending session is gone, and its mark holds what the first start judged.
         return None if pending else record.resume_source_id
 
+    def may_have_moved_on(session: str, thread: str) -> bool:
+        """Whether the pane had yet to answer for a conversation other than `thread`: its question
+        is owed or went unanswered, or a hook named another one since (DEC-207)."""
+        assert bindings is not None  # it named the thread
+        return (
+            bindings.state(session) is not PendingBinding.NONE
+            or bindings.marked_elsewhere(session, thread) is not None
+        )
+
     async def snapshot() -> RestartSnapshot | None:
         try:
             records = tuple(await store.list())
@@ -582,6 +591,7 @@ def build_restart_resume(
         resumable: frozenset[ProfileId] = frozenset()
         pending: frozenset[str] = frozenset()
         proven: dict[str, str] = {}
+        doubted: set[str] = set()
         try:
             # Unreadable is not empty: listed as empty, every session would be skipped for good
             # (`no-conversation`) or resumed without its nudge. Read before the server, so the
@@ -610,6 +620,8 @@ def build_restart_resume(
                     continue
                 if (thread := proven_thread(record, session in pending)) is not None:
                     proven[session] = thread
+                    if may_have_moved_on(session, thread):
+                        doubted.add(session)
             for record in records:
                 # A pending session is ENDED by now, and may have handed off since it was first
                 # judged: its rollover is read on the retry too.
@@ -637,6 +649,7 @@ def build_restart_resume(
             resumable_profiles=resumable,
             pending=pending,
             proven_conversations=proven,
+            doubted=frozenset(doubted),
         )
 
     async def forget_marks() -> None:
@@ -659,6 +672,12 @@ def build_restart_resume(
             if session not in kept and session not in pending:
                 started_marks.forget(session)
 
+    def keep(session: str, conversation: str, doubted: bool) -> None:
+        conversation_marks.record(session, conversation)
+        if doubted:
+            # The marker asks for the nudge, at the next start too.
+            turn_markers.end(session)
+
     async def key_claimed(key: str) -> bool:
         return await store.idempotency_key_claimed(key)  # type: ignore[attr-defined]
 
@@ -679,7 +698,7 @@ def build_restart_resume(
             ready=ready,
             working=working,
             owned_profiles=owned_profiles,
-            keep=conversation_marks.record,
+            keep=keep,
             stopping=stopping,
             now=lambda: datetime.now(UTC),
         ),

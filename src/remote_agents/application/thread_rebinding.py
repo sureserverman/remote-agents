@@ -401,9 +401,7 @@ class ConversationProver:
             for thread, at in (await asyncio.to_thread(self._bindings.signs, keys)).items()
             if thread in signed
         }
-        asked = {
-            thread for pane in panes for thread in pane.asked if not thread.endswith((LATE, TWICE))
-        }
+        asked = {thread for pane in panes for thread in pane.asked if not thread.endswith(LATE)}
         for thread in unproven | asked | set(signs):
             news = [at for at in (self._created_at(thread), signs.get(thread)) if at is not None]
             shown = self._bindings.left_by(thread) is not None

@@ -819,3 +819,6 @@ def test_one_started_by_hand_beside_two_busy_panes_costs_each_two_lines_at_most(
             world.clock += timedelta(minutes=1)
     assert max(world.sent.count(key) for key in panes) <= 2
     assert world.bindings.aside(by_hand) == "foreign"
+    # 7.5.0 passes over an entry that ends in "?" and takes any other for a thread.
+    asked = {name for key in panes for name in world.bindings.asked(key)[0]}
+    assert {name for name in asked if not name.endswith("?")} == {by_hand}

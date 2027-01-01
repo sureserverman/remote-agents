@@ -268,7 +268,7 @@ def record_asked(
     with _transaction(asked):
         recorded = (_read_private(asked / session_id, _MAXIMUM_ASKED_BYTES) or "").split()
         kept = [
-            name for name in recorded if name.removesuffix(LATE).removesuffix(TWICE) not in threads
+            name for name in recorded if name.removesuffix(TWICE).removesuffix(LATE) not in threads
         ]
         added = []
         for name in sorted(threads):

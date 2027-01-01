@@ -59,6 +59,9 @@ RESUMED_LABEL = "resumed after restart"
 
 NOT_NUDGED = "not nudged"
 
+IN_DOUBT = "conversation_in_doubt"
+"""Why nothing was typed into a session whose pane may have moved on from what it proved."""
+
 WORK_SURVIVED = "work survived"
 """Why a mid-turn session was not nudged: its agent's own server says the turn is still running.
 
@@ -153,6 +156,9 @@ class RestartSnapshot:
     proven_conversations: Mapping[str, str] = field(default_factory=dict)
     """The conversation each pane is proven to hold, by session id, for agents whose panes say it
     (DEC-207). Theirs is the mark that folder and time place, so it may be another pane's."""
+    doubted: frozenset[str] = frozenset()
+    """Sessions whose pane had yet to say whether it still held its proven conversation. A `/new`
+    of its own and the same agent started by hand beside it read the same here."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -164,6 +170,8 @@ class ResumeDecision:
     skip: ResumeSkip | None
     nudge: bool
     """Type the resume nudge once it is back: only a session that was mid-turn (owner ruling)."""
+    doubted: bool = False
+    """Its pane may have moved on from `conversation_id`, so nothing is typed into it."""
 
 
 def plan_resumes(snapshot: RestartSnapshot) -> tuple[ResumeDecision, ...]:
@@ -222,12 +230,15 @@ def plan_resumes(snapshot: RestartSnapshot) -> tuple[ResumeDecision, ...]:
             skip = ResumeSkip.SUPERSEDED
         if skip is None and conversation is not None:
             held.add((record.profile_id, conversation.value))
+        session = str(record.session_id)
+        doubted = skip is None and session in snapshot.doubted
         decisions.append(
             ResumeDecision(
                 record,
                 conversation,
                 skip,
-                nudge=skip is None and str(record.session_id) in snapshot.turn_marker_sessions,
+                nudge=skip is None and not doubted and session in snapshot.turn_marker_sessions,
+                doubted=doubted,
             )
         )
     return tuple(decisions)
@@ -379,7 +390,7 @@ class InterruptedResumePass:
         ready: Callable[[SessionId], Awaitable[Readiness]] | None = None,
         working: Callable[[SessionId], Awaitable[bool | None]] | None = None,
         owned_profiles: frozenset[str] = frozenset(),
-        keep: Callable[[str, str], object] = lambda session, conversation: None,
+        keep: Callable[[str, str, bool], object] = lambda session, conversation, doubted: None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         stopping: Callable[[], bool] = lambda: False,
         now: Callable[[], datetime],
@@ -397,8 +408,8 @@ class InterruptedResumePass:
         self._ready = ready
         self._working = working
         self._owned_profiles = owned_profiles
-        # Writes a session's conversation where the next start reads it again: a proof goes with
-        # its ended session, and a resume may be left for that start.
+        # Writes a session's conversation, and whether that is in doubt, where the next start reads
+        # them again: a proof goes with its ended session, and a resume may be left for that start.
         self._keep = keep
         self._sleep = sleep
         self._stopping = stopping
@@ -430,7 +441,7 @@ class InterruptedResumePass:
             if current is None:
                 if session in snapshot.proven_conversations:
                     assert decision.conversation_id is not None
-                    self._keep(session, decision.conversation_id.value)
+                    self._keep(session, decision.conversation_id.value, decision.doubted)
                 await self._outcomes.record(session, RESUMING, decided_at=self._now())
             to_resume.append(decision)
         busy: set[ProfileId] = set()
@@ -665,7 +676,9 @@ class InterruptedResumePass:
         if outcome.record.state is SessionState.FAILED:
             return await self._decide(decision, f"{SKIPPED}:launch_failed")
         new = outcome.record.session_id
-        if not decision.nudge:
+        if decision.doubted:
+            outcome_text = f"{RESUMED}:{new}; {NOT_NUDGED}:{IN_DOUBT}"
+        elif not decision.nudge:
             outcome_text = f"{RESUMED}:{new}"
         elif outcome.record.state is SessionState.UNTRUSTED:
             # Up on its folder-trust dialog: typing would answer the dialog (DEC-099).

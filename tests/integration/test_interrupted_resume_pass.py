@@ -68,6 +68,7 @@ class Rig:
         self.commands: list[ResumeCommand] = []
         self.marks: dict[str, str] = {}
         self.proven: dict[str, str] = {}
+        self.doubted: set[str] = set()
         self.mid_turn: set[str] = set()
         self.clock = NOW
         self.sleeps: list[float] = []
@@ -95,6 +96,7 @@ class Rig:
             turn_marker_sessions=frozenset(self.mid_turn),
             conversation_marks=dict(self.marks),
             proven_conversations=dict(self.proven),
+            doubted=frozenset(self.doubted),
             rollovers=(),
             resumable_profiles=frozenset({CLAUDE}),
             pending=frozenset(
@@ -118,13 +120,18 @@ class Rig:
             resume=resume or recorded,
             folder_of=self.worktrees.folder_for,
             bound_folder_of=bound_folder_of,
-            keep=self.marks.__setitem__,
+            keep=self.keep,
             key_claimed=self.sessions.idempotency_key_claimed,
             send=self.terminal.send_prompt,
             sleep=self.sleep,
             stopping=lambda: self.locks.draining,
             now=lambda: self.clock,
         )
+
+    def keep(self, session: str, conversation: str, doubted: bool) -> None:
+        self.marks[session] = conversation
+        if doubted:
+            self.mid_turn.discard(session)
 
     async def sleep(self, seconds: float) -> None:
         self.sleeps.append(seconds)
@@ -257,6 +264,36 @@ async def test_a_session_resumes_on_the_conversation_bound_to_its_pane(rig: Rig)
 
     (command,) = rig.commands
     assert command.conversation.provider_conversation_id.value == "bound-to-the-pane"
+
+
+@pytest.mark.parametrize("deferred", [False, True])
+async def test_nothing_is_typed_where_the_pane_may_have_moved_on(rig: Rig, deferred: bool) -> None:
+    """Its question was still owed: a `/new` of its own and a `codex` started by hand read the
+    same, so its work may not be in the conversation it proved."""
+    record = await _mid_turn(rig)
+    session = str(record.session_id)
+    rig.proven[session] = "bound-to-the-pane"
+    rig.doubted.add(session)
+    snapshot = await rig.snapshot(record)
+    await rig.end_as_reconcile_does(record)
+    if deferred:
+
+        async def busy(_command: ResumeCommand):
+            raise CodexRemoteControlBusy("busy")
+
+        await rig.run_pass(resume=busy).run(snapshot)
+        # Read again at the next start: the proof and the doubt went with the ended session.
+        rig.proven.clear()
+        rig.doubted.clear()
+        snapshot = await rig.snapshot(await _get(rig, record))
+
+    (report,) = await rig.run_pass().run(snapshot)
+
+    (command,) = rig.commands
+    assert command.conversation.provider_conversation_id.value == "bound-to-the-pane"
+    assert rig.terminal.prompts == []
+    said = "" if deferred else "; not nudged:conversation_in_doubt"
+    assert report.outcome == f"resumed:{report.new_session_id}{said}"
 
 
 async def test_a_resume_tried_again_keeps_the_conversation_first_judged(rig: Rig) -> None:

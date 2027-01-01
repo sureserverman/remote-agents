@@ -14,7 +14,9 @@ FOREIGN = "foreign"
 #: pane may have shown it in between, so its answer does not say the thread was never its own.
 LATE = "?"
 #: Ends a second entry beside a thread its pane was asked about twice. There is no third question.
-TWICE = "!"
+#: It ends as `LATE` does, which every release passes over, so an older one never takes it for a
+#: thread.
+TWICE = "!" + LATE
 
 
 class PendingBinding(StrEnum):

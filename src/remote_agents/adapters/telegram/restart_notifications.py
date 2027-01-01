@@ -25,7 +25,12 @@ from remote_agents.adapters.telegram.flood import FloodGate
 from remote_agents.adapters.telegram.grammar import notice
 from remote_agents.adapters.telegram.labels import MARKS, AgentIcons
 from remote_agents.adapters.telegram.notifications import session_subject
-from remote_agents.application.interrupted_resume import DEFERRED, NOT_NUDGED, ResumeReport
+from remote_agents.application.interrupted_resume import (
+    DEFERRED,
+    IN_DOUBT,
+    NOT_NUDGED,
+    ResumeReport,
+)
 from remote_agents.application.permission_apply import PERMISSIONS_HELD
 from remote_agents.ports.interrupted_resumes import RESUMED, SKIPPED
 
@@ -60,6 +65,7 @@ _WHY_SKIPPED = {
 #: walks those sources against this table.
 _WHY_NOT_NUDGED = {
     PERMISSIONS_HELD: "its permissions could not be applied",
+    IN_DOUBT: "it may have moved to another conversation just before; check it",
     "dialog": "a dialog was showing",
     "menu": "a menu was showing",
     "not_ready": "the agent was not ready in time",

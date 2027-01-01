@@ -248,6 +248,36 @@ async def test_each_codex_session_comes_back_on_the_conversation_its_pane_proved
     }
 
 
+@pytest.mark.parametrize("sign", ["owed", "gave-up", "marked", None])
+async def test_a_codex_pane_that_may_have_moved_on_is_not_told_to_carry_on(
+    rig: Rig, sign: str | None
+) -> None:
+    record = await rig.running(profile=CODEX, mid_turn=True, mark=False)
+    session = str(record.session_id)
+    bindings = FileThreadBindings(rig.activity)
+    nonce = mint_nonce(rig.activity, session)
+    assert consume_nonce(rig.activity, session, nonce, "bound-thread") is None
+    if sign == "owed":
+        bindings.ask_again(session)
+    elif sign == "gave-up":
+        bindings.give_up(session)
+    elif sign == "marked":
+        rig.marks.record(session, "another-thread")
+
+    await rig.serve(rig.composition())
+
+    (((report,), _unchecked),) = rig.notices
+    (back,) = await rig.by_state(SessionState.RUNNING)
+    assert back.resume_source_id == "bound-thread"
+    if sign is None:
+        assert "conversation_in_doubt" not in report.outcome
+    else:
+        assert rig.terminal.prompts == []
+        assert "may have moved to another conversation" in restart_message(
+            (report,), unchecked=0, project_name=str
+        )
+
+
 async def test_the_worktree_cleanup_first_pass_starts_after_the_resume_pass_returns(
     rig: Rig,
 ) -> None:
@@ -465,6 +495,7 @@ def test_every_reason_the_pass_can_write_has_words_in_the_notice() -> None:
         | {verdict.value for verdict in DeliveryVerdict}
         - {DeliveryVerdict.SENT.value, DeliveryVerdict.WAIT.value}
         | set(re.findall(r'return "([a-z_]+)"', source))
+        | {interrupted_resume.IN_DOUBT}
     )
     assert nudges - set(restart_notifications._WHY_NOT_NUDGED) == set()
 
