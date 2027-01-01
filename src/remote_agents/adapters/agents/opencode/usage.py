@@ -26,6 +26,7 @@ from remote_agents.ports.agent_usage import (
     ContextWindow,
     LimitsAbsence,
     LimitsNote,
+    SessionSpend,
     UsageQuery,
     UsageWindow,
 )
@@ -236,23 +237,26 @@ class OpenCodeUsageReader:
         (no conversation matched), assistant messages that have *never* carried a total is the
         empty reading (matched, publishes nothing), and anything else is the newest count.
         """
-        counts = self._assistant_counts(query)
+        counts, spend = self._assistant_counts(query)
         if not counts:
             return None
         counted = next(((count, model) for count, model in counts if count is not None), None)
         if counted is None:
-            return AgentUsage()
+            return AgentUsage(spend=spend)
         total, model = counted
         window = None if self._windows is None or model is None else self._windows.of(model)
-        return AgentUsage(context=ContextWindow(total, window), observed_at=_moment(self._now))
+        return AgentUsage(
+            context=ContextWindow(total, window), observed_at=_moment(self._now), spend=spend
+        )
 
-    def _assistant_counts(self, query: UsageQuery) -> list[_Counted]:
+    def _assistant_counts(self, query: UsageQuery) -> tuple[list[_Counted], SessionSpend | None]:
+        """The newest answers of the session asked about, and what that same session used."""
         workspace = str(_resolved(query.workspace))
         floor = int((query.started_at.astimezone(UTC) - _START_TOLERANCE).timestamp() * 1000)
         try:
             connection = sqlite3.connect(self._database.absolute().as_uri() + "?mode=ro", uri=True)
         except sqlite3.Error:
-            return []
+            return [], None
         try:
             if connection.execute(
                 "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='session_v2'"
@@ -273,8 +277,8 @@ class OpenCodeUsageReader:
                     "THEN json_extract(m.data, '$.tokens') END, "
                     "CASE WHEN json_valid(m.data) "
                     "THEN json_extract(m.data, '$.model.providerID') END, "
-                    "CASE WHEN json_valid(m.data) THEN json_extract(m.data, '$.model.id') END "
-                    "FROM session_message m "
+                    "CASE WHEN json_valid(m.data) THEN json_extract(m.data, '$.model.id') END, "
+                    "m.session_id FROM session_message m "
                     "JOIN session_v2 s ON s.id = m.session_id WHERE m.type = 'assistant' AND "
                     + condition
                     + " ORDER BY m.time_created DESC, m.seq DESC LIMIT 40",
@@ -283,21 +287,45 @@ class OpenCodeUsageReader:
                 if counts:
                     return [
                         (_v2_total(tokens), _model(provider, model))
-                        for tokens, provider, model in counts
-                    ]
+                        for tokens, provider, model, _ in counts
+                    ], _spend(connection, counts[0][3])
                 if (
                     source
                     and connection.execute(
                         "SELECT 1 FROM session_v2 WHERE id=?", (source,)
                     ).fetchone()
                 ):
-                    return []
-            # The same database can still hold v1 conversations.
-            return _legacy_counts(connection, workspace, floor, query.resume_source_id)
+                    return [], None
+            # The same database can still hold v1 conversations, which state no session's total.
+            return _legacy_counts(connection, workspace, floor, query.resume_source_id), None
         except sqlite3.Error:
-            return []
+            return [], None
         finally:
             connection.close()
+
+
+def _spend(connection: sqlite3.Connection, session: str) -> SessionSpend | None:
+    """What a session and every helper below it used, from their own rows.
+
+    The row and never a sum of messages: the requests that name or compact a session are in no
+    message. A helper's use is not in its parent's row (docs/acceptance-session-spend.md).
+    """
+    try:
+        cost, read, cached, written, reasoned = connection.execute(
+            "WITH RECURSIVE family(id) AS (SELECT ? UNION SELECT s.id FROM session_v2 s "
+            "JOIN family f ON s.parent_id = f.id) "
+            "SELECT sum(cost), sum(tokens_input), sum(tokens_cache_write), sum(tokens_output), "
+            "sum(tokens_reasoning) FROM session_v2 WHERE id IN (SELECT id FROM family)",
+            (session,),
+        ).fetchone()
+    except sqlite3.Error:  # an older database has no such columns, and its context still stands
+        return None
+    tokens_in = (_positive_int(read) or 0) + (_positive_int(cached) or 0)
+    tokens_out = (_positive_int(written) or 0) + (_positive_int(reasoned) or 0)
+    if not tokens_in and not tokens_out:
+        return None
+    priced = isinstance(cost, int | float) and _finite(cost) and cost > 0
+    return SessionSpend(tokens_in, tokens_out, float(cost) if priced else None)
 
 
 def _legacy_counts(

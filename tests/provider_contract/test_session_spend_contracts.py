@@ -8,15 +8,19 @@ from __future__ import annotations
 
 import json
 import math
+import sqlite3
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from opencode_models import opencode_database
 
 from remote_agents.adapters.agents import agy, claude, codex, cursor, opencode, pi
 from remote_agents.adapters.agents.codex.usage import CodexUsageReader
+from remote_agents.adapters.agents.opencode.usage import OpenCodeUsageReader
 from remote_agents.domain.models import ProfileId, SessionId
 from remote_agents.ports.agent_usage import AgentUsage, SessionSpend, UsageQuery
 from remote_agents.ports.provider_descriptor import ProviderDescriptor
@@ -52,7 +56,25 @@ def _codex_wrote(folder: Path) -> tuple[object, UsageQuery, SessionSpend]:
     return reader, query, SessionSpend(1106, 264)
 
 
-_WRITTEN: dict[str, Written] = {"codex": _codex_wrote}
+def _opencode_wrote(folder: Path) -> tuple[object, UsageQuery, SessionSpend]:
+    query = replace(_query("opencode", folder), resume_source_id="ses_1")
+    database = opencode_database(folder, (10, None))
+    connection = sqlite3.connect(database)
+    for column, value in (
+        ("cost", 0.091149),
+        ("tokens_input", 20_014),
+        ("tokens_output", 1_402),
+        ("tokens_reasoning", 202),
+        ("tokens_cache_write", 0),
+    ):
+        connection.execute(f"ALTER TABLE session_v2 ADD COLUMN {column}")
+        connection.execute(f"UPDATE session_v2 SET {column} = ?", (value,))
+    connection.commit()
+    connection.close()
+    return OpenCodeUsageReader(database=database), query, SessionSpend(20_014, 1_604, 0.091149)
+
+
+_WRITTEN: dict[str, Written] = {"codex": _codex_wrote, "opencode": _opencode_wrote}
 
 
 def _spend(reader: object, query: UsageQuery) -> SessionSpend | None:

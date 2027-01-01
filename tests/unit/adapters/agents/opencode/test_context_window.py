@@ -23,7 +23,7 @@ from remote_agents.adapters.agents import opencode
 from remote_agents.adapters.agents.opencode import pairing
 from remote_agents.adapters.agents.opencode.usage import ModelWindows, OpenCodeUsageReader
 from remote_agents.domain.models import ProfileId
-from remote_agents.ports.agent_usage import ContextWindow, UsageQuery
+from remote_agents.ports.agent_usage import AgentUsage, ContextWindow, SessionSpend, UsageQuery
 
 LAUNCHED = datetime(2026, 12, 21, 12, 0, tzinfo=UTC)
 
@@ -501,3 +501,114 @@ def test_the_shipped_reader_asks_the_service_of_the_home_it_was_given(
         listener.server_close()
 
     assert usage is not None and usage.context == ContextWindow(100, 1_048_576)
+
+
+#: The record's first turn (docs/acceptance-session-spend.md), its cost in dollars.
+_FIRST_TURN = (0.091149, 20_014, 1_402, 202, 6_002, 0)
+
+
+def _with_spend(database: Path, *rows: tuple[str, str | None, tuple[object, ...]]) -> Path:
+    """The same database with the columns 2.6.7 has, and a row for each session named."""
+    connection = sqlite3.connect(database)
+    for column in ("cost", *(f"tokens_{k}" for k in _KINDS)):
+        connection.execute(f"ALTER TABLE session_v2 ADD COLUMN {column} NOT NULL DEFAULT 0")
+    for session, parent, spent in rows:
+        if session != "ses_1":
+            connection.execute(
+                "INSERT INTO session_v2 (id, directory, parent_id) VALUES (?, '/x', ?)",
+                (session, parent),
+            )
+        connection.execute(
+            "UPDATE session_v2 SET cost = ?, tokens_input = ?, tokens_output = ?,"
+            " tokens_reasoning = ?, tokens_cache_read = ?, tokens_cache_write = ? WHERE id = ?",
+            (*spent, session),
+        )
+    connection.commit()
+    connection.close()
+    return database
+
+
+_KINDS = ("input", "output", "reasoning", "cache_read", "cache_write")
+
+
+def _usage(home: Path, database: Path, *, resume: str | None = "ses_1") -> AgentUsage:
+    usage = OpenCodeUsageReader(database=database).read(
+        UsageQuery(ProfileId("opencode"), home, LAUNCHED, resume_source_id=resume)
+    )
+    assert usage is not None
+    return usage
+
+
+def test_the_spend_is_the_sessions_own_row_in_dollars(home: Path) -> None:
+    """Cache reads are left out; cache writes and reasoning are beside the rest, so are added."""
+    spent = (0.5, 20_014, 1_402, 202, 6_002, 30)
+    database = _with_spend(opencode_database(home, (10, FLASH)), ("ses_1", None, spent))
+
+    assert _usage(home, database).spend == SessionSpend(20_044, 1_604, 0.5)
+
+
+def test_every_helper_below_the_session_is_counted_once(home: Path) -> None:
+    """A helper's row is not in its parent's, and a helper can have helpers."""
+    database = _with_spend(
+        opencode_database(home, (10, FLASH)),
+        ("ses_1", None, _FIRST_TURN),
+        ("ses_2", "ses_1", (0.25, 100, 10, 1, 9, 0)),
+        ("ses_3", "ses_2", (0.5, 1_000, 100, 0, 9, 0)),
+        ("ses_9", None, (9.0, 9, 9, 9, 9, 9)),
+    )
+
+    spend = _usage(home, database).spend
+
+    assert spend is not None
+    assert (spend.tokens_in, spend.tokens_out) == (21_114, 1_715)
+    assert spend.cost_usd == pytest.approx(0.841149)
+
+
+def test_a_cost_of_zero_is_no_cost(home: Path) -> None:
+    database = _with_spend(
+        opencode_database(home, (10, FLASH)), ("ses_1", None, (0, 100, 10, 0, 0, 0))
+    )
+
+    assert _usage(home, database).spend == SessionSpend(100, 10)
+
+
+@pytest.mark.parametrize(
+    "spent",
+    [None, (0, 0, 0, 0, 0, 0), ("x", "y", "z", "", "", ""), (-1, -5, -5, 0, 0, 0)],
+    ids=["an older database", "nothing used", "no numbers", "below zero"],
+)
+def test_a_row_with_no_figures_leaves_the_context_as_it_was(home: Path, spent) -> None:
+    database = opencode_database(home, (10, FLASH))
+    if spent is not None:
+        _with_spend(database, ("ses_1", None, spent))
+
+    usage = _usage(home, database)
+
+    assert usage.context == ContextWindow(10)
+    assert usage.spend is None
+
+
+def test_a_session_found_by_its_folder_states_the_spend_of_the_one_it_found(home: Path) -> None:
+    database = _with_spend(
+        opencode_database(home, (10, FLASH)),
+        ("ses_1", None, _FIRST_TURN),
+        ("ses_9", None, (9.0, 9, 9, 9, 9, 9)),
+    )
+    connection = sqlite3.connect(database)
+    connection.execute("UPDATE session_message SET time_created = time_created + 99999999999999")
+    connection.commit()
+    connection.close()
+
+    usage = _usage(home, database, resume=None)
+
+    assert usage.context == ContextWindow(10)
+    assert usage.spend == SessionSpend(20_014, 1_604, 0.091149)
+
+
+def test_a_turn_that_has_counted_nothing_yet_still_has_the_sessions_spend(home: Path) -> None:
+    database = _with_spend(opencode_database(home, (None, FLASH)), ("ses_1", None, _FIRST_TURN))
+
+    usage = _usage(home, database)
+
+    assert usage.context is None
+    assert usage.spend == SessionSpend(20_014, 1_604, 0.091149)
