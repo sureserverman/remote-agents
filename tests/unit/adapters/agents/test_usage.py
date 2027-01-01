@@ -34,6 +34,7 @@ from remote_agents.ports.agent_usage import (
     AgentLimits,
     AgentUsage,
     LimitsAbsence,
+    SessionSpend,
     UsageQuery,
     UsageWindow,
 )
@@ -620,6 +621,172 @@ def test_a_null_secondary_window_is_skipped_rather_than_mislabelled(
 
     assert usage is not None
     assert [window.label for window in usage.windows] == ["week"]
+
+
+def _codex_total(
+    fresh: int, cached: int, written: int, *, last: dict | None = None, info: bool = True
+) -> dict:
+    """One `token_count` with the conversation's total, in the fields a real rollout has."""
+    total = {
+        "input_tokens": fresh + cached,
+        "cached_input_tokens": cached,
+        "output_tokens": written,
+        "reasoning_output_tokens": written // 4,
+        "total_tokens": fresh + cached + written,
+    }
+    stated = {"total_token_usage": total, "last_token_usage": last or total}
+    payload = {"type": "token_count", "info": stated if info else None}
+    return {"type": "event_msg", "payload": payload}
+
+
+def _codex_thread(
+    tmp_path: Path,
+    workspace: Path,
+    own: str,
+    records: list[dict],
+    *,
+    root: str | None = None,
+    source: object = "cli",
+    day: datetime = LAUNCHED_AT,
+) -> Path:
+    """A rollout whose first line says whose conversation it is, as 0.180.0 writes it."""
+    path = _rollout_on_day(tmp_path, workspace, own, day, records)
+    meta = {"id": own, "session_id": root or own, "source": source, "cwd": str(workspace.resolve())}
+    return _written(path, [{"type": "session_meta", "payload": meta}, *records])
+
+
+_MAIN = "aaaaaaaa-0000-4000-8000-000000000000"
+_SPAWNED = {"subagent": {"thread_spawn": {"parent_thread_id": _MAIN, "depth": 1}}}
+_REVIEWER = {"subagent": {"other": "guardian"}}
+
+
+def _codex_spend(reader: CodexUsageReader, workspace: Path) -> SessionSpend | None:
+    usage = reader.read(_query("codex", workspace, resume=_MAIN))
+    assert usage is not None
+    return usage.spend
+
+
+def test_codex_spend_is_the_newest_total_with_cached_input_left_out(
+    tmp_path: Path, workspace: Path
+) -> None:
+    """The same total is written twice around a compaction, and the newest count may have none."""
+    records = [
+        _codex_total(1_000, 300, 200),
+        _codex_total(2_800, 170_300, 900),
+        _codex_total(2_800, 170_300, 900),
+        _codex_total(0, 0, 0, info=False),
+    ]
+    _codex_thread(tmp_path, workspace, _MAIN, records)
+
+    reader = CodexUsageReader(sessions_root=tmp_path / "codex-sessions")
+
+    assert _codex_spend(reader, workspace) == SessionSpend(2_800, 900)
+
+
+def test_codex_spend_has_the_helpers_of_this_conversation_and_no_others(
+    tmp_path: Path, workspace: Path
+) -> None:
+    later = LAUNCHED_AT + timedelta(days=2)
+    _codex_thread(tmp_path, workspace, _MAIN, [_codex_total(1_000, 300, 200)])
+    helper = _codex_thread(
+        tmp_path,
+        workspace,
+        "bbbbbbbb-0000-4000-8000-000000000000",
+        [_codex_total(50, 7, 5)],
+        root=_MAIN,
+        source=_SPAWNED,
+        day=later,
+    )
+    _codex_thread(
+        tmp_path,
+        workspace,
+        "cccccccc-0000-4000-8000-000000000000",
+        [_codex_total(99_999, 0, 99_999)],
+        root="dddddddd-0000-4000-8000-000000000000",
+        source=_SPAWNED,
+    )
+    reader = CodexUsageReader(sessions_root=tmp_path / "codex-sessions")
+    assert _codex_spend(reader, workspace) == SessionSpend(1_050, 205)
+
+    with helper.open("a", encoding="utf-8") as records:
+        records.write(json.dumps(_codex_total(80, 9, 11)) + "\n")
+
+    assert _codex_spend(reader, workspace) == SessionSpend(1_080, 211)
+
+
+def test_a_total_a_codex_reviewer_copied_from_another_is_counted_once(
+    tmp_path: Path, workspace: Path
+) -> None:
+    """Measured: a second reviewer's first count is the first one's newest, total and answer."""
+    answer = {"total_tokens": 13}
+    copied = _codex_total(400, 100, 40, last=answer)
+    _codex_thread(tmp_path, workspace, _MAIN, [_codex_total(1_000, 0, 100)])
+    for own, records in (
+        ("bbbbbbbb", [_codex_total(300, 50, 30), copied]),
+        ("cccccccc", [copied, _codex_total(460, 120, 47, last=answer)]),
+    ):
+        _codex_thread(
+            tmp_path,
+            workspace,
+            f"{own}-0000-4000-8000-000000000000",
+            records,
+            root=_MAIN,
+            source=_REVIEWER,
+        )
+
+    reader = CodexUsageReader(sessions_root=tmp_path / "codex-sessions")
+
+    assert _codex_spend(reader, workspace) == SessionSpend(1_460, 147)
+
+
+def test_a_fresh_codex_session_is_never_matched_to_a_helpers_rollout(
+    tmp_path: Path, workspace: Path
+) -> None:
+    """A helper writes in the same folder, and after the conversation that started it."""
+    _touch(
+        _codex_thread(tmp_path, workspace, _MAIN, [_codex_total(1_000, 0, 100)]),
+        LAUNCHED_AT + timedelta(minutes=5),
+    )
+    _touch(
+        _codex_thread(
+            tmp_path,
+            workspace,
+            "bbbbbbbb-0000-4000-8000-000000000000",
+            [_codex_total(7, 0, 3)],
+            root=_MAIN,
+            source=_SPAWNED,
+        ),
+        LAUNCHED_AT + timedelta(minutes=9),
+    )
+
+    usage = CodexUsageReader(sessions_root=tmp_path / "codex-sessions").read(
+        _query("codex", workspace)
+    )
+
+    assert usage is not None and usage.context is not None
+    assert usage.context.used_tokens == 1_100
+    assert usage.spend == SessionSpend(1_007, 103)
+
+
+@pytest.mark.parametrize(
+    "total",
+    [None, {}, {"total_tokens": 90}, {"input_tokens": "9", "output_tokens": 9}],
+    ids=["none", "empty", "a sum alone", "no number"],
+)
+def test_a_codex_rollout_with_no_totals_keeps_its_context(
+    tmp_path: Path, workspace: Path, total: dict | None
+) -> None:
+    record = _codex_token_count(last=24_349, window=258_400, primary=2.0, secondary=0.0)
+    record["payload"]["info"]["total_token_usage"] = total
+    _codex_thread(tmp_path, workspace, _MAIN, [record])
+
+    usage = CodexUsageReader(sessions_root=tmp_path / "codex-sessions").read(
+        _query("codex", workspace, resume=_MAIN)
+    )
+
+    assert usage is not None and usage.context is not None
+    assert usage.context.used_tokens == 24_349
+    assert usage.spend is None
 
 
 # --- opencode ----------------------------------------------------------------------------

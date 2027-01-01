@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -12,6 +13,7 @@ from remote_agents.ports.agent_usage import (
     AgentUsage,
     ContextWindow,
     LimitsAbsence,
+    SessionSpend,
     UsageQuery,
     UsageWindow,
 )
@@ -41,6 +43,20 @@ distinct *later* start-days to fall out of range, which cannot happen inside eig
 """
 
 
+@dataclass(frozen=True, slots=True)
+class _Head:
+    """What a rollout's first line says: whose conversation it is, and where it runs."""
+
+    workspace: Path | None
+    own: str | None
+    root: str | None
+
+    @property
+    def is_helpers(self) -> bool:
+        """Codex gives a helper, and its own reviewer, the `session_id` of the conversation."""
+        return self.root is not None and self.root != self.own
+
+
 class CodexUsageReader:
     """Read one Codex session's context and both its rate-limit windows from its own rollout.
 
@@ -62,6 +78,8 @@ class CodexUsageReader:
     def __init__(self, *, sessions_root: Path | None = None, now: object = None) -> None:
         self._sessions_root = sessions_root or Path.home() / ".codex" / "sessions"
         self._now = now
+        self._heads: dict[Path, _Head] = {}
+        self._helper_counts: dict[Path, tuple[int, tuple[int, int]]] = {}
 
     def read(self, query: UsageQuery) -> AgentUsage | None:
         rollout = self._rollout_for(query)
@@ -70,13 +88,59 @@ class CodexUsageReader:
         record = _last_json_line(rollout, _is_codex_token_count)
         if record is None:
             return AgentUsage()
+        spend = self._spend(rollout)
         payload = record.get("payload")
         payload = payload if isinstance(payload, dict) else {}
         return AgentUsage(
             context=_codex_context(payload.get("info")),
             windows=_codex_windows(payload.get("rate_limits"), now=self._now),
             observed_at=_moment(self._now),
+            spend=spend,
         )
+
+    def _spend(self, rollout: Path) -> SessionSpend | None:
+        """The conversation's total and its helpers', each from its own rollout.
+
+        The newest total and never a sum of them: Codex writes the same one again around a
+        compaction (docs/acceptance-session-spend.md).
+        """
+        own = _codex_counts(_total(_last_json_line(rollout, _has_codex_total)))
+        if own is None:
+            return None
+        tokens_in, tokens_out = own
+        head = self._head(rollout)
+        if head is not None and head.own is not None:
+            for path in self._recent_rollouts():
+                other = self._head(path)
+                if other is not None and other.is_helpers and other.root == head.own:
+                    helper_in, helper_out = self._helper_used(path)
+                    tokens_in += helper_in
+                    tokens_out += helper_out
+        return SessionSpend(tokens_in, tokens_out) if tokens_in or tokens_out else None
+
+    def _helper_used(self, rollout: Path) -> tuple[int, int]:
+        """What one helper used itself, read again only when its rollout has grown."""
+        try:
+            size = rollout.stat().st_size
+        except OSError:
+            return 0, 0
+        kept = self._helper_counts.get(rollout)
+        if kept is not None and kept[0] == size:
+            return kept[1]
+        used = _codex_counts(_total(_last_json_line(rollout, _has_codex_total))) or (0, 0)
+        copied = _copied_counts(rollout)
+        used = max(used[0] - copied[0], 0), max(used[1] - copied[1], 0)
+        self._helper_counts[rollout] = size, used
+        return used
+
+    def _head(self, rollout: Path) -> _Head | None:
+        """A rollout's first line, which never changes once it is whole."""
+        head = self._heads.get(rollout)
+        if head is None:
+            head = _codex_rollout_head(rollout)
+            if head is not None:
+                self._heads[rollout] = head
+        return head
 
     def limits(self) -> AgentLimits:
         """The account's windows, taken from whichever rollout was written most recently.
@@ -152,7 +216,13 @@ class CodexUsageReader:
             )
         workspace = _resolved(query.workspace)
         candidates = list(self._candidates(query.started_at))
-        matching = [path for path in candidates if _codex_rollout_workspace(path) == workspace]
+        matching = [
+            path
+            for path in candidates
+            if (head := self._head(path)) is not None
+            and head.workspace == workspace
+            and not head.is_helpers
+        ]
         return _newest_started_after(matching, query.started_at)
 
     def _candidates(self, started_at: datetime) -> Iterator[Path]:
@@ -178,6 +248,48 @@ def _is_codex_token_count(record: dict) -> bool:
         and isinstance(payload, dict)
         and payload.get("type") == "token_count"
     )
+
+
+def _total(record: dict | None, key: str = "total_token_usage") -> dict | None:
+    """The conversation's total on a count that has one, or the last answer's under its key."""
+    payload = None if record is None else record.get("payload")
+    info = payload.get("info") if isinstance(payload, dict) else None
+    total = info.get(key) if isinstance(info, dict) else None
+    return total if isinstance(total, dict) else None
+
+
+def _has_codex_total(record: dict) -> bool:
+    return _is_codex_token_count(record) and _codex_counts(_total(record)) is not None
+
+
+def _codex_counts(total: dict | None) -> tuple[int, int] | None:
+    """Tokens in and out of one total: new input alone, for it has the cached input in it.
+
+    Reasoning is inside `output_tokens` and is not added to it.
+    """
+    if total is None or not isinstance(total.get("input_tokens"), int):
+        return None
+    cached = _positive_int(total.get("cached_input_tokens")) or 0
+    read = _positive_int(total["input_tokens"]) or 0
+    return max(read - cached, 0), _positive_int(total.get("output_tokens")) or 0
+
+
+def _copied_counts(rollout: Path) -> tuple[int, int]:
+    """What a helper's first total had in it before the helper used anything.
+
+    Codex starts a second reviewer beside a running one with a copy of that one's newest count,
+    so the first total is more than its own answer. Adding both would count the first one twice.
+    """
+    try:
+        with rollout.open("rb") as records:
+            counts = (_loads(line) for line in records if b'"token_count"' in line)
+            first = next((c for c in counts if isinstance(c, dict) and _has_codex_total(c)), None)
+    except OSError:
+        return 0, 0
+    total, answer = _total(first), _total(first, "last_token_usage")
+    if total is None or answer is None or total.get("total_tokens") == answer.get("total_tokens"):
+        return 0, 0
+    return _codex_counts(total) or (0, 0)
 
 
 def _codex_context(info: object) -> ContextWindow | None:
@@ -239,7 +351,7 @@ def _window_label(minutes: object) -> str | None:
     return f"{total // 60}h" if total % 60 == 0 else f"{total}m"
 
 
-def _codex_rollout_workspace(path: Path) -> Path | None:
+def _codex_rollout_head(path: Path) -> _Head | None:
     """Read only the first record of a rollout, which is the one carrying its workspace."""
     try:
         with path.open(encoding="utf-8", errors="replace") as records:
@@ -248,8 +360,14 @@ def _codex_rollout_workspace(path: Path) -> Path | None:
         return None
     document = _loads(first)
     payload = document.get("payload") if isinstance(document, dict) else None
-    cwd = payload.get("cwd") if isinstance(payload, dict) else None
-    return _resolved(Path(cwd)) if isinstance(cwd, str) and cwd else None
+    if not isinstance(payload, dict):
+        return None
+    cwd, own, root = (payload.get(key) for key in ("cwd", "id", "session_id"))
+    return _Head(
+        _resolved(Path(cwd)) if isinstance(cwd, str) and cwd else None,
+        own if isinstance(own, str) and own else None,
+        root if isinstance(root, str) and root else None,
+    )
 
 
 def _recent_day_directories(root: Path, limit: int) -> tuple[Path, ...]:

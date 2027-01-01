@@ -55,10 +55,13 @@ What would mislead:
 - The same total is written more than once around a compaction. Take the last record, never a sum.
 - The request that names the session is another thread's and is in no total.
 - On this host, 306 rollouts: no total ever fell, and the last count stood at most 58 kB before the end.
-  In 5 of them, all helpers', the first total was already more than its own answer. Why was not looked into.
-- **A helper has its own rollout.** Its first line names the parent in
-  `source.subagent.thread_spawn.parent_thread_id`. In 41 conversations the helpers' new input was 0.4
-  of the parent's in the middle case and 2.75 times it at most.
+- **A helper has its own rollout**, and its first line has the conversation's id as `session_id` and its
+  own as `id`. That held for all 241 on this host: 119 helpers, which also name the parent in
+  `source.subagent.thread_spawn.parent_thread_id`, and 122 of Codex's own reviewers (`guardian`), which
+  name none. The new input was 30.5M in the conversations, 13.0M in the helpers and 12.3M in the reviewers.
+- **A reviewer may start with another one's total.** In 5 of the 122 the first count was a copy of the
+  newest count of another reviewer of the same conversation, so its total was more than its own answer.
+  Take such a first total off, or the first reviewer is counted twice.
 
 ## OpenCode
 

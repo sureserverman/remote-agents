@@ -6,6 +6,7 @@ docs/acceptance-session-spend.md.
 
 from __future__ import annotations
 
+import json
 import math
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -15,6 +16,7 @@ from types import SimpleNamespace
 import pytest
 
 from remote_agents.adapters.agents import agy, claude, codex, cursor, opencode, pi
+from remote_agents.adapters.agents.codex.usage import CodexUsageReader
 from remote_agents.domain.models import ProfileId, SessionId
 from remote_agents.ports.agent_usage import AgentUsage, SessionSpend, UsageQuery
 from remote_agents.ports.provider_descriptor import ProviderDescriptor
@@ -25,12 +27,32 @@ _STATES = "SessionSpend("
 #: Each agent that states a spend: its reader over a session written under a folder, the query
 #: that names the session, and what the record says that session used.
 Written = Callable[[Path], tuple[object, UsageQuery, SessionSpend]]
-_WRITTEN: dict[str, Written] = {}
 
 
 def _query(profile: str, workspace: Path) -> UsageQuery:
     session = str(SessionId.new())
     return UsageQuery(ProfileId(profile), workspace, datetime.now(UTC), session_id=session)
+
+
+def _codex_wrote(folder: Path) -> tuple[object, UsageQuery, SessionSpend]:
+    query = _query("codex", folder / "project")
+    day = folder / "sessions" / f"{query.started_at:%Y/%m/%d}"
+    day.mkdir(parents=True)
+    total = {"input_tokens": 1413, "cached_input_tokens": 307, "output_tokens": 264}
+    records = (
+        {"type": "session_meta", "payload": {"id": "c", "cwd": str(query.workspace)}},
+        {
+            "type": "event_msg",
+            "payload": {"type": "token_count", "info": {"total_token_usage": total}},
+        },
+    )
+    lines = "\n".join(map(json.dumps, records))
+    (day / "rollout-c.jsonl").write_text(lines + "\n", encoding="utf-8")
+    reader = CodexUsageReader(sessions_root=folder / "sessions")
+    return reader, query, SessionSpend(1106, 264)
+
+
+_WRITTEN: dict[str, Written] = {"codex": _codex_wrote}
 
 
 def _spend(reader: object, query: UsageQuery) -> SessionSpend | None:
