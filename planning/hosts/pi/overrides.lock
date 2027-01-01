@@ -13,7 +13,7 @@ skills/executing-plans/references/plan-continue-hook.md:
 skills/executing-plans/references/progress-state-file.md:
   base_sha256: 52d8bc981714915f5134e28a6c810e9a1549b531c648bb420b6b82920230388e
 skills/executing-plans/references/session-handoff.md:
-  base_sha256: 278f60ce70c032c6dc8c53fd6d8e2839e60de31f08cf2efa3ecfb9c4dcf2568d
+  base_sha256: 878cc532a9600ecd7bb621f1f510a682d27b231baeead8d489a58b65f74f2f18
 skills/executing-plans/references/stack-routing.md:
   base_sha256: df03565ab402810827dc8a8aac2d7bdee88b08a8b2d10fb2884916d0b97f54b8
 skills/executing-plans/scripts/context-usage.py:

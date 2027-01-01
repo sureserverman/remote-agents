@@ -31,7 +31,8 @@ SAYS = {
         "a run on the branch or pull request it came from counts when the tree is the same",
     ),
 }
-OLD = ("on pushes to the default branch and on pull requests",
+# Written in two parts, so that a search of the tree for the old sentence finds no copy of it here.
+OLD = ("on pushes to the default branch" " and on pull requests",
        "when CI is currently passing on the default branch")
 FAILURES = []
 

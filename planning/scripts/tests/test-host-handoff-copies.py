@@ -19,6 +19,8 @@ For every host:
     the core file and whose `host_fact` names the host fact that forces it.
   * the built output ships `references/handoff-protocol.md`, the contract that
     `session-handoff.md` links to.
+  * rule 1 of the five stop rules says that a request in chat counts too, in core, in
+    every override of `session-handoff.md` and in every build (BL-SP-090).
 """
 import hashlib
 import importlib.util
@@ -38,6 +40,10 @@ WRITERS_AND_COMPANIONS = (
     "handoff-envelope.py", "handoff_v2.py", "handoff_destination.py",
     "handoff_finished.py",
 )
+HANDOFF = "skills/executing-plans/references/session-handoff.md"
+CHAT = ("**A request the owner makes in chat counts too**: at the next stage gate take the "
+        "handoff path with this same reason, whatever `context-usage.py` answers, and do not look for "
+        "a request file.")
 FAILURES = []
 
 
@@ -132,6 +138,13 @@ def rewritten(cfg, core_rel, text):
     return text
 
 
+def rule_one(path):
+    """Rule 1 of § The five stop rules in one line, or empty."""
+    text = path.read_text(encoding="utf-8") if path.is_file() else ""
+    rules = text.partition("\n## The five stop rules\n")[2].partition("\n## ")[0]
+    return " ".join(rules.partition("\n1. ")[2].partition("\n2. ")[0].split())
+
+
 def main():
     builds, problems = derive_builds()
     check(not problems,
@@ -145,6 +158,13 @@ def main():
     core_libs = [name for name in CORE_LIBS if (REPO / "core" / "lib" / name).is_file()]
     check(len(core_scripts) >= 10 and len(core_libs) == len(CORE_LIBS),
           f"core ships the scripts ({len(core_scripts)}) and libs ({len(core_libs)}) this check compares")
+
+    overrides = sorted((REPO / "hosts").glob(f"*/overrides/{HANDOFF}"))
+    check(len(overrides) == 5, f"five hosts override session-handoff.md ({len(overrides)})")
+    for path in (REPO / "core" / HANDOFF, *overrides,
+                 *(builds[host]["dir"] / HANDOFF for host in sorted(builds))):
+        check(CHAT in rule_one(path),
+              f"{path.relative_to(REPO)}: stop rule 1 takes a request made in chat")
 
     for host in sorted(REQUIRED_HOSTS):
         if host not in builds:

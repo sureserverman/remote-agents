@@ -63,6 +63,9 @@ Evaluated in this order; the script names the rule that fired and its numbers in
    it is still evaluated only at a gate: a request that arrives mid-stage waits for the
    stage's gate commit. At the final gate there is no next task to hand off: the run goes
    on to close-out, which writes no `RESUME HERE`, and its report says the request arrived.
+   **A request the owner makes in chat counts too**: at the next stage gate take the handoff
+   path with this same reason, whatever `context-usage.py` answers, and do not look for a
+   request file.
 2. **Sub-plan boundary** (master plans, `--sub-plan-boundary`): handoff, unless the context is
    under 25% of the limit. A sub-plan boundary is the natural reset point; below 25% the fresh
    session buys too little to be worth the resume. **The floor does not apply when the next
@@ -106,7 +109,7 @@ rule has the same failure shape, so the same discipline applies here.
   The one exception is the owner's request (rule 1): a missing measurement does not cancel it.
 - **No rule applies before a gate.** A handoff happens at a stage or sub-plan gate, after its
   commit — never mid-stage and never mid-task.
-- **A stop without the script's `reason:` line is not a legal stop.** "Context feels large"
+- **A stop without the script's `reason:` line is not a legal stop**, but for a request in chat (rule 1). "Context feels large"
   is the eyeball call this rule replaces. On OpenCode the idle hook, when it is on, reads
   only the run's state: a `RESUME HERE` block written without the handoff recorded is sent
   back to work, but nothing reads the block's `reason:` line, so this rule is its only
