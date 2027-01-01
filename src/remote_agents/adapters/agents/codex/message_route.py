@@ -20,7 +20,8 @@ and during a `!` command too, where the model hears it late or beside the answer
 for first.
 
 **A daemon without a method is asked once.** Its maker promises it to no second client, so a new
-version may drop it. That way in is then closed until another daemon runs.
+version may drop it. That way in is then closed until another daemon runs. A daemon nobody can name
+is not remembered, and is asked again at the next message: the one after it may have the method.
 
 The request holds the text and nothing that sets a model, a sandbox or an approval policy: each
 would replace the owner's choice for every later turn too (DEC-139).
@@ -70,7 +71,7 @@ class CodexMessageRoute:
         self._daemon = daemon
         self._present_conversation = present_conversation
         self._pane_title = pane_title
-        self._without: set[tuple[str, str | None]] = set()
+        self._without: set[tuple[str, str]] = set()
         """Each method a daemon said it does not have, with that daemon's identity."""
 
     async def ready(self, session_id: SessionId) -> RouteState:
@@ -120,7 +121,7 @@ class CodexMessageRoute:
                         # The daemon's own answer that it took nothing.
                         closed, delivery = refused.reason, None
                         if refused.not_offered:
-                            self._without.add((method, await self._daemon.server_identity()))
+                            await self._remember_without(method)
                         elif method == _STEER:
                             # Why is in its words only, so the thread is read again.
                             delivery = PromptDelivery(PromptOutcome.REFUSED, PromptReason.BUSY)
@@ -137,6 +138,11 @@ class CodexMessageRoute:
         if delivery is None:
             raise RouteUnusable(closed)
         return delivery
+
+    async def _remember_without(self, method: str) -> None:
+        identity = await self._daemon.server_identity()
+        if identity is not None:
+            self._without.add((method, identity))
 
     async def _is_without(self, method: str) -> bool:
         return (

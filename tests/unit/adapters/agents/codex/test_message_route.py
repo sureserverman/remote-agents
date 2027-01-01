@@ -486,14 +486,10 @@ async def test_a_pane_whose_title_cannot_be_read_gets_nothing(daemon, pane) -> N
 # --- a daemon without the method --------------------------------------------------------------
 
 
-@pytest.mark.parametrize("identity", ["daemon-A", None])
-async def test_a_daemon_without_the_method_is_asked_once(
-    daemon, pane, monkeypatch, identity
-) -> None:
-    """A daemon whose identity cannot be read is the same one while it stays unreadable."""
-    running = [identity]
+async def test_a_daemon_without_the_method_is_asked_once(daemon, pane, monkeypatch) -> None:
+    running = ["daemon-A"]
 
-    async def server_identity() -> str | None:
+    async def server_identity() -> str:
         return running[0]
 
     route = _route(daemon, pane)
@@ -511,6 +507,33 @@ async def test_a_daemon_without_the_method_is_asked_once(
     running[0], daemon.how = "daemon-B", "taken"
     assert await route.ready(SESSION) == RouteState.ready()
     assert await route.send(SESSION, "hello", token=TOKEN) == SENT
+
+
+@pytest.mark.parametrize(
+    ("way", "method", "asked"), [("send", "start", "started"), ("steer", "steer", "steered")]
+)
+async def test_a_daemon_nobody_can_name_is_asked_again_at_the_next_message(
+    daemon, pane, monkeypatch, way, method, asked
+) -> None:
+    """Its record cannot be read, so the next one may be another daemon, which has the method."""
+
+    async def server_identity() -> None:
+        return None
+
+    route = _route(daemon, pane)
+    monkeypatch.setattr(route._daemon, "server_identity", server_identity)
+    if way == "steer":
+        daemon.thread(status={"type": "active", "activeFlags": []})
+    daemon.how = refused(f"Invalid request: unknown variant `turn/{method}`, expected one of `x`")
+    for tries in (1, 2):
+        with pytest.raises(RouteUnusable, match="offer"):
+            await getattr(route, way)(SESSION, "hello", token=TOKEN)
+        assert len(getattr(daemon, asked)) == tries, "the daemon was not asked again"
+        assert await route.ready(SESSION) == RouteState.ready()
+
+    daemon.how = "taken"
+    assert await getattr(route, way)(SESSION, "hello", token=TOKEN) == SENT
+    assert len(getattr(daemon, asked)) == 3
 
 
 async def test_any_other_error_does_not_turn_the_route_off(daemon, pane, monkeypatch) -> None:
