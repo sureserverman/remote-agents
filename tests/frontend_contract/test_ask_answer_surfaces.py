@@ -39,7 +39,14 @@ from remote_agents.adapters.telegram.presenters import unpadded
 from remote_agents.adapters.tui.screens.sessions import PERMISSION_ENTRY
 from remote_agents.application.ask_answers import AskOutcome, shown_whole
 from remote_agents.application.profiles import ProfileAvailability
-from remote_agents.ports.agent_control import FormOption, PermissionAnswer, Touch, TouchKind
+from remote_agents.ports.agent_control import (
+    FormOption,
+    PendingPermission,
+    PermissionAnswer,
+    Touch,
+    TouchKind,
+)
+from remote_agents.ports.ask_answer import AskDelivery
 
 ANSWERS = {"✅ Allow once", "🚫 Deny"}
 
@@ -405,3 +412,44 @@ async def test_the_console_shows_the_same_helper_words(profile) -> None:
         rows = [str(one.prompt) for one in app.screen.query_one("#choices", OptionList).options]
 
     assert rows and any(HELPER_ASK_NOTE in row for row in rows)
+
+
+class _TwoHelpers(AskingAgent):
+    """An agent whose older ask goes on waiting when a newer one is asked beside it."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.pending = HELPER_ASK
+        self.older: PendingPermission | None = None
+
+    async def waiting_permission(self, _session_id, shown) -> PendingPermission | None:
+        waits = (one for one in (self.older, self.pending) if one is not None)
+        return next((one for one in waits if one.request_id == shown.request_id), None)
+
+    async def answer_permission(self, _session_id, request_id, answer, *, expected) -> AskDelivery:
+        self.told.append((request_id, answer))
+        self.older = None
+        return AskDelivery.TAKEN
+
+
+@pytest.mark.parametrize("profile", IN_PANE)
+@pytest.mark.parametrize("where", ("notice", "page"))
+@pytest.mark.parametrize("over", (False, True), ids=("still waits", "over"))
+async def test_a_press_on_a_helpers_ask_is_not_dropped_for_a_newer_helpers(
+    profile, where, over
+) -> None:
+    agent = _TwoHelpers()
+    phone = AskPhone(AskSessions(profile, agent))
+    await phone.notice()
+    pages = phone.boundary.sessions
+    await pages._detail_reply(str(phone.sessions.record.session_id))
+    agent.older, agent.pending = None if over else HELPER_ASK, replace(NEXT, asker="f" * 16)
+
+    if where == "notice":
+        await phone.press(phone.buttons["✅ Allow once"])
+        said = phone.text
+    else:
+        said = (await pages._answer_ask(next(iter(pages.ask_bindings)), "session.ask.once")).text
+
+    assert agent.told == ([] if over else [("r1", PermissionAnswer.ONCE)])
+    assert ("Answered: Allow once" in said) is not over

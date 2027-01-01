@@ -2182,7 +2182,7 @@ class SessionScreens(ScreenActions):
             session_id = SessionId.parse(binding.session_value)
         except ValueError:
             return await self._stale_reply()
-        reading = await self.backend.sessions.waiting_ask(session_id)
+        reading = await self.backend.sessions.waiting_ask(session_id, shown=binding.exact[0])
         if not reading.readable:
             return await self._not_answered(
                 binding.session_value, NOT_ANSWERED[AskOutcome.UNREACHABLE]

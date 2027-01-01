@@ -205,8 +205,8 @@ class AskSessions(SessionUseCaseDouble):
     async def cancel_form(self, session_id, form_id, *, expected=None):
         return await self.answer_form(session_id, form_id, None, expected=expected)
 
-    async def waiting_ask(self, session_id):
-        return await self.asking.look(session_id)
+    async def waiting_ask(self, session_id, *, shown=None):
+        return await self.asking.look(session_id, shown=shown)
 
     async def answer_ask(self, session_id, expected, answer):
         return await self.asking.answer(session_id, expected, answer)

@@ -65,7 +65,20 @@ class ClaudeAskAnswers(NoForms):
 
     async def pending_permission(self, session_id: SessionId) -> PendingPermission | None:
         self.clear_abandoned()
-        found = self._waiting_any(session_id)
+        return await self._as_shown(session_id, self._waiting_any(session_id))
+
+    async def waiting_permission(
+        self, session_id: SessionId, shown: PendingPermission
+    ) -> PendingPermission | None:
+        """Each helper agent asks in a file of its own, so a newer question is not the end of an
+        older one (BL-206)."""
+        return await self._as_shown(session_id, self._find_ask(session_id, shown.request_id))
+
+    async def _as_shown(
+        self,
+        session_id: SessionId,
+        found: tuple[tuple[str, str, tuple[str, ...]], str | None] | None,
+    ) -> PendingPermission | None:
         if found is None:
             return None
         waiting, asker = found

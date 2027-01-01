@@ -2135,10 +2135,13 @@ class SessionService:
             return False
         return await self.answer_ask(session_id, expected, answer) is AskOutcome.ANSWERED
 
-    async def waiting_ask(self, session_id: SessionId) -> AskReading:
+    async def waiting_ask(
+        self, session_id: SessionId, *, shown: PendingPermission | None = None
+    ) -> AskReading:
         """The permission ask or the question this session waits on, for any agent that takes an
-        answer from outside its pane."""
-        return await self._asking.look(session_id)
+        answer from outside its pane. While `shown`, the ask the owner pressed, still waits, it is
+        that one."""
+        return await self._asking.look(session_id, shown=shown)
 
     async def answer_ask(
         self, session_id: SessionId, expected: PendingPermission, answer: PermissionAnswer

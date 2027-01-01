@@ -14,7 +14,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 from remote_agents.domain.models import SessionId
 from remote_agents.ports.agent_activity import ActivityKind
@@ -82,6 +82,18 @@ class AskAnswers(Protocol):
         expected: PendingForm,
     ) -> AskDelivery:
         """Answer every field of `expected` by its key, once; None closes it with no answer."""
+        ...
+
+
+@runtime_checkable
+class SeveralAsks(Protocol):
+    """An agent that can wait on more than one ask at a time, each in a place of its own."""
+
+    async def waiting_permission(
+        self, session_id: SessionId, shown: PendingPermission
+    ) -> PendingPermission | None:
+        """The ask `shown` names, as it waits now, whatever else waits beside it. None when it is
+        over. As `pending_permission` in all else."""
         ...
 
 

@@ -22,7 +22,12 @@ from remote_agents.ports.agent_control import (
     PendingPermission,
     PermissionAnswer,
 )
-from remote_agents.ports.ask_answer import AskAnswers, AskDelivery, AskUnreadable
+from remote_agents.ports.ask_answer import (
+    AskAnswers,
+    AskDelivery,
+    AskUnreadable,
+    SeveralAsks,
+)
 from remote_agents.ports.session_store import SessionStore
 
 _LOG = logging.getLogger(__name__)
@@ -90,9 +95,12 @@ class AskAnswering:
         self._controls = controls
         self._asks = asks
 
-    async def look(self, session_id: SessionId) -> AskReading:
-        """The ask that waits now, or the agent's own question when there is none."""
-        reading = await self.read(session_id)
+    async def look(
+        self, session_id: SessionId, *, shown: PendingPermission | None = None
+    ) -> AskReading:
+        """The ask that waits now, or the agent's own question when there is none. `shown` as in
+        `read`."""
+        reading = await self.read(session_id, shown=shown)
         if reading.pending is not None or not reading.readable:
             return reading
         try:
@@ -100,14 +108,21 @@ class AskAnswering:
         except Exception:
             return replace(reading, readable=False)
 
-    async def read(self, session_id: SessionId, *, served: bool = False) -> AskReading:
+    async def read(
+        self,
+        session_id: SessionId,
+        *,
+        served: bool = False,
+        shown: PendingPermission | None = None,
+    ) -> AskReading:
         """The ask that waits now. Read at call time, never kept: it ends with its answer.
-        `served` leaves out an ask that lives in its pane alone."""
+        `served` leaves out an ask that lives in its pane alone. `shown` is the ask the owner
+        pressed: while it waits it is the one that is read, whatever was asked since."""
         agent = await self._agent(session_id)
         if agent is None or (served and agent not in self._controls.values() and not agent.served):
             return AskReading(None)
         try:
-            return await self._reading(session_id, agent)
+            return await self._reading(session_id, agent, shown)
         except AskUnreadable:
             return AskReading(None, readable=False)
         except Exception as error:  # by its type alone: its words may hold the request's
@@ -135,7 +150,7 @@ class AskAnswering:
             agent = await self._agent(session_id)
             if agent is None:
                 return AskOutcome.GONE
-            now = await self.read(session_id)
+            now = await self.read(session_id, shown=expected)
             if not now.readable or out_of_sight(now.pending, expected):
                 return AskOutcome.UNREACHABLE
             if now.pending != expected:
@@ -149,7 +164,7 @@ class AskAnswering:
             )
             if sent is not AskOutcome.NOT_SENT:
                 return sent
-            after = await self.read(session_id)
+            after = await self.read(session_id, shown=expected)
             settled = after.readable and after.pending != expected
             return AskOutcome.GONE if settled else AskOutcome.NOT_SENT
 
@@ -246,7 +261,16 @@ class AskAnswering:
             return None
         return self._controls.get(record.profile_id) or self._asks.get(record.profile_id)
 
-    async def _reading(self, session_id: SessionId, agent: AgentControl | AskAnswers) -> AskReading:
+    async def _reading(
+        self,
+        session_id: SessionId,
+        agent: AgentControl | AskAnswers,
+        shown: PendingPermission | None,
+    ) -> AskReading:
+        if shown is not None and isinstance(agent, SeveralAsks):
+            still = await agent.waiting_permission(session_id, shown)
+            if still is not None:
+                return AskReading(still)
         pending = await agent.pending_permission(session_id)
         if pending is None and agent in self._controls.values():
             # A server control says None for "nothing" and for "could not be read" alike. True is

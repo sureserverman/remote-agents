@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from ask_rule import ask_rule
 from claude_ask import BASH, ClaudePane, ended, run_hook, until
 
 from remote_agents.adapters.agents.claude import ask_hook
@@ -30,6 +31,7 @@ from remote_agents.adapters.agents.claude.ask_hook import (
 )
 from remote_agents.adapters.agents.current_steps import FileCurrentSteps
 from remote_agents.adapters.agents.turn_markers import FileConversationMarks, FileTurnMarkers
+from remote_agents.application.ask_answers import AskOutcome
 from remote_agents.domain.models import SessionId
 from remote_agents.ports.agent_control import PermissionAnswer
 from remote_agents.ports.ask_answer import AskAnswerContext, AskDelivery, AskUnreadable
@@ -649,3 +651,93 @@ def test_a_helpers_wait_is_not_ended_by_the_main_turn_marker(activity, helper_ho
     FileTurnMarkers(activity).end(str(SESSION))
     time.sleep(0.3)
     assert process.poll() is None
+
+
+# --- two helpers ask at once: an answer finds the question it was pressed on (BL-206) ----------
+
+
+async def _two_helpers(activity, helper_hook):
+    """Helper 1's question as it was shown, then helper 2's beside it. Both still wait."""
+    rule = ask_rule(_service(activity))
+    first = helper_hook("helper-1")
+    _ack(activity, "helper-1")
+    shown = (await rule.read(SESSION)).pending
+    second = helper_hook("helper-2")
+    _ack(activity, "helper-2")
+    newest = (await rule.read(SESSION)).pending
+    assert newest.request_id != shown.request_id, "the newest is what a reader is told of"
+    return rule, first, shown, second, newest
+
+
+@pytest.mark.parametrize(
+    ("answer", "behaviour"), ((PermissionAnswer.ONCE, "allow"), (PermissionAnswer.REJECT, "deny"))
+)
+async def test_a_press_on_the_first_helpers_question_answers_the_first(
+    activity, helper_hook, answer, behaviour
+) -> None:
+    rule, first, shown, second, newest = await _two_helpers(activity, helper_hook)
+
+    assert await rule.answer(SESSION, shown, answer) is AskOutcome.ANSWERED
+
+    printed = json.loads(ended(first))["hookSpecificOutput"]["decision"]
+    assert printed["behavior"] == behaviour
+    time.sleep(0.4)
+    assert second.poll() is None, "the second helper was told nothing"
+    assert (await rule.read(SESSION)).pending == newest
+    assert await rule.answer(SESSION, newest, PermissionAnswer.ONCE) is AskOutcome.ANSWERED
+    assert json.loads(ended(second))["hookSpecificOutput"]["decision"]["behavior"] == "allow"
+
+
+async def test_a_press_on_a_helpers_question_that_is_over_answers_no_other(
+    activity, helper_hook
+) -> None:
+    rule, first, shown, second, _ = await _two_helpers(activity, helper_hook)
+    first.terminate()
+    assert ended(first) == b""
+
+    assert await rule.answer(SESSION, shown, PermissionAnswer.ONCE) is AskOutcome.GONE
+
+    time.sleep(0.4)
+    assert second.poll() is None
+    assert not list((activity / "asks").glob("*.answer"))
+
+
+async def test_a_press_on_a_helpers_question_it_has_since_replaced_answers_neither(
+    activity, helper_hook
+) -> None:
+    rule, first, shown, second, _ = await _two_helpers(activity, helper_hook)
+    again = helper_hook("helper-1")
+    _ack(activity, "helper-1")
+    assert ended(first) == b""
+
+    assert await rule.answer(SESSION, shown, PermissionAnswer.ONCE) is AskOutcome.GONE
+
+    time.sleep(0.4)
+    assert again.poll() is None and second.poll() is None
+
+
+async def test_a_press_whose_words_are_not_the_ones_asked_is_refused(activity, helper_hook) -> None:
+    rule, first, shown, second, _ = await _two_helpers(activity, helper_hook)
+    other = replace(shown, resources=("rm -r c",))
+
+    assert await rule.answer(SESSION, other, PermissionAnswer.ONCE) is AskOutcome.GONE
+
+    time.sleep(0.4)
+    assert first.poll() is None and second.poll() is None
+
+
+async def test_a_helpers_question_is_answered_while_the_main_conversation_asks_too(
+    activity, hook, helper_hook
+) -> None:
+    rule = ask_rule(_service(activity))
+    helper = helper_hook("helper-1")
+    _ack(activity, "helper-1")
+    shown = (await rule.read(SESSION)).pending
+    main = hook({**BASH, "tool_input": {"command": "rm -r c"}})
+    assert (await rule.read(SESSION)).pending.resources == ("rm -r c",)
+
+    assert await rule.answer(SESSION, shown, PermissionAnswer.ONCE) is AskOutcome.ANSWERED
+
+    assert json.loads(ended(helper))["hookSpecificOutput"]["decision"]["behavior"] == "allow"
+    time.sleep(0.4)
+    assert main.poll() is None

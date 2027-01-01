@@ -325,7 +325,7 @@ class SessionUseCaseDouble:
     async def served_ask(self, session_id: object) -> AskReading:
         return AskReading(await self.pending_permission(session_id))
 
-    async def waiting_ask(self, session_id: object) -> AskReading:
+    async def waiting_ask(self, session_id: object, *, shown: object = None) -> AskReading:
         """What `pending_permission` and `pending_form` say: one place to model an ask."""
         pending = await self.pending_permission(session_id)
         question = None if pending is not None else await self.pending_form(session_id)

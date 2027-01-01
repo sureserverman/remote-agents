@@ -93,7 +93,7 @@ class _Sessions(SessionUseCaseDouble):
     async def working(self, session_id):
         return session_id == CARD.session_id
 
-    async def waiting_ask(self, session_id):
+    async def waiting_ask(self, session_id, *, shown=None):
         return AskReading(self.ask if session_id == ASKING.session_id else None)
 
     def compacts(self, _profile_id):
