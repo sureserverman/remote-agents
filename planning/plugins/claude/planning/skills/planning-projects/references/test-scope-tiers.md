@@ -118,8 +118,11 @@ verified by what it changed, not by habit:
 | Tests only | the touched test files, plus the validators |
 | Code | the suites of the touched modules, plus the validators |
 
-The full suite belongs to CI, which runs it on pushes to the default branch and on pull
-requests: read its result instead of re-running it locally.
+The full suite belongs to CI, which runs it on pull requests and on a manual run: read its
+result instead of re-running it locally. Before a release tag is offered, start that run on the
+commit to be tagged, wait for it once, and cite it. macOS and Windows are a tick box on that run,
+for a release that changes code for that system. A release procedure a plan writes follows the same
+rule (`../../executing-plans/references/close-out.md` step 10).
 
 **A tree that already passed a run is not run again.** Same tree hash, same result: no
 pre-tag rerun, no rerun on a detached clone, no repeat after a review that changed nothing,

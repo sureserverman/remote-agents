@@ -46,6 +46,10 @@ Reached when every stage is green, or when a gate check is `[~]` and cannot be r
     `owner-decision.py match --at closeout --command '<it>' --require-command` lists an entry, run
     exactly as checked. With none listed, offer the options; do not merge without explicit
     confirmation.
+    - A merge, push or tag whose tree already has a passing CI run cites that run and does not wait for
+      another, not even for one the push itself starts. Only a merge that makes a new tree waits. A
+      tag on a commit with no run yet: start one by hand first. A release procedure a plan writes
+      follows the same rule.
     - Run `plan-state.py finish` (this file's last section) before anything switches off or deletes the
       run's branch: the run is owned by its branch.
     - On a sub-plan, branch deletion, worktree removal and any merge that leaves the branch wait for

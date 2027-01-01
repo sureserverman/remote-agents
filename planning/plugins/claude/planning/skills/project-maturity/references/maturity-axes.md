@@ -566,7 +566,7 @@ not yet shipped any locale files does not meet it.
 
 Tracks the presence and health of automated tests and continuous integration.
 A project without a test suite and CI is not ship-ready — even a small suite
-that runs on pushes to the default branch and on pull requests is sufficient.
+that CI runs on pull requests, or by hand before a release, is sufficient.
 One Linux workflow satisfies the axis: macOS/Windows jobs, extra matrix axes
 and scheduled runs are never required by it (a macOS minute bills ten Linux
 minutes). CI green on main and coverage thresholds
@@ -599,8 +599,10 @@ require live API calls, which are out of scope here.
 
 ### Manual claim conditions
 
-- **CI green on main**: claim `[x] claim:<date>` when CI is currently passing
-  on the default branch. Auto-detection would require a GitHub Actions API
+- **CI green on main**: claim `[x] claim:<date>` when CI passed on what the
+  default branch holds now. `main` needs no run of its own: a run on the branch
+  or pull request it came from counts when the tree is the same.
+  Auto-detection would require a GitHub Actions API
   call, which is out of scope here. The user
   should note the last verified date and, optionally, the badge URL in a
   comment.
