@@ -858,3 +858,38 @@ async def test_a_menu_gone_after_the_first_arrow_answers_a_reading() -> None:
 
     assert result is DomainRemoteControlState.UNKNOWN
     assert runner.keys_typed == REMOTE_CONTROL_OPEN_MENU_KEYS + REMOTE_CONTROL_DISCONNECT_KEYS[:1]
+
+
+def _temporary_pane(tmp_path: Path, monkeypatch, runner):
+    from remote_agents.adapters.agents.cursor import descriptor
+    from remote_agents.adapters.tmux.control_pane import TemporaryControlPane, TemporaryPaneSettings
+
+    monkeypatch.setenv("TMUX_TMPDIR", str(tmp_path))
+    settings = TemporaryPaneSettings("a-control", tmp_path / "folder", ("/tools/cursor-agent",))
+    return TemporaryControlPane(settings, descriptor(), runner=runner)
+
+
+async def test_with_no_control_socket_nothing_is_run(tmp_path: Path, monkeypatch) -> None:
+    runner = _Runner("", "")
+    pane = _temporary_pane(tmp_path, monkeypatch, runner)
+    assert pane.has_leftover() is False
+    assert await pane.end_leftover() is False
+    assert runner.calls == []
+
+
+async def test_a_socket_whose_server_is_gone_is_cleared_and_nothing_fails(
+    tmp_path: Path, monkeypatch
+) -> None:
+    class _NoServer(_Runner):
+        async def run(self, *argv: str) -> str:
+            await super().run(*argv)
+            raise RuntimeError("no server running")
+
+    runner = _NoServer("", "")
+    pane = _temporary_pane(tmp_path, monkeypatch, runner)
+    pane._socket_path.parent.mkdir()
+    pane._socket_path.touch()
+    assert pane.has_leftover() is True
+    assert await pane.end_leftover() is False
+    assert not pane._socket_path.exists()
+    assert {call[3] for call in runner.calls} == {"list-panes", "kill-session"}

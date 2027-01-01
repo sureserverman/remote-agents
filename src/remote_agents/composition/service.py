@@ -775,6 +775,8 @@ async def _serve_with_reconciliation(
     periodic = [resuming, asyncio.create_task(_reconcile_periodically(composition, interval))]
     if composition.restart_resume is not None and composition.channels.channels:
         periodic.append(asyncio.create_task(_flush_restart_notice(composition, resuming)))
+    # Once, and beside polling too: a press in the console can hold the change lock meanwhile.
+    periodic.append(asyncio.create_task(_end_leftover_controls(composition)))
     if composition.approval_watcher is not None or composition.activity_directory is not None:
         # A separate task rather than another step inside the reconciliation pass: the two
         # answer different questions on different clocks, and a pane-title read that hangs must
@@ -949,6 +951,22 @@ async def _drain_operations(composition: ServiceComposition) -> None:
             "operations were still in flight after the %ss shutdown drain; stopping anyway",
             DRAIN_TIMEOUT_SECONDS,
         )
+
+
+async def _end_leftover_controls(composition: ServiceComposition) -> None:
+    """End what a service killed during a Remote Control press left running (BL-209). One switch
+    that fails costs neither the others nor the service."""
+    if composition.backend is None:
+        return
+    for profile_id, control in composition.backend.host_remote_controls.items():
+        try:
+            if await control.end_leftover():
+                _LOG.warning("ended a Remote Control pane that an earlier run left: %s", profile_id)
+        except Exception as error:  # noqa: BLE001 -- tidying up may not stop the service
+            _LOG.warning(
+                "could not look for a Remote Control pane left by an earlier run: %s",
+                type(error).__name__,
+            )
 
 
 async def _close_host_remote_controls(composition: ServiceComposition) -> None:

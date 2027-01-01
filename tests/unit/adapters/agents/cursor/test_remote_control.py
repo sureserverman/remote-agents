@@ -735,6 +735,48 @@ async def test_a_lock_held_past_the_wait_refuses_before_any_key(tmp_path: Path) 
         handle.close()
 
 
+class _LeftoverPane(FakePane):
+    """A pane with a session that a killed service left behind."""
+
+    def __init__(self, left: bool = True) -> None:
+        super().__init__()
+        self.left, self.ended = left, 0
+
+    def has_leftover(self) -> bool:
+        return self.left
+
+    async def end_leftover(self) -> bool:
+        self.ended += 1
+        self.left = False
+        return True
+
+
+async def test_a_leftover_is_ended_only_once_a_press_elsewhere_is_over(tmp_path: Path) -> None:
+    """The console's press holds the lock, and its pane looks just like a leftover."""
+    lock = tmp_path / "grok-remote.lock"
+    with lock.open("w") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        pane = _LeftoverPane()
+        control = _control(pane, lock=lock, lock_wait=0.05)
+        assert await control.end_leftover() is False
+        assert pane.ended == 0, "the console's press was cut off"
+
+        patient = _control(pane, lock=lock, lock_wait=5.0)
+        waiting = asyncio.create_task(patient.end_leftover())
+        await asyncio.sleep(0.05)
+        assert pane.ended == 0
+        pane.left = False  # the press ends, and closes its own pane
+    assert await asyncio.wait_for(waiting, 5) is False
+    assert pane.ended == 0
+
+
+async def test_with_nothing_left_a_start_takes_no_lock_and_ends_nothing(tmp_path: Path) -> None:
+    pane, lock = _LeftoverPane(left=False), tmp_path / "state" / "grok-remote.lock"
+    assert await _control(pane, lock=lock).end_leftover() is False
+    assert pane.ended == 0 and not lock.parent.exists()
+    assert await GrokRemoteControl().end_leftover() is False
+
+
 async def test_grok_has_no_pairing_code_to_mint() -> None:
     control = _control(FakePane())
     with pytest.raises(ProviderUnavailable):

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import shutil
 from datetime import UTC, datetime
@@ -1516,6 +1517,78 @@ async def test_shutdown_closes_every_switch_within_one_close_timeout(monkeypatch
     await service_module._close_host_remote_controls(SimpleNamespace(backend=backend))
     assert time.monotonic() - started < 0.35
     assert closed == ["closed"]
+
+
+async def test_a_start_ends_what_every_switch_left_and_one_that_fails_stops_nothing(caplog):
+    """BL-209: a service killed during a press leaves its pane; only the next start can end it."""
+    from types import SimpleNamespace
+
+    from remote_agents.application.host_remote_control import HostRemoteControlService
+    from remote_agents.composition import service as service_module
+
+    ended: list[str] = []
+
+    class _Fails:
+        async def end_leftover(self) -> bool:
+            raise RuntimeError("gone")
+
+    class _Ends:
+        async def end_leftover(self) -> bool:
+            ended.append("ended")
+            return True
+
+    switches = {
+        name: HostRemoteControlService(host_spec(control, title=name), object(), object())
+        for name, control in (("one", _Fails()), ("two", object()), ("three", _Ends()))
+    }
+    backend = SimpleNamespace(host_remote_controls=switches)
+    await service_module._end_leftover_controls(SimpleNamespace(backend=backend))
+    await service_module._end_leftover_controls(SimpleNamespace(backend=None))
+    assert ended == ["ended"]
+
+
+async def test_the_serve_loop_ends_leftovers_beside_polling(tmp_path: Path, monkeypatch) -> None:
+    """A press in the console can hold the change lock for half a minute: the bot answers
+    meanwhile, and a stop does not wait for it."""
+    import asyncio
+
+    from remote_agents.adapters.sqlite.database import open_database
+    from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
+    from remote_agents.application.reconcile import SessionLocks
+    from remote_agents.composition import service as service_module
+    from remote_agents.composition.service import _serve_with_reconciliation
+    from remote_agents.config import TelegramSecrets
+
+    events: list[str] = []
+
+    async def waits(_composition) -> None:
+        events.append("waiting for the lock")
+        try:
+            await asyncio.sleep(3600)
+        finally:
+            events.append("let go")
+
+    monkeypatch.setattr(service_module, "_end_leftover_controls", waits)
+    connection = open_database(tmp_path / "sessions.sqlite3")
+    try:
+        store = SQLiteSessionStore(connection)
+        composition, _pass = _held_launch_composition(
+            store, SessionLocks(), asyncio.Event(), asyncio.Event()
+        )
+
+        async def poll(secrets, boundary) -> None:
+            await asyncio.sleep(0)
+            events.append("polling")
+
+        served_one = served(
+            dataclasses.replace(composition, schedule_pass=None),
+            poll,
+            secrets=TelegramSecrets("token", 7, 11),
+        )
+        await asyncio.wait_for(_serve_with_reconciliation(served_one, 3600), 10)
+    finally:
+        connection.close()
+    assert events == ["waiting for the lock", "polling", "let go"]
 
 
 async def test_the_host_toggle_is_drained_by_the_same_locks_as_the_session_service():

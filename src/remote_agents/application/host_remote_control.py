@@ -256,6 +256,14 @@ class HostRemoteControlService:
         async with self._host_lock:
             await close()
 
+    async def end_leftover(self) -> bool:
+        """End what a killed process left of an earlier change, and say whether anything was.
+
+        Tolerant of a port that has no `end_leftover`, as `aclose` is: only a switch that starts
+        something of its own for a change can leave it behind."""
+        end = getattr(self._control, "end_leftover", None)
+        return False if end is None else await end()
+
     async def status(self) -> HostRemoteControlStatus:
         """Read the host's Remote Control. Unlocked, unclaimed, and it never raises.
 

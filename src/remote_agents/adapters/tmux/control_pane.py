@@ -11,7 +11,8 @@ login, and ended whether the reading succeeded or failed:
   and receives only the keys a screen it just read allowed. A trust or sign-in screen is left
   for its owner.
 - **Its own server is swept before and after use.** A failed reading closes the server in a
-  `finally`, so no pane is left running behind a refused change.
+  `finally`, so no pane is left running behind a refused change. A killed process closes
+  nothing, so the service ends what it finds on the socket at its next start (BL-209).
 """
 
 from __future__ import annotations
@@ -258,6 +259,27 @@ class TemporaryControlPane:
                 return False
             return True
 
+    def has_leftover(self) -> bool:
+        """Whether a server's socket is there. One that is in use looks the same."""
+        return self._socket_path.exists()
+
+    async def end_leftover(self) -> bool:
+        """End a session that a killed process left, and say whether there was one. The caller
+        holds the change lock: nothing here tells a leftover from a pane in use."""
+        if not self.has_leftover():
+            return False
+        try:
+            listed = await self._run("list-panes", "-s", "-t", f"={_SESSION}", "-F", "#{pane_pid}")
+            self._pid = int(listed.split()[0])
+        except Exception:
+            self._pid = None
+        found = self._pid is not None
+        if self._pid is not None:
+            info = _proc_info(self._pid)
+            self._started = info[1] if info is not None else None
+        await self.close()
+        return found
+
     async def close(self) -> None:
         pid, started = self._pid, self._started
         self._pane_id = None
@@ -395,6 +417,16 @@ class PanelControlPane:
             self._temp_session = None
             self._temp = None
             await pane.close()
+
+    def has_leftover(self) -> bool:
+        if self._temporary is None:
+            return False
+        return TemporaryControlPane(self._temporary, self._descriptor).has_leftover()
+
+    async def end_leftover(self) -> bool:
+        if self._temporary is None:
+            return False
+        return await TemporaryControlPane(self._temporary, self._descriptor).end_leftover()
 
     async def screen(self, session_id: SessionId) -> str | None:
         if session_id == self._temp_session and self._temp is not None:

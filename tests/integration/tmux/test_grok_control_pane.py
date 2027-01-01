@@ -25,6 +25,7 @@ from remote_agents.adapters.agents.registry import (
 )
 from remote_agents.adapters.tmux.control_pane import (
     PanelControlPane,
+    TemporaryControlPane,
     TemporaryPaneSettings,
     _runs_program,
 )
@@ -300,6 +301,25 @@ async def test_cancelling_startup_leaves_no_temporary_pane_running(tmp_path: Pat
         await task
 
     assert not _session_exists(control_socket), "a cancelled start must close its tmux server"
+
+
+@pytest.mark.skipif(not Path("/usr/bin/env").exists(), reason="needs /usr/bin/env")
+async def test_a_pane_left_by_a_killed_service_is_ended_by_the_next_one(tmp_path: Path) -> None:
+    """BL-209: a service killed during a press closes nothing, and its pane runs on."""
+    pane, control_socket, _keys_log, _managed, _folder = _pane(tmp_path)
+    left = TemporaryControlPane(pane._temporary, _descriptor())
+    assert await left.start()
+    pid = left._pid
+    assert pid is not None and _session_exists(control_socket)
+
+    control = GrokRemoteControl()
+    control.bind_pane(pane, lock=tmp_path / "remote.lock")
+    assert await control.end_leftover() is True
+
+    assert not _session_exists(control_socket) and not left._socket_path.exists()
+    with pytest.raises(ProcessLookupError):
+        os.kill(pid, 0)
+    assert await control.end_leftover() is False, "nothing is left to end"
 
 
 @pytest.mark.skipif(not Path("/proc/self/exe").exists(), reason="the process verifier reads /proc")

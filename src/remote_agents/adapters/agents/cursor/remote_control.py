@@ -290,6 +290,21 @@ class GrokRemoteControl:
             # Not kept: the reading is the other change's to write while it holds the lock.
             return _unknown(str(refused))
 
+    async def end_leftover(self) -> bool:
+        """End a temporary pane that a killed process left, once no change runs. True if one was.
+
+        A press in the console shows the same pane, so this waits for the change lock, and where
+        it stays held the pane is left to the press that closes it."""
+        pane = self._pane
+        if pane is None or not pane.has_leftover():
+            return False
+        try:
+            async with self._local_turn:
+                async with _turn(self._lock, self._lock_wait):
+                    return pane.has_leftover() and await pane.end_leftover()
+        except _Refused:
+            return False
+
     async def pair(self) -> PairingCode:
         raise ProviderUnavailable("Grok's Remote Control has no pairing code")
 

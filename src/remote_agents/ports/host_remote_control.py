@@ -89,6 +89,15 @@ class RemoteControlPane(Protocol):
         """Start a pane kept outside managed sessions for one read-and-press, and end it."""
         ...
 
+    def has_leftover(self) -> bool:
+        """Whether a temporary pane is there now: one in use, or one a killed process left."""
+        ...
+
+    async def end_leftover(self) -> bool:
+        """End it, and say whether there was one. Only the holder of the change lock may ask:
+        then no pane is in use, so one that is there was left."""
+        ...
+
     def temporary_folder(self) -> str | None:
         """The fixed folder a temporary pane uses, when one is configured, for its refusals."""
         ...
