@@ -81,7 +81,7 @@ find `uv`, verify it, and sequence what follows, not to install anything differe
 
 ```bash
 uv tool install --managed-python \
-  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v7.3.0"
+  "remote-agents @ git+https://github.com/sureserverman/remote-agents@v7.4.0"
 remote-agents onboard --install-daemon
 ```
 
@@ -148,6 +148,9 @@ the [runbook](docs/operator-runbook.md) says why.
 **Upgrading to 7.3.0 or later, run the `claude`, `opencode` and `pi` lines again**, each where you use that
 agent, and start its running Claude and Pi sessions again. Before you go back below 7.3.0, take Claude's
 hooks out first: the runbook says how.
+
+**Upgrading to 7.4.0 or later, run the `pi` line again** where you use Pi, and start its running sessions again:
+until then their pages do not say what they used.
 
 **Re-run the OpenCode plugin installer after every upgrade**: `remote-agents install-agent-hooks
 --provider opencode`, then check the `opencode_plugin` line from `remote-agents doctor --json`.

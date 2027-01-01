@@ -1,5 +1,5 @@
 README.md:
-  base_sha256: cc453a1bb4fc660ce693b4020b475874462eae5f0cdf161857d1c857ab438283
+  base_sha256: f398187cf913de608c842703e5fff0fe9888737aaf3f5a80add70d81950e3c30
 hooks/plan-continue.sh:
   base_sha256: 9172eded495360cd2aa6a16c95be0df24c717cbadbc4226de64bb4fa8c632776
   host_fact: A final message ends a Codex turn and nothing resumes it (there is no task notification), so the Stop fork, opt-in per session with CODEX_PLAN_CONTINUE=1, continues every final stop of a plan in flight that the state does not record as a stop, reading Codex's last_assistant_message.

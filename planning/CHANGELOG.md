@@ -1,5 +1,22 @@
 # Changelog
 
+## 7.4.0 — 2027-01-01
+
+- **A session's page says what the session used so far**, on the bot and in the console: "Used: 412k in,
+  38k out · $1.84". Claude, Codex, OpenCode and Pi have it, each with its own figures and its helper
+  agents counted in. Codex states no cost. Claude's cost has a `~`: it is Claude's own estimate, which on a
+  subscription nobody is billed. Grok and Antigravity state neither, and have no line.
+- **"Last answer" on the bot**, behind `⋯ More`, sends what Codex or OpenCode last answered. It is read when
+  you press and kept nowhere on this computer. A long one is cut, and its end is kept. For Claude, Grok, Pi
+  and Antigravity you get the pane's screen, and the message says so.
+- The console's page shows how full the context is for every agent that tells it, as the bot's page does.
+- **Inspect** attaches a screen full of `<`, `&` or quotes as a file. Before, Telegram refused the message.
+- A session whose launch failed shows no figures. Before, its page could show the context of another session
+  in the same folder.
+- **After the upgrade run `remote-agents install-agent-hooks --provider pi`**, where you use Pi, and start
+  running Pi sessions again. Until then their pages do not say what they used.
+- The planning plugin is unchanged; its number follows the service's.
+
 ## 7.3.0 — 2027-01-01
 
 - **A session's page says what its agent is doing now**, on the bot and in the console: "Now: running
