@@ -13,6 +13,7 @@ would be the first step toward code that reads it.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -760,3 +761,175 @@ def test_doctor_reports_a_switch_a_fourth_vertical_declares_with_no_edit_to_doct
     assert report["claude_limits_source"] == _SOURCE_STATUS_LINE
     assert report["cursor_limits_source"] == "off"
     assert report["opencode_limits_source"] == "off"
+
+
+async def _use(database: Path, *, sessions=(), schedules=(), rollovers=()) -> None:
+    """A store at this build's schema, holding what the service would have written there."""
+    from datetime import UTC, datetime
+
+    from remote_agents.adapters.sqlite.database import open_database
+    from remote_agents.adapters.sqlite.migrations import MIGRATIONS
+    from remote_agents.adapters.sqlite.rollover_store import SQLiteRolloverStore
+    from remote_agents.adapters.sqlite.schedule_store import SQLiteScheduleStore
+    from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
+    from remote_agents.domain.models import (
+        ProjectId,
+        SessionDisplayIdentity,
+        SessionId,
+        SessionRecord,
+    )
+    from remote_agents.ports.schedules import Once, Schedule
+
+    at = datetime(2027, 1, 1, tzinfo=UTC)
+    connection = open_database(database, migrations=MIGRATIONS)
+    try:
+        for number, (agent, state) in enumerate(sessions, 1):
+            await SQLiteSessionStore(connection).save(
+                SessionRecord(
+                    SessionId.new(),
+                    ProjectId("p"),
+                    ProfileId(agent),
+                    SessionDisplayIdentity("p", agent, "regular", number),
+                    state,
+                    at,
+                )
+            )
+        for number, (agent, paused) in enumerate(schedules):
+            await SQLiteScheduleStore(connection).add(
+                Schedule(
+                    id=f"s{number}",
+                    project_id=ProjectId("p"),
+                    profile_id=ProfileId(agent),
+                    prompt="go",
+                    when=Once(datetime(2027, 2, 1)),
+                    paused=paused,
+                    next_fire_at=None if paused else at,
+                    created_at=at,
+                )
+            )
+        for number, agent in enumerate(rollovers):
+            assert await SQLiteRolloverStore(connection).open_for_ready(
+                SessionId.new(),
+                f"h-{number:020x}",
+                project_id=ProjectId("p"),
+                profile_id=ProfileId(agent),
+                plan=None,
+                at=at,
+            )
+    finally:
+        connection.close()
+
+
+def _without(monkeypatch, *missing: str) -> None:
+    monkeypatch.setattr(
+        "remote_agents.bootstrap.probe_profiles",
+        lambda *_a, **_k: tuple(
+            ProfileCompatibility(ProfileId(name), False, None, "BLOCKED", "executable_missing")
+            if name in missing
+            else _compatibility(name)
+            for name in AGENT_IDS
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    ("rows", "use"),
+    [
+        ({"sessions": [("opencode", "running"), ("opencode", "untrusted")]}, "2 live sessions"),
+        ({"schedules": [("opencode", False)]}, "1 schedule"),
+        ({"rollovers": ["opencode"]}, "a rollover under way"),
+    ],
+)
+def test_doctor_names_a_missing_agent_the_store_says_is_in_use(
+    tmp_path, monkeypatch, capsys, rows, use
+) -> None:
+    from remote_agents.domain.models import SessionState
+
+    _arrange(tmp_path, monkeypatch, _SYSTEMD, liveness_exit_zero=True)
+    monkeypatch.setattr("remote_agents.bootstrap._service_search_path", lambda _supervisor: None)
+    _without(monkeypatch, "opencode")
+    if "sessions" in rows:
+        rows = {"sessions": [(agent, SessionState(state)) for agent, state in rows["sessions"]]}
+    asyncio.run(_use(tmp_path / "sessions.sqlite3", **rows))
+
+    # The exit status still says that the report could be made, never that the host is well.
+    assert main(["doctor", "--json"]) == 0
+
+    report = json.loads(capsys.readouterr().out)
+    assert report["healthy"] is False
+    assert report["missing_agents"] == {"opencode": f"cannot be found, and is in use: {use}"}
+
+
+def test_doctor_does_not_count_an_agent_whose_work_is_over(tmp_path, monkeypatch, capsys) -> None:
+    from remote_agents.domain.models import SessionState
+
+    _arrange(tmp_path, monkeypatch, _SYSTEMD, liveness_exit_zero=True)
+    monkeypatch.setattr("remote_agents.bootstrap._service_search_path", lambda _supervisor: None)
+    _without(monkeypatch, "opencode")
+    config = tmp_path / "config.toml"
+    config.write_text(f"{config.read_text()}\n[rollover]\nauto_rollover = true\n")
+    asyncio.run(
+        _use(
+            tmp_path / "sessions.sqlite3",
+            sessions=[("opencode", SessionState.ENDED), ("claude", SessionState.RUNNING)],
+            schedules=[("opencode", True)],
+        )
+    )
+
+    assert main(["doctor", "--json"]) == 0
+
+    report = json.loads(capsys.readouterr().out)
+    assert report["healthy"] is True
+    assert "missing_agents" not in report
+
+
+def test_doctor_looks_where_the_service_looks(tmp_path, monkeypatch, capsys) -> None:
+    """December 2026: this shell found OpenCode, the service did not, and all read healthy."""
+    from remote_agents.domain.models import SessionState
+
+    _arrange(tmp_path, monkeypatch, _SYSTEMD, liveness_exit_zero=True)
+    shell, service = tmp_path / "shell", tmp_path / "service"
+    for folder, names in ((shell, ("claude", "opencode")), (service, ("claude",))):
+        folder.mkdir()
+        for name in names:
+            (folder / name).write_text("#!/bin/sh\n", encoding="utf-8")
+            (folder / name).chmod(0o700)
+    monkeypatch.setenv("PATH", f"{shell}:/usr/bin:/bin")
+    monkeypatch.setattr(
+        "remote_agents.bootstrap._service_search_path", lambda _supervisor: str(service)
+    )
+    asyncio.run(
+        _use(
+            tmp_path / "sessions.sqlite3",
+            sessions=[("opencode", SessionState.RUNNING), ("claude", SessionState.RUNNING)],
+        )
+    )
+
+    assert main(["doctor", "--json"]) == 0
+
+    report = json.loads(capsys.readouterr().out)
+    assert report["healthy"] is False
+    assert report["missing_agents"] == {
+        "opencode": "cannot be found by the service, only from this shell, and is in use:"
+        " 1 live session"
+    }
+
+
+def test_the_services_path_is_read_from_the_running_service(tmp_path, monkeypatch) -> None:
+    from remote_agents import bootstrap
+
+    (tmp_path / "77").mkdir()
+    (tmp_path / "77" / "environ").write_bytes(b"HOME=/h\0PATH=/a:/b\0TOKEN=secret\0")
+    answers = iter((77, 78, None))
+    monkeypatch.setattr(bootstrap, "_service_pid", lambda _supervisor: next(answers))
+
+    assert bootstrap._service_search_path(_SYSTEMD, proc=tmp_path) == "/a:/b"
+    assert bootstrap._service_search_path(_SYSTEMD, proc=tmp_path) is None
+    assert bootstrap._service_search_path(_SYSTEMD, proc=tmp_path) is None
+
+
+def test_the_services_path_on_a_mac_is_the_one_its_agent_file_carries() -> None:
+    from remote_agents import bootstrap
+
+    path = bootstrap._service_search_path(_SUPERVISORS[1].values[0])
+    assert path is not None and path.split(":")[0] == "/Users/tester/.local/bin"

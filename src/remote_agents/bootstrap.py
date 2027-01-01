@@ -11,11 +11,13 @@ import socket
 import sqlite3
 import subprocess
 import sys
+from collections import Counter
 from collections.abc import Awaitable, Callable, Mapping
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from remote_agents.adapters.agents.executables import resolve_profile_executable
 from remote_agents.adapters.agents.hook_identity import publishing_rosters
 from remote_agents.adapters.agents.registry import (
     HookInstallError,
@@ -44,7 +46,10 @@ from remote_agents.adapters.sqlite.database import (
 )
 from remote_agents.adapters.sqlite.migrations import MIGRATIONS, UI_MIGRATIONS
 from remote_agents.adapters.sqlite.permission_bindings import PERMISSION_REASON
+from remote_agents.adapters.sqlite.rollover_store import SQLiteRolloverStore
+from remote_agents.adapters.sqlite.schedule_store import SQLiteScheduleStore
 from remote_agents.adapters.sqlite.session_store import SQLiteSessionStore
+from remote_agents.adapters.supervisor.launchd import LaunchdSupervisor
 from remote_agents.adapters.telegram.service import (
     PrivateBotBoundary,
     audit_owner_metadata,
@@ -78,6 +83,7 @@ from remote_agents.application.doctor import (
 from remote_agents.application.errors import ProjectCreationError
 from remote_agents.application.project_admin import CreateProjectCommand
 from remote_agents.application.schedule_times import schedule_zone_line
+from remote_agents.application.thread_binding import LIVE_STATES
 from remote_agents.composition.backend import (
     ProjectCatalogueProvider,
     _project_creator,
@@ -933,6 +939,90 @@ def _unbound_sessions(config, paths: ProductionPaths) -> int | None:
         return None
 
 
+def _agents_in_use(config) -> dict[str, tuple[str, ...]] | None:
+    """What uses each agent now, for `doctor` (BL-204). Read-only.
+
+    A live session, a schedule that is not paused, a rollover that is not over. The automatic
+    rollover switch is one for the whole computer, so by itself it names no agent. A diagnostic
+    never raises: any failure answers None, and no agent counts as in use.
+    """
+    try:
+        if not database_is_ready(config.database_path):
+            return None
+        connection = sqlite3.connect(f"{config.database_path.resolve().as_uri()}?mode=ro", uri=True)
+        try:
+            records = asyncio.run(SQLiteSessionStore(connection).list(LIVE_STATES))
+            schedules = asyncio.run(SQLiteScheduleStore(connection).list())
+            rollovers = asyncio.run(SQLiteRolloverStore(connection).open_rollovers())
+        finally:
+            connection.close()
+    except Exception:  # noqa: BLE001 — a diagnostic probe reports, it never raises
+        return None
+    sessions = Counter(str(record.profile_id) for record in records)
+    scheduled = Counter(str(row.profile_id) for row in schedules if not row.paused)
+    rolling = {str(rollover.profile_id) for rollover in rollovers}
+
+    def counted(number: int, noun: str) -> tuple[str, ...]:
+        return (f"{number} {noun}{'' if number == 1 else 's'}",) if number else ()
+
+    return {
+        agent: (
+            *counted(sessions[agent], "live session"),
+            *counted(scheduled[agent], "schedule"),
+            *(("a rollover under way",) if agent in rolling else ()),
+        )
+        for agent in {*sessions, *scheduled, *rolling}
+    }
+
+
+def _service_pid(supervisor) -> int | None:
+    """The running service's process id, under systemd only: launchd's pid verb would start a
+    job that is not running."""
+    if supervisor.kind is not SupervisorKind.SYSTEMD:
+        return None
+    completed = subprocess.run(
+        supervisor.pid_command(),
+        check=False,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=5,
+    )
+    text = completed.stdout.strip()
+    return int(text) if completed.returncode == 0 and text.isdigit() else None
+
+
+def _service_search_path(supervisor, *, proc: Path = Path("/proc")) -> str | None:
+    """The PATH the service looks for agents on, or None when it cannot be told.
+
+    Read from the running service, whose PATH is not this shell's; on macOS it is the one the
+    service's agent file carries. Nothing else of its environment is kept. Never raises."""
+    try:
+        if isinstance(supervisor, LaunchdSupervisor):
+            return os.pathsep.join(str(folder) for folder in supervisor.search_path())
+        pid = _service_pid(supervisor)
+        if not pid:
+            return None
+        for item in (proc / str(pid) / "environ").read_bytes().split(b"\0"):
+            if item.startswith(b"PATH="):
+                return os.fsdecode(item[5:])
+    except Exception:  # noqa: BLE001 — a diagnostic probe reports, it never raises
+        pass
+    return None
+
+
+def _service_lacks(supervisor, home: Path) -> tuple[str, ...]:
+    """The agents a launch by the service would not find; none when its PATH is not known."""
+    path = _service_search_path(supervisor)
+    if path is None:
+        return ()
+    return tuple(
+        str(profile.profile_id)
+        for profile in closed_profiles()
+        if resolve_profile_executable(profile.executable, home, path=path) is None
+    )
+
+
 def _sandbox_labels(supervisor) -> tuple[SandboxReading, ...]:
     """The AppArmor label of each process that decides whether a pane can sandbox (BL-147).
 
@@ -946,26 +1036,12 @@ def _sandbox_labels(supervisor) -> tuple[SandboxReading, ...]:
     from remote_agents.adapters.agents.registry import agent_daemons
     from remote_agents.adapters.supervisor.pane_confinement import read_confinement
 
-    def service() -> int | None:
-        if supervisor.kind is not SupervisorKind.SYSTEMD:
-            return None
-        completed = subprocess.run(
-            supervisor.pid_command(),
-            check=False,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            timeout=5,
-        )
-        text = completed.stdout.strip()
-        return int(text) if completed.returncode == 0 and text.isdigit() else None
-
     def tmux_server() -> int | None:
         gateway = TmuxGateway(SOCKET_NAME, AsyncTmuxRunner())
         return asyncio.run(asyncio.wait_for(gateway.server_pid(), timeout=5))
 
     readers: list[tuple[str, Callable[[], int | None], str | None]] = [
-        ("service", service, None),
+        ("service", partial(_service_pid, supervisor), None),
         ("tmux_server", tmux_server, None),
     ]
     try:
@@ -1021,6 +1097,7 @@ def _doctor_report(paths: ProductionPaths, config, drift: dict[str, object]) -> 
         resolve=lambda executable: _resolve_profile_executable(executable, paths.home),
     )
     supervisor = _supervisor_for_host()
+    in_use = _agents_in_use(config)
     return production_doctor(
         core_ready=registry.error is None,
         database_ready=database_is_ready(config.database_path),
@@ -1057,6 +1134,8 @@ def _doctor_report(paths: ProductionPaths, config, drift: dict[str, object]) -> 
         typed_again=_typed_again(),
         heard_from_daemon=_heard_from_daemon(),
         telemetry=_telemetry_line(config, paths),
+        agents_in_use=in_use,
+        service_lacks=_service_lacks(supervisor, paths.home) if in_use else (),
     )
 
 

@@ -13,13 +13,17 @@ import shutil
 from pathlib import Path
 
 
-def resolve_profile_executable(executable: str, home: Path) -> Path | None:
-    """The file a launch of `executable` runs for the owner at `home`, or None."""
+def resolve_profile_executable(
+    executable: str, home: Path, *, path: str | None = None
+) -> Path | None:
+    """The file a launch of `executable` runs for the owner at `home`, or None.
+
+    `path` is another process's PATH to ask with; None asks with this one's."""
     for candidate in (
         home / ".local" / "bin" / executable,
         *sorted((home / ".nvm" / "versions" / "node").glob(f"*/bin/{executable}")),
     ):
         if candidate.is_file() and os.access(candidate, os.X_OK):
             return candidate
-    resolved = shutil.which(executable)
+    resolved = shutil.which(executable, path=path)
     return Path(resolved) if resolved is not None else None

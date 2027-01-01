@@ -1,7 +1,7 @@
 """Technology-neutral health reporting for configured core dependencies."""
 
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from datetime import UTC
 from typing import Literal
@@ -181,6 +181,23 @@ def _resume_status(capability: ProfileResumeCapability | None) -> dict[str, obje
     }
 
 
+def _missing_agents(
+    profiles: tuple[ProfileCompatibility, ...],
+    agents_in_use: Mapping[str, tuple[str, ...]],
+    service_lacks: Collection[str],
+) -> dict[str, str]:
+    """Each agent that is in use and cannot be started, with what uses it (BL-204)."""
+    missing: dict[str, str] = {}
+    for profile in profiles:
+        name = str(profile.profile_id)
+        uses = agents_in_use.get(name)
+        if not uses or (profile.available and name not in service_lacks):
+            continue
+        where = " by the service, only from this shell" if profile.available else ""
+        missing[name] = f"cannot be found{where}, and is in use: {', '.join(uses)}"
+    return missing
+
+
 def production_doctor(
     *,
     core_ready: bool,
@@ -215,6 +232,8 @@ def production_doctor(
     typed_again: tuple[str, ...] = (),
     heard_from_daemon: Mapping[str, bool] | None = None,
     telemetry: str | None = None,
+    agents_in_use: Mapping[str, tuple[str, ...]] | None = None,
+    service_lacks: Collection[str] = (),
 ) -> dict[str, object]:
     """Render the installed service's non-secret dependency health report.
 
@@ -242,14 +261,24 @@ def production_doctor(
     # nothing to launch at all still is -- that is an inability rather than a preference, and it
     # is the question this component now asks. Which agents are missing is not lost: it is what
     # `doctor --profiles` reports, per profile, which is where a reader can act on it.
-    profiles_ready = any(profile.available for profile in profiles)
+    #
+    # Narrowed by the owner on 2026-12-31 (BL-204): an agent that is missing *and in use* -- a
+    # live session, a schedule, a rollover under way -- is ill health, and is named. In December
+    # the service could not find OpenCode, its rollovers failed, and this read healthy.
+    # `agents_in_use` is None where the store could not say, and `service_lacks` names what this
+    # shell finds and the service does not.
+    any_agent = any(profile.available for profile in profiles)
+    missing = _missing_agents(profiles, agents_in_use or {}, service_lacks)
     components = {
         "core": (core_ready, "registry_unavailable"),
         "store": (database_ready, "database_unavailable"),
         "tmux": (tmux_ready, "tmux_unavailable"),
         "telegram": (telegram_ready, "credentials_unavailable"),
         "service": (service_ready, "service_inactive"),
-        "profiles": (profiles_ready, "no_profile_available"),
+        "profiles": (
+            any_agent and not missing,
+            "agent_in_use_missing" if any_agent else "no_profile_available",
+        ),
     }
     # The surface store (`ui.sqlite3`) holds the bot's callback tokens and standing messages. A
     # missing or unreadable one used to leave this report healthy while the bot's buttons could
@@ -257,6 +286,8 @@ def production_doctor(
     if ui_store_ready is not None:
         components["ui_store"] = (ui_store_ready, "ui_store_unavailable")
     report = health_report(components)
+    if missing:
+        report["missing_agents"] = missing
     report["projects"] = {
         "registered": registered_projects,
         "catalogue": catalogue_projects,

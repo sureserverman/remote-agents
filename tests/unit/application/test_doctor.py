@@ -875,3 +875,61 @@ def test_the_installed_doctor_asks_the_port_itself(tmp_path) -> None:
         held.close()
     assert "does not listen on it" in _telemetry_line(config, paths)
     assert _telemetry_line(SimpleNamespace(telemetry_port=None), paths).startswith("off")
+
+
+def _agents(**found: bool) -> tuple[ProfileCompatibility, ...]:
+    return tuple(
+        ProfileCompatibility(ProfileId(name), True, "1.2.3", "AVAILABLE", None)
+        if there
+        else ProfileCompatibility(ProfileId(name), False, None, "BLOCKED", "executable_missing")
+        for name, there in found.items()
+    )
+
+
+@pytest.mark.parametrize("use", ("2 live sessions", "1 schedule", "a rollover under way"))
+def test_an_agent_in_use_that_cannot_be_found_is_named_and_fails_the_report(use) -> None:
+    """BL-204: in December OpenCode was gone, its rollovers failed, and this read healthy."""
+    report = _healthy_production(
+        profiles=_agents(claude=True, opencode=False), agents_in_use={"opencode": (use,)}
+    )
+
+    assert report["healthy"] is False
+    assert report["components"]["profiles"] == {
+        "status": "degraded",
+        "reason": "agent_in_use_missing",
+    }
+    assert report["missing_agents"] == {"opencode": f"cannot be found, and is in use: {use}"}
+
+
+def test_an_agent_only_this_shell_finds_is_missing_for_the_service() -> None:
+    report = _healthy_production(
+        profiles=_agents(claude=True, opencode=True),
+        agents_in_use={"claude": ("1 live session",), "opencode": ("1 live session", "1 schedule")},
+        service_lacks=("opencode",),
+    )
+
+    assert report["healthy"] is False
+    assert report["missing_agents"] == {
+        "opencode": "cannot be found by the service, only from this shell, and is in use:"
+        " 1 live session, 1 schedule"
+    }
+
+
+def test_an_agent_nobody_uses_does_not_count_when_it_is_missing() -> None:
+    for in_use in (None, {}, {"claude": ("1 live session",)}, {"retired-agent": ("1 schedule",)}):
+        report = _healthy_production(
+            profiles=_agents(claude=True, opencode=False),
+            agents_in_use=in_use,
+            service_lacks=("opencode",),
+        )
+        assert report["healthy"] is True, in_use
+        assert "missing_agents" not in report
+
+
+def test_with_no_agent_at_all_the_reason_is_that_nothing_can_be_launched() -> None:
+    report = _healthy_production(
+        profiles=_agents(opencode=False), agents_in_use={"opencode": ("1 live session",)}
+    )
+
+    assert report["components"]["profiles"]["reason"] == "no_profile_available"
+    assert "opencode" in report["missing_agents"]
