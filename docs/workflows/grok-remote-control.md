@@ -48,7 +48,7 @@ pair (WF-GROK-002) was measured in `docs/acceptance-grok-pairing.md`.
 - **Postconditions:** The row shows the state read from Grok's panel after the press, with its age,
   on both surfaces; any panel this press opened is closed; any temporary Grok pane it opened is ended.
 - **Side effects:** Turning on lets a phone signed in to the owner's Grok account ask to control
-  this computer through Grok, and it stays on until removed in Grok's panel. Grok's panel says
+  this computer while Grok is open here, and it stays on until removed in Grok's panel. Grok's panel says
   turning off removes this computer from its Remote Control and resets its pairing, returning it
   as a new computer: a phone that was paired has to ask again. The first
   temporary pane adds one folder entry to Grok's own workspace and trust lists; trust entries are
@@ -101,7 +101,7 @@ pair (WF-GROK-002) was measured in `docs/acceptance-grok-pairing.md`.
   `Phones asking Grok to pair`; or the console's Settings, `Grok · phones asking`.
 - **Preconditions:** Remote Control is not read as off. A phone signed in to the owner's Grok
   account asked to pair with this computer. It can ask only while a Grok is open here: the
-  connection belongs to a running Grok. The short-lived one of step 1 closes too soon for that.
+  connection belongs to a running Grok. The short-lived one of step 1 is not one to count on.
 - **Steps:**
   1. The press opens Grok's `/remote` panel, in an idle Grok session or a temporary one
      (WF-GROK-001), waits until Grok has read its devices, and closes it.
@@ -128,4 +128,5 @@ pair (WF-GROK-002) was measured in `docs/acceptance-grok-pairing.md`.
 - **Last verified:** 2027-01-01 on branch `agent-state`, by
   `tests/unit/adapters/agents/cursor/test_remote_pairing.py`,
   `tests/frontend_contract/test_grok_remote_control_row.py` and the panel recorded in
-  `docs/acceptance-grok-pairing.md`, which also says what the owner's phone showed.
+  `docs/acceptance-grok-pairing.md`. The owner answered a real phone with the bot's buttons; the
+  console's were not pressed for one.

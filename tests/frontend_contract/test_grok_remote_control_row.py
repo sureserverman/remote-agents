@@ -209,6 +209,12 @@ async def test_both_surfaces_say_that_a_phone_needs_grok_open(surface, detail) -
 
 
 @pytest.mark.parametrize(("surface", "detail"), DETAILS)
+async def test_both_surfaces_say_it_before_the_switch_is_turned_on(surface, detail) -> None:
+    text = await detail(Switch(_status(HostConnection.DISABLED, age=1.0)))
+    assert "while Grok is open here" in text, (surface, text)
+
+
+@pytest.mark.parametrize(("surface", "detail"), DETAILS)
 async def test_both_surfaces_show_the_note_the_reading_carries(surface, detail) -> None:
     switch = Switch(
         _status(

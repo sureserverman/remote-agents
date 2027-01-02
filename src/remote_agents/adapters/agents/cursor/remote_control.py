@@ -679,8 +679,8 @@ def host_remote_control() -> HostRemoteControlSpec:
             {
                 RemoteControlState.ACTIVE: (
                     "Turning it on lets a phone signed in to your Grok account ask to control "
-                    "this computer through Grok. You approve each phone. It stays on until you "
-                    "turn it off."
+                    "this computer while Grok is open here. You approve each phone. It stays on "
+                    "until you turn it off."
                 ),
                 RemoteControlState.INACTIVE: (
                     "Grok's panel says turning it off removes this computer from its Remote "
