@@ -1,5 +1,11 @@
 # Changelog
 
+## 7.8.1 — 2027-01-02
+
+- **Grok Remote Control says that a phone needs Grok open on this computer.** The switch read "on" while no Grok
+  was running, and then no phone can reach this computer or ask to pair. The switch's page and the answer "No phone
+  asks to pair now" say so, in the bot and the console.
+
 ## 7.8.0 — 2027-01-01
 
 - **Antigravity 1.6.7 works again.** Antigravity replaces itself, and on 2026-12-31 it became 1.6.7, which 7.7.0
